@@ -79,7 +79,7 @@ The agent's Kubernetes resources are code: the Helm chart (`Deployment`, `Servic
 
 The Azure resources around it (AI Foundry deployment, storage account and container, Key Vault, role
 assignments for the workload identity) are managed as code too, through
-[Y-IaC](/tags/y-iac/), the shared Terraform and Terragrunt platform: they're declared in YAML in an
+[Platform as Code](/tags/platform-as-code/), the shared Terraform and Terragrunt platform: they're declared in YAML in an
 infra repository and go through the same plan, policy gates and approved apply as any other
 infrastructure.
 
@@ -152,7 +152,7 @@ use the version that will go live.
 - [x] Development runs real kills with approval; production stays in dry-run
 - [ ] Previews and development never poll the same server at once
 - [ ] Production is promoted to the current development version before the dry-run review
-- [x] Azure resources around the agent are managed as code (Y-IaC)
+- [x] Azure resources around the agent are managed as code (Platform as Code)
 - [ ] NetworkPolicy egress lists exact SQL ports and service endpoints
 - [ ] Pod requests and limits are set per environment
 - [ ] Foundry quota is sized for peak incidents

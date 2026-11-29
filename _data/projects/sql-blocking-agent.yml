@@ -74,6 +74,6 @@ brief: |
   workflow, PR preview environments. Docs published to Backstage TechDocs.
 
   Author's follow-up answers (2026-10-05): development runs real kills; the Azure resources around the
-  agent are managed as code with Y-IaC; the SonarQube workflow runs the unit tests; DBAs don't need to
+  agent are managed as code with Platform as Code; the SonarQube workflow runs the unit tests; DBAs don't need to
   approve from a phone (they work from email and Teams). Not yet answered: SQL Server versions, current
   test pass rate and coverage, backup coverage of AgentConfigDB/AgentLogDB, DBA review of banner/report.

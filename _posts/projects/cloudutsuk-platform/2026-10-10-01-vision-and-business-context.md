@@ -44,7 +44,7 @@ unnoticed until I open it. Answering "where did I configure that?" means greppin
 The opportunity is that most of the pieces already exist:
 - a Backstage app
 - an SRE agent with Kubernetes diagnosis and Slack approvals
-- a Terragrunt module library ([Y-IaC](/tags/y-iac/))
+- a Terragrunt module library ([Platform as Code](/tags/platform-as-code/))
 - labs that already follow a `make up` / `make down` contract
 - a DGX Spark with enough GPU to serve a decent model locally
 
@@ -139,7 +139,7 @@ month of data:
 - vLLM can use the GB10 GPU, inside k3d or as a plain container.
 
 **Dependencies:**
-- [Y-IaC](/tags/y-iac/) (`platform-as-code`) for the cluster and tag conventions.
+- [Platform as Code](/tags/platform-as-code/) (`platform-as-code`) for the cluster and tag conventions.
 - `infra-github` to create the new repos.
 - The existing `self-service-portal` and `sre-agent` repos.
 - The lab cards in this blog, which become the lab registry.

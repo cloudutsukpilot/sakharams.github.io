@@ -98,7 +98,7 @@ Registration order in the backend is load-bearing. It's extracted into one `regi
 
 Portal plugins write Knex migrations in the plugin; the owned-migrations integration test runs them all on PostgreSQL 16. Middleware features add EF Core migrations per context, applied by workflow ([Data](/posts/projects/oneplatform/07-data-and-integration/#database-schema-and-migrations)).
 
-The portal doesn't create infrastructure itself. Templates dispatch workflows in infrastructure repositories, which run Terraform plan and apply, and the action waits for the run to finish. That keeps Terraform state and modules with the teams that own them; for how such a module platform can look, see [Y-IaC](/tags/y-iac/). The portal's own infrastructure is in a separate Terraform repo.
+The portal doesn't create infrastructure itself. Templates dispatch workflows in infrastructure repositories, which run Terraform plan and apply, and the action waits for the run to finish. That keeps Terraform state and modules with the teams that own them; for how such a module platform can look, see [Platform as Code](/tags/platform-as-code/). The portal's own infrastructure is in a separate Terraform repo.
 
 ## Integration development
 {: #integration-development }
