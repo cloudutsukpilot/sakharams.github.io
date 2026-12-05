@@ -4,7 +4,7 @@ title: "Platform Wardens: Infrastructure and Environments"
 date: 2026-11-09 00:11:00 +0530
 categories: [projects, platform-wardens]
 tags: [Projects, Platform Wardens, Infrastructure, IaC]
-description: "Where Platform Wardens runs: a laptop with a local Temporal, the homelab's wardens k3d cluster fed by wardens-deploy, and the planned Azure AKS target, all as code."
+description: "Where Platform Wardens runs: a laptop with a local Temporal, the homelab's wardens k3d cluster with its MCP servers behind mcp-guard, and the planned Azure AKS target."
 project: platform-wardens
 project_step: 11
 image:
@@ -74,8 +74,18 @@ The `wardens` k3d cluster on the homelab PC:
 | `wardens-state-db` | Run records, artifacts, dedupe, kill switch, audit, memory, approvals, chat threads |
 | `wardens-router` | The router worker, the only host of the incident and approve-then-act workflows: two replicas, a PodDisruptionBudget and its own kill switch |
 | `wardens-console` | The console (also installable as a phone app), the alerts and hooks relays, the Event Hubs emulator, the ingress consumer |
-| One per agent | terraform-drift, change-correlator, stack-author, incident-triage and cluster-upgrade-readiness in shadow; cicd-triage deployed in `build`, so not routable yet |
+| One per agent | terraform-drift, change-correlator, stack-author, incident-triage and cluster-upgrade-readiness in shadow; cicd-triage deployed in `build`, so not routable yet. The eleven repositories added on 2026-12-04 have no app here |
+| `mcp-github` | github-mcp-server and our `mcp-github-extras`, each behind its own `mcp-guard` |
+| `mcp-azure` | Microsoft's Azure MCP server, our `mcp-azure-extras` and `mcp-entra`, each behind its own guard |
+| `mcp-aws`, `mcp-gcp`, `mcp-cloudflare`, `mcp-jira` | Our own read-only servers, one guard each |
+| `mcp-kubernetes` | The upstream read-only Kubernetes MCP server, reading every homelab cluster with Secrets refused |
+| `mcp-zot` | Our server for CI records and plans in Zot; its app landed on 2026-12-05, its live check is next |
 | `mcp-web-search` | SearXNG's MCP server with `mcp-guard` as a sidecar |
+
+Every MCP server listens only on its pod's loopback, so `mcp-guard` is the only thing that can reach it,
+and the guard only takes calls that come through the LiteLLM gateway on `ai` with a signed token. Each guard reads its allow list (which
+agent may call which tool, with argument bounds) from a file rendered from wardens-deploy and reloads it
+on its own when Argo CD changes it; a guard checks the file every 10 seconds even when idle, since 0.2.2.
 
 Every pod that reads agents gets two kinds of ConfigMap rendered from wardens-deploy, a second Argo CD
 source for each app: `wardens-registry-<agent>` (every published version of that agent) and
@@ -100,11 +110,14 @@ Vault and Azure Data Explorer for audit.
 | The registry of published agents and the deploy config | `wardens-deploy` (a Helm chart at its root, rendering the ConfigMaps) |
 | The `warden-*` repositories, wardens-deploy and the teams that own them | `infra-github` (decision 0040's "repos and access as code") |
 | Each agent's Entra app and its federated credential | `infra-azure` |
+| Each MCP server's own cloud identity: an Entra app for Azure and Entra, the IAM role `wardens-mcp-aws` (`ViewOnlyAccess`, a data-read deny with one exception for CloudTrail lookups), the GCP service account by workload identity federation | `infra-azure`, `infra-aws`, `infra-gcp` |
+| The Kubernetes MCP server's read access to the other clusters (each trusts the `wardens` issuer through structured authentication, homelab ADR 0117, installed on every cluster on 2026-12-04) | `infra-local` |
 | The OIDC issuer for the cluster's service accounts | A small Cloudflare Worker serving static discovery and JWKS files |
 
 Nothing deploys from platform-wardens. Each agent's own CI (homelab-gitops `agent-ci.yaml`) builds its
-image and writes its digest into `apps/<agent>`; platform-wardens builds only the router, console and
-`mcp-guard` images and the `wardens` wheel image.
+image and writes its digest into `apps/<agent>`; platform-wardens builds the router, console and
+`mcp-guard` images, one image per MCP server of ours, and the `wardens` wheel image, and promotes their
+digests the same way.
 
 ## Networking and DNS
 {: #networking-and-dns }
@@ -115,6 +128,7 @@ image and writes its digest into `apps/<agent>`; platform-wardens builds only th
 | `console.cloudutsuk.com` | The same console, and the phone app | Anywhere, through the Cloudflare tunnel, Access then Keycloak |
 | `hooks.cloudutsuk.com/github` | GitHub webhook relay | GitHub, through the tunnel; Access bypassed, signature checked |
 | `oidc.cloudutsuk.com/wardens` | Service-account issuer discovery | Entra, publicly |
+| An internal name per MCP server | That server's guard | The LiteLLM gateway; anyone else gets 401 without a token |
 
 Internal names resolve through the platform's PowerDNS and ExternalDNS, certificates come from
 cert-manager with Let's Encrypt, and each agent's NetworkPolicy allows egress only to what it needs.
@@ -145,6 +159,13 @@ its OIDC token for a role bound to that workflow (`pr` for pull requests, `agent
 publish), and the GitHub Apps that tag releases and open bump pull requests keep their keys there too.
 GitHub still holds a few repository secrets, such as a read-only token for checking out the agent repos and
 the eval runs' own LiteLLM key.
+
+The MCP servers keep one credential each in `kv/wardens/mcp-*` (a GitHub App's key for the GitHub guard,
+which mints an installation token and refreshes it; a Jira service user's token, stored on 2026-12-05; a
+Cloudflare API token), or none at all where the server federates its pod identity into the cloud. A
+person's own GitHub token for an act they started from Slack never sits in a store: the console seals it
+with an OpenBao transit key only the GitHub guard may use, the task carries the ciphertext, and the guard
+opens it for that one act.
 
 Some services read `wardens-config` only at start, which bit during the level 2 live check: the chat egress
 pod predated a `chat.yaml` change and dropped the approval card's console button until it was restarted.
@@ -193,6 +214,7 @@ there are ten runners, still shared with every other repo on the homelab.
 - [ ] Every component of `wardens` is in `infra-local`, `homelab-gitops`, `wardens-deploy` or `infra-github`; nothing by hand
 - [ ] Every pod reads the registry and deploy config from wardens-deploy, never from its image
 - [ ] Every agent has its own namespace, service account, NetworkPolicy and kill switch
+- [ ] Every MCP server is reachable only through its guard, with its own identity in the infra repos
 - [ ] Requests and limits per worker are recorded, with the host's headroom
 - [ ] Model concurrency for the agents is measured
 - [ ] CI queue time is watched as agents and repos are added

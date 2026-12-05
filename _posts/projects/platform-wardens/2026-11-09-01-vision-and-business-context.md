@@ -44,6 +44,13 @@ and the failed builds are the first work the agents take on. Drift is the one th
 that finds drift now ends, on a development stack, with a card in Slack that shows what the plan will change,
 and one press of **Approve** lets the agent merge its own fix.
 
+Seven agents are built so far, each in its own repository: terraform-drift, the Change Correlator, incident
+triage, Stack Author and cluster upgrade readiness run in shadow, CI/CD triage is deployed but not yet
+routable, and the Log analysis agent (new on 2026-12-04) runs only on recorded data. Ten more from the
+catalog, from a security posture agent to a postmortem drafter, have a repository holding their SRE
+playbooks as skills and nothing else yet; the
+[roadmap](/posts/projects/platform-wardens/03-product-planning/#phase-steps) places each one.
+
 ## Goals, objectives, and expected outcomes
 {: #goals-objectives-and-expected-outcomes }
 
@@ -89,8 +96,9 @@ The framework's roles come from the reference standard it conforms to, and each 
 
 The team rotation in the target plan (DBA reviews SRE, SRE reviews DevOps, DevOps reviews DBA)
 guarantees the reviewer is never the owner's own team. The reviewer also has a concrete job now: a change
-to an agent that raises its risk (a higher level, a new acting tool, a bigger budget) waits in the
-registry until a reviewer of its cell presses **Approve** in the console
+to an agent that raises its risk (a higher level, a new acting tool, a new MCP server or act, a bigger
+budget) waits in the registry until a reviewer of its cell presses **Approve** in the console, and so does a
+change to the reviewed list of MCP servers
 ([ADR-0048](/posts/projects/platform-wardens/architecture-decision-records/#adr-0048)). On the homelab I'm
 in every cell's group, so for drift's L2 actions I'm the owner and the approver, and self-approval is
 allowed and recorded as such.
@@ -152,7 +160,10 @@ GitHub and a log store. On the homelab that becomes Azure, k3d, Postgres, Terrag
 platform's Grafana stack.
 
 **Constraints:** autonomy enforced in code, never in prompts; at most 13 tools per agent; every agent
-measured on at least 30 real cases before promotion; no person's or shared credentials.
+measured on at least 30 real cases before promotion; every external call goes through an MCP server behind
+`mcp-guard`, never a direct client (the owner made this mandatory on 2026-12-03); no shared credentials, and
+a person's own credential only for an act that person asked for from Slack, sealed for the one guard that
+uses it and revoked afterwards.
 
 **Dependencies:** the Cloudutsuk Platform (`mon`, `ai`, `core`, Argo CD, Keycloak), local models through
 LiteLLM, the Azure subscription the agents read, GitHub, Slack for the cell channels and approvals, and

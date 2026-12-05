@@ -4,7 +4,7 @@ title: "Platform Wardens: Deployment and Go-Live"
 date: 2026-11-09 00:13:00 +0530
 categories: [projects, platform-wardens]
 tags: [Projects, Platform Wardens, Deployment, Go-Live]
-description: "Go-live in Platform Wardens is per agent: an 18-item admission checklist, a merge in the agent's own repo, a registry entry, and shadow as a launch that can't act."
+description: "Go-live in Platform Wardens is per agent: an 18-item admission checklist, a merge in its own repo, an approved registry entry, live MCP checks, and shadow as a launch."
 project: platform-wardens
 project_step: 13
 image:
@@ -46,8 +46,13 @@ before it goes live. Each item points at a file in the agent's folder:
 Being honest about the homelab: items 1 and 14 still aren't fully met for the agents in shadow. Drift's
 why-an-agent is still the template, and its runbook's kill-switch section is written (who, how, within 60
 seconds, what it leaves, how to restore) but has no timed test on the cluster yet. Item 12 has moved: drift
-has 38 eval cases now, though some of the harvested ones are unlabelled or can't run, which is why its
-nightly gate still fails.
+has 39 eval cases now, the AWS and GCP ones included, though some of the harvested ones are unlabelled or
+can't run, which is why its nightly gate still fails.
+
+Item 5 changed shape in this period. "Every tool scoped and on the reviewed list" now means an `mcp:` grant
+in the manifest against the reviewed MCP server list in wardens-deploy, with bounds on the arguments, and
+no direct client at all (owner rule of 2026-12-03). An agent that still has a direct read passes today with
+a warning; it won't once `external-access` fails in a major release.
 
 ## Go-live checklist
 {: #go-live-checklist }
@@ -60,7 +65,10 @@ For an agent entering the shadow stage on `wardens`:
 - [ ] Its namespace, service account, NetworkPolicy, ExternalSecrets and kill-switch ConfigMap exist, and the
   app mounts its wardens-deploy registry and config ConfigMaps
 - [ ] The router reports the agent's measured `wardens` version as `current`
-- [ ] Its LiteLLM keys (model and MCP-only) and its GitHub App or Entra app are in place
+- [ ] Its LiteLLM keys (model and MCP-only) are in place; the MCP-only key comes from a host script that
+  reads the grants file in wardens-deploy, so it's made after the registry entry is approved
+- [ ] `mcp_check` in its pod answers for every granted read tool, with no surprise, and an ungranted tool is
+  refused
 - [ ] A console sample run under the incident workflow finishes with a run record
 - [ ] Its findings reach the right Slack audience
 - [ ] It shows on the fleet, agent and cost dashboards, and its schedule (if any) shows its next fire
@@ -81,13 +89,19 @@ Shipping a new agent, the path the system diagram's "Ship a new agent" use case 
    target to agent-ci.
 4. Seed its secrets in OpenBao under `kv/wardens/` and create its identities (GitHub App, Entra app with a
    federated credential in `infra-azure`).
-5. Merge. agent-ci pushes the image, commits the digest and publishes the first registry entry (the lowest
-   version of an agent is its baseline, so it needs no approval); Argo CD deploys; the worker registers its
-   schedules at start.
+5. Merge. agent-ci pushes the image, commits the digest and publishes the first registry entry. Compared
+   with nothing, a first entry with data above public or any MCP grant raises risk, so it opens a pull
+   request and asks the console for a reviewer's approval; approvals-sync merges it. Argo CD deploys; the
+   worker registers its schedules at start.
 
-> **TODO:** Step 2 is the golden path now; steps 3 and 4 are still by hand across three repos. The plan
-> measures the onboarding time when `sql-blocking` is made with `wardens new-agent`: record it here, and
-> decide whether the gitops and identity steps get a template too.
+Steps 1, 2 and the first half of 5 were exercised at scale on 2026-12-04: infra-github created eleven
+repositories, `wardens new-agent` rendered each one, every pipeline went green after one fix-up PR, and
+each published a 0.1.0 entry (four approved the same day, the other seven by 2026-12-05). None of them went further,
+because none is meant to be deployed yet: steps 3 and 4 are untouched.
+
+> **TODO:** Steps 3 and 4 are still by hand across three repos. Measure the onboarding time when the first
+> of the new agents (log analysis, phase 75) is deployed, record it here, and decide whether the gitops
+> and identity steps get a template too.
 {: .prompt-warning }
 
 ## Data migration plan
@@ -104,7 +118,8 @@ An agent's first live runs are where its eval set grows: every run people score 
 |---|---|
 | `/healthz` on the console, relays and consumer | The edge is up |
 | A console sample under the incident workflow | Routing, the worker, the model, notify and the run record end to end |
-| `mcp_check` run in the agent's pod | Granted MCP tools work and the server's log names the agent and the trace id; an ungranted one is refused |
+| `mcp_check` run in the agent's pod | Each granted read tool answers its reviewed probe (fitted to the grant's bounds, or reported `bounded_not_probed`), the server's log names the agent and the trace id, and an ungranted tool is refused. It never calls an act tool. After 0.15.0 the same check proved a pod reads the MCP list from wardens-deploy |
+| An MCP server's own checks | `tools/list` in the pod matches the reviewed pins, its Ingress answers 401 without a token, and LiteLLM's health check reaches the guard (which answers it without a token since 0.2.3) |
 | A test alert (`WardensRoutingTest`) | The alert route reaches incident triage through the bus with one trace |
 | Kyverno's PolicyReports for the new pod | The image is signed and carries the agent-ci attestation (8 of 8 policies passed for terraform-drift and stack-author when they moved) |
 | The router's log after a publish | `registry … reloaded: added …`, so the new entry reached the router without a restart |
@@ -194,5 +209,6 @@ failure turned into a follow-up, not a workaround.
 - [ ] Gate decisions are files in `gates/`, merged with the manifest change
 - [ ] The deployment steps in gitops and the infra repos are written down for the next agent
 - [ ] A level 2 action goes live on a non-production stack first, with a live check recorded
+- [ ] Every new agent's first registry entry is approved before its app is added to gitops
 
 {% include project-nav.html %}

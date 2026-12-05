@@ -35,6 +35,7 @@ Grouped by the framework module that owns them:
 | Durable execution | Survive restarts mid-run, retry per activity, run schedules from manifests, and run each level 2 action in its own approve-then-act workflow that waits up to 24 hours and denies on timeout |
 | Guardrails | Check every task at submission, every tool call, and every action at emit; enforce the kill switch; keep a hash-chained audit log |
 | Models | Reach models only through `wardens.llm`, with the provider from configuration and a cost ceiling per run |
+| Tools | Reach every external system (GitHub, the clouds, Kubernetes, Jira, Zot, Grafana) only through an MCP server behind the gateway and `mcp-guard`, through `wardens.mcp`, with the grant in the manifest and the server's tools pinned in the reviewed list in `wardens-deploy`; a tool no server offers is added to one of our own servers, never called directly ([ADR-0051](/posts/projects/platform-wardens/architecture-decision-records/#adr-0051), the owner's rule of 2026-12-03) |
 | Records | Write a run record for every run and one trace per incident |
 | Notify | Post findings to the owning cell's Slack thread, send approval cards with Approve and Deny buttons and a console link, and never fail a run because a notification failed |
 | Evaluation | Score an agent's cases, block promotion on any unmeasured floor, report regressions against the agent's accepted report, and run every agent's set nightly with people's verdicts on production runs |
@@ -78,7 +79,8 @@ The six journeys the system diagram replays, from the repo's how-to documents:
 2. **An alert or GitHub event through the bus.** A firing alert or a signed GitHub delivery is published
    to the bus, the consumer routes it by rule and starts the incident.
 3. **An LLM stage behind guardrails.** A stage calls the model through LiteLLM; every tool call the model
-   makes is checked against the manifest; shared tools go through MCP and `mcp-guard`.
+   makes is checked against the manifest; every tool, the model's and the agent code's alike, goes through
+   MCP and `mcp-guard`.
 4. **A chat with Stack Author.** A person asks for a resource, answers the agent's questions by clicking
    choices, sees the exact `resources.yaml` diff, and presses the button that opens a draft PR.
 5. **Ship a new agent.** `wardens new-agent` makes a `warden-<name>` repository from the template on a
@@ -89,7 +91,9 @@ The six journeys the system diagram replays, from the repo's how-to documents:
    merges its PR (or dispatches the revert's apply) and posts the result in the same thread; no answer in
    24 hours is a denial.
 7. **A follow-up in the thread.** A linked person asks the agent a question in the incident's thread
-   (`/wardens ask`), and it answers from the run it read, naming that run and when it ran.
+   (`/wardens ask`), and it answers from the run it read, naming that run and when it ran. With
+   `/wardens run` the person can ask for an act instead, such as drift's "re-run the scan for this stack",
+   and it runs with that person's own GitHub token, not the agent's.
 
 Try them in the [system diagram](/posts/projects/platform-wardens/05-technical-architecture/#system-context-and-component-architecture).
 
@@ -140,7 +144,13 @@ These are code, not conventions:
   from a member of its approver group; a request that expires is a denial, and nothing retries an apply
   by itself.
 - **A risk-raising agent change needs a reviewer.** A registry entry with a higher level, a new acting
-  tool, a wider credential or a bigger budget waits until a reviewer of the agent's cell approves it.
+  tool, a new MCP server or act, a wider credential or a bigger budget waits until a reviewer of the
+  agent's cell approves it, and so does a change to the reviewed MCP server list.
+- **MCP or nothing.** An agent that imports a direct client or declares a `directAccess` exception fails
+  check-agent once the `external-access` rule becomes a failure (it's a warning until that major release).
+- **A person's act runs as the person.** An act asked for from Slack uses that person's delegated token, so
+  it can't do more than they could; someone without the right is refused. The token path is live, the
+  end-to-end check isn't recorded yet ([Phase 2 step 8a](/posts/projects/platform-wardens/03-product-planning/#phase-2-steps)).
 - **A fix PR's level depends on what opening it can reach.** Where opening a PR runs a pipeline that
   reaches secrets, it needs approval (L2); where it reaches none, it's L1.
 - **Limits only narrow.** A child task's level and cost can't exceed its parent's or the target's own

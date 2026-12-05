@@ -4,7 +4,7 @@ title: "Platform Wardens: Implementation"
 date: 2026-11-09 00:09:00 +0530
 categories: [projects, platform-wardens]
 tags: [Projects, Platform Wardens, Implementation]
-description: "How Platform Wardens was built: one reference agent end to end, a framework grown from what agents needed, then split into a library and one repo per agent."
+description: "How Platform Wardens was built: one reference agent end to end, a framework grown from what agents needed, a library with one repo per agent, then MCP-only tools."
 project: platform-wardens
 project_step: 9
 image:
@@ -15,7 +15,8 @@ image:
 Platform Wardens wasn't built framework-first. terraform-drift was taken end to end (schedule, model,
 handoff, Slack, draft PR) while the framework grew underneath it, and every framework feature after
 that was pulled in by an agent that needed it. Once there were six agents, the framework was hardened
-into a versioned library and every agent moved to a repository of its own. The result is a framework
+into a versioned library and every agent moved to a repository of its own; after that, every way out to an
+external system was moved behind MCP. The result is a framework
 with a long "not yet" column, which is fine: that column is written down per module, and nothing in it
 pretends to be done.
 
@@ -26,12 +27,15 @@ pretends to be done.
 ## Sprint or iteration planning
 {: #sprint-or-iteration-planning }
 
-There are no sprints. The unit of work is a roadmap step, and the unit of change is a pull request that
-names its step. Large steps get a plan in `docs/plans/` with phases and a Progress table, and the
-Progress table is the status of record (the event bus had eight phases; the web search server seven;
-the move to one repository per agent ten, phases 0 to 9). In the repo's first two and a half weeks that
-came to about 95 merged pull requests, 154 by 2026-11-17, and the pull request counter passed #390 by
-2026-11-25; most of them small: one behaviour, its tests and its docs.
+There are no sprints. The unit of work is a task, and the unit of change is a pull request that names it.
+Until 2026-11-30 large steps got a plan in `docs/plans/` with phases and a Progress table (the event bus had
+eight phases; the web search server seven; the move to one repository per agent ten, phases 0 to 9). Since then the
+plan lives in `epic/`: one `EPIC.md` with a generated Progress table, a folder per phase (17 of them, from the event
+bus to the SRE skills) and one file per task, each with a *Done when* checklist and a comment log of what was built
+and decided. The 16 plans and 31 feature files moved into it, and decisions moved from `docs/decisions` to
+`docs/adr`. Every agent repository got the same layout. In the repo's first two and a half weeks that came to about
+95 merged pull requests, 154 by 2026-11-17, and the pull request counter passed #500 by 2026-12-05; most of them
+small: one behaviour, its tests and its docs.
 
 Picture a step like "terraform-drift merges its pull request after a Slack approval"
 ([ADR-0047](/posts/projects/platform-wardens/architecture-decision-records/#adr-0047)). It became a
@@ -41,7 +45,9 @@ approved in the console, and the level 2 rule in wardens-deploy), the owner's st
 permission, a Slack link), and a live check on a development stack. That's pull requests in four repos,
 with the plan's row updated as each merged. The repo-per-agent plan ran the same way: the owner let it
 go through the phases, merging its own pull requests, and stop only for an owner decision, a `sudo`
-command or a failure it couldn't fix.
+command or a failure it couldn't fix. The MCP tool platform ran that way across the framework, deploy, gitops, IaC and agent repositories between
+2026-11-27 and 2026-12-05, with the owner's answers to each phase's questions written into the task before the
+build went on.
 
 ## Feature development
 {: #feature-development }
@@ -68,6 +74,13 @@ The order things were built in, and what pulled each one in:
 | Registry approvals asked by CI, then the sync started by the console | The owner pasting manifests into the console and committing `approval.json` by hand; then a five-minute cron GitHub ran hours late |
 | GitHub org change events, AWS CloudTrail, Jira tickets | The Change Correlator answering "who changed it" only for Azure, and never "why" |
 | The console's Home tab, Approvals list and phone app | Checking the fleet and pressing Approve from a phone, without opening Grafana |
+| CI jobs read by id, `workflow_run` rules that read the scan's record | Three job renames in two weeks, each needing a matcher release ([ADR-0050](/posts/projects/platform-wardens/architecture-decision-records/#adr-0050)) |
+| `wardens.mcp`, grants by pattern, `mcp-guard` bounds, our own MCP servers | Stack Author's dependency check needing every cloud, and the owner's rule that MCP is the only way out ([ADR-0051](/posts/projects/platform-wardens/architecture-decision-records/#adr-0051)) |
+| The reviewed MCP server list in wardens-deploy, with console approvals | Four servers built in parallel racing each other through framework releases ([ADR-0058](/posts/projects/platform-wardens/architecture-decision-records/#adr-0058)) |
+| `/wardens run`, the console's GitHub sign-in, person tokens in `mcp-guard` | A rescan asked for in Slack mustn't run with more rights than the person asking |
+| `workflow_run` rules for any failed run | CI/CD triage starting on a failure without anyone running its CLI |
+| The approval page inside the console layout, recently decided approvals | An approval page with no navigation and a table off the screen, and no way back to a request once it was decided |
+| The log-analysis repository, ten skills-only repositories | The next agents ([ADR-0055](/posts/projects/platform-wardens/architecture-decision-records/#adr-0055) to [ADR-0057](/posts/projects/platform-wardens/architecture-decision-records/#adr-0057)) |
 
 Each of those pieces is a function an agent calls. The call map below follows two agents into the framework:
 terraform-drift (deterministic stages and two LLM stages) and stack-author (a chat with tools). Open a level
@@ -78,11 +91,13 @@ file and line numbers are from that layout; the calls into `wardens` are the sam
 
 {% include diagram.html id="projects/platform-wardens/call-map" %}
 
-Tracing the calls found three gaps the docs had glossed over. One is closed and the diagram draws the other two as
-they are:
+Tracing the calls found three gaps the docs had glossed over. Two are closed and the diagram draws the third as
+it is:
 
 - Guardrail point 1 runs when the console, a webhook or the router builds a task, but not when a schedule fires.
-- The MCP client is built and the gateway is live, but no agent stage calls it yet.
+- Closed since: the MCP client was built and the gateway live, but no agent called it. Today agent code calls MCP
+  through `wardens.mcp` (Stack Author, CI/CD triage, drift's rescan). The two stages traced in the map still don't
+  give their model MCP tools, so the map draws that edge as planned and isn't re-traced for `wardens.mcp` yet.
 - Closed on 2026-11-16: stack-author's model had no circuit breaker, because its worker built the model without
   naming the agent. It names it now, and its tools get the manifest and the audit log, so their bounds are checked.
 
@@ -98,8 +113,9 @@ never install:
 | Alerts | `webhooks.alerts` (relay mode) | Bearer token, then the same answers |
 | `/slack/events`, `/slack/interactions`, `/slack/commands` | `webhooks.slack.relay` | Slack's signature and a 5-minute timestamp checked on the raw body, then published; the app's own posts are dropped |
 | The console | `console` | Home, Agents, Incidents, the Author chat, Approvals, Memory, feedback and calibration pages; `/healthz` is the only path without sign-in |
-| `/approvals` | `console` with `approval_endpoint` | Registry entries and level 2 actions waiting for a decision; a decision is signed or signalled and audited |
-| `POST /api/registry-approvals`, `GET /api/registry-approvals/decided` | `console` | agent-ci asks for a registry approval; wardens-deploy's sync reads the signed records. Each takes only its own workflow's GitHub OIDC token |
+| `/approvals` | `console` with `approval_endpoint` | Registry entries, changes to the reviewed MCP server list and level 2 actions waiting for a decision, with the recently decided ones below; a decision is signed or signalled and audited |
+| `POST /api/registry-approvals`, `GET /api/registry-approvals/decided` | `console` | agent-ci or wardens-deploy's approval-requests workflow asks for an approval (`kind` registry or `mcp-servers`); wardens-deploy's sync reads the signed records. Each takes only its own workflow's GitHub OIDC token |
+| `/chat/github/callback` | `console` | The GitHub sign-in for a person's own act from Slack: binds the GitHub user to the linked person and seals the token |
 | `GET /api/evals/feedback` | `console` | A page of one agent's verdicts for the nightly evals, through the read-only database role |
 
 The console started as one HTML page and is still a small package of routes, but it grew where people
@@ -118,13 +134,20 @@ On the framework side, `wardens.state.postgres` added numbered migrations and st
 dedupe claims, the kill switch, the audit log, memory and artifacts, all chosen by `WARDENS_STATE_DSN`;
 without it, the local file stores are used, which keeps local development free of a database. Twenty
 migrations by wardens 0.10.0; the later ones are GitHub change events, action claims, verdicts and judge
-samples, approval requests, the read-only roles, and team chat's links, threads, turns and expiry.
+samples, approval requests, the read-only roles, and team chat's links, threads, turns and expiry. 0021 and 0022
+(wardens 0.13.0 and 0.14.0) record a person's acts from Slack and approval requests for the MCP server list.
 
 The split added infrastructure of its own: `wardens-deploy` (a Helm chart at its root that renders the
 registry and config ConfigMaps), the router's own image and app, and homelab-gitops `agent-ci.yaml` as
 the only way an agent image is built. Packages now come through the homelab's Nexus proxy: locally after
 loading the Nexus account, in CI with a sign-in through OpenBao, and in image builds as BuildKit
-secrets.
+secrets; apt packages too since 2026-11-27. Every CI job has a timeout since 2026-11-28, so a hung network step
+fails in minutes instead of holding a runner.
+
+The MCP work added nine namespaces on `wardens`, one per server, each a homelab-gitops app with the server and its
+guard in one pod, an Ingress, a NetworkPolicy and its secrets from OpenBao; the identities came from infra-azure,
+infra-aws, infra-gcp and infra-local. Our servers live in platform-wardens `mcp-servers/`, each with its own image
+workflow and tests that fail when a tool's definition drifts from its pin.
 
 ## Integration development
 {: #integration-development }
@@ -133,6 +156,10 @@ The first real integration test was the drift-to-correlator handoff on a real po
 found the resource gone, handed the stack to the Change Correlator, and the message said who deleted it,
 when and with which client. Drift and then the correlator took 27 seconds end to end. Integration work since has followed the
 same pattern: build against recorded fixtures, then prove it once live and write down what happened.
+
+The Change Correlator's AWS source was proven the same way on 2026-11-29: a test tag on the AWS test VPC, a drift
+scan of only that stack, and the correlator naming who added the tag, with which client and when, from CloudTrail,
+shown in the Slack message. The tag came off and a second scan found nothing.
 
 Some integrations needed two tries, and the build log says so: delta-temporality metrics reached Mimir as
 one sample per run and left every `rate()` panel empty until the workers sent cumulative metrics, and the
@@ -166,6 +193,17 @@ yet* column for every module. A sample of what's open:
 | `runtime` | A Teams chat adapter; a production dedupe store |
 | `docs` | check-agent requiring the written agent docs (design, model card, evaluation, data) once each agent has them |
 
+The MCP move has its own debt, written in its tasks rather than hidden:
+
+| Where | Not yet |
+|---|---|
+| terraform-drift | GitHub reads and acts, Zot records and the `git clone` of the shared module still direct; its move is a pull request held for the owner |
+| Change Correlator | GitHub events, Azure, AWS CloudTrail and Jira still direct, each server deployed |
+| Cluster Upgrade Readiness | `kubectl` reads still direct, `kubernetes-mcp-server` deployed |
+| Stack Author | The weekly targets refresh still calls GitHub from a workflow |
+| check-agent | `external-access` fails only in a major release, after all six agents pass it |
+| Delegation | GitHub is the only server whose person-token mode is live; the live allowed-and-refused test is still to run |
+
 Some of the debt is about the split itself: an agent's own `config/` and prompts still resolve from its
 source tree, the release workflow's bump job is off until a repository variable turns it on (the owner
 runs `wardens bump` until then), and the call map above still shows the monorepo's paths. Some agent docs are debt too:
@@ -183,16 +221,18 @@ Since the split, much of that list is a command instead of a reviewer's memory. 
 pyright fail the framework's CI; `wardens check-agent` runs in every agent's CI and refuses a manifest,
 folder layout, import, pin or agent card that breaks the rules; `wardens docs check` fails when a module
 has no row in the tables or a link is broken; and `wardens release check` fails a contract tightening or
-a stricter check-agent rule that isn't named as breaking. The org is on GitHub Free, so nothing can be a
-required check: the owner reads the run before merging. Each agent repository has a `CLAUDE.md` with
-its own rules, and there is still no pull request template.
+a stricter check-agent rule that isn't named as breaking. `wardens registry check` in wardens-deploy now also
+refuses an MCP allow list that disagrees with the reviewed server list. The org is on GitHub Free, so nothing can be
+a required check: the owner reads the run before merging. Each agent repository has a `CLAUDE.md` with its own
+rules, and since 2026-12-04 every one of them, and the template's, says that every external call goes through
+`wardens.mcp` and a missing tool becomes our own MCP server. There is still no pull request template.
 
 ## Developer documentation
 {: #developer-documentation }
 
 Three layers, each for a different question:
 
-- **Why:** `docs/project-goal.md`, the rationale for Pydantic AI and Temporal, the decision log.
+- **Why:** `docs/project-goal.md`, the rationale for Pydantic AI and Temporal, the decision log in `docs/adr`.
 - **What:** the 27 design categories with the conformance matrix, the framework's module table,
   `contracts/README.md` for the cross-field rules, and a map of what an agent needs and where `wardens`
   provides it. Each agent repository adds its own README, design, generated agent card and changelog.
@@ -209,5 +249,7 @@ Three layers, each for a different question:
 - [ ] Each integration is proven once live and the result written down
 - [ ] Drift's why-an-agent and ROI are filled in
 - [ ] The architectural review checks that no command covers are in a PR template
+- [ ] Every task's *Done when* list is ticked in the pull request that delivers it, and `epic/EPIC.md` is re-rendered
+- [ ] The MCP debt table above is empty, and the call map is re-traced through `wardens.mcp`
 
 {% include project-nav.html %}

@@ -11,6 +11,8 @@
 # Updated on the blog 2026-11-25 (not yet in the source): level 2 approve-then-act through Slack buttons (decision 0047),
 # registry approvals asked by CI and committed by wardens-deploy's approvals sync (decisions 0048, 0049), the console's
 # Home and Approvals pages, the agents' current versions, and cluster-upgrade-readiness deployed.
+# Updated on the blog 2026-12-05 (not yet in the source): the MCP servers behind mcp-guard (decisions 0051, 0058) and a
+# MCP tools tab, the other APIs they read, Stack Author's and drift's rescan calls through wardens.mcp, current versions.
 # Build: PLUGIN=<interactive-diagrams plugin folder> ./build.sh
 title: wardens platform
 description: "How platform-wardens runs on the homelab today: entry points, the ingress bus, the router, one Temporal task queue per agent, models and MCP through LiteLLM, the registry from wardens-deploy, and the whole agent life cycle from a pull request's security scans to a signed, admitted worker."
@@ -26,6 +28,7 @@ views:
   - {id: security, label: Identity & secrets, icon: lock}
   - {id: state, label: State & audit, icon: database}
   - {id: observability, label: Observability, icon: chart}
+  - {id: mcp, label: MCP tools, icon: shield}
 
 certs:
   le-home:
@@ -72,6 +75,13 @@ certs:
     issuer: "Slack's public CA chain, managed by Slack"
     valid: "Managed by Slack"
     trust: "Public chain in the image's CA bundle"
+  cloud-pub:
+    label: "AWS, Google Cloud, Cloudflare and Atlassian APIs"
+    type: public
+    by: "Each provider's API front end"
+    issuer: "Each provider's public CA chain; managed by the provider"
+    valid: "Managed by the provider"
+    trust: "Public chain in the server image's CA bundle"
   azure-pub:
     label: "management.azure.com / login.microsoftonline.com"
     type: public
@@ -122,12 +132,12 @@ nodes:
     children:
       - id: gh_agents
         label: warden-<agent> repos
-        sub: "6 agents · copier template"
+        sub: "17 repos · copier template"
         icon: git
         status: external
         facts:
-          summary: "One repository per agent: manifest.yaml, workflow.py, activities, stages, evals, gates/ and a CHANGELOG, made by `wardens new-agent` from the template."
-          how: "`ci.yaml` calls homelab-gitops agent-ci.yaml@main on every pull request and main push; pins a `wardens` release (0.5.1, or 0.6.0 since 2026-11-20)."
+          summary: "One repository per agent (manifest, workflow, stages, evals, skills/), made by `wardens new-agent`. Six are deployed, log-analysis is in build, ten hold only SRE skills."
+          how: "`ci.yaml` calls homelab-gitops agent-ci.yaml@main on every pull request and main push; each pins a `wardens` release (0.12.3 to 0.14.0 in the deployed six, 0.13.0 in the new ones)."
           api: "`uses: cloudutsukpilot/homelab-gitops/.github/workflows/agent-ci.yaml@main`"
       - id: gh_pw
         label: platform-wardens
@@ -144,7 +154,7 @@ nodes:
         icon: package
         status: external
         facts:
-          summary: "The versioned agent registry (`registry/<agent>/<version>/`, never changed once published), the deploy config and the mcp-guard allow lists."
+          summary: "The versioned agent registry (`registry/<agent>/<version>/`, never changed once published), the deploy config, the reviewed MCP server list (decision 0058) and the guard allow lists."
           how: "Written by agent-ci (a commit, or a pull request when an entry raises risk); its CI runs `wardens registry check` and `verify-approval`; Argo CD renders it as ConfigMaps."
           api: "`wardens registry check --deploy .`"
       - id: gh_gitops
@@ -192,9 +202,19 @@ nodes:
     icon: cloud
     status: external
     facts:
-      summary: "change-correlator reads who changed or deleted a resource from the Activity Log and Resource Graph."
-      how: "Its own Entra app with a federated credential for its service account (workload identity), Reader on every subscription."
+      summary: "change-correlator reads who changed or deleted a resource from the Activity Log and Resource Graph; Stack Author validates proposed resources through the Azure MCP servers."
+      how: "change-correlator: its own Entra app with a federated credential for its service account (workload identity), Reader on every subscription. The MCP servers: the Entra app `wardens-mcp-azure`, the same way."
       api: "`https://management.azure.com`"
+
+  - id: other_apis
+    label: Other APIs
+    sub: "AWS · GCP · Cloudflare · Jira"
+    icon: cloud
+    status: external
+    facts:
+      summary: "The other systems agents read, each only through one of our own read-only MCP servers behind mcp-guard (decision 0051)."
+      how: "AWS as the role `wardens-mcp-aws` (ViewOnlyAccess, Cloud Control reads, CloudTrail LookupEvents only) by web identity; GCP as `wardens-mcp-gcp` by workload identity federation; Cloudflare with one read-only API token; Jira Cloud as a dedicated service user."
+      api: "None of their own: the cloud and Jira APIs"
 
   - id: homelab
     label: Homelab
@@ -234,14 +254,14 @@ nodes:
             icon: balancer
             status: built
             facts:
-              summary: "The cluster's ingress: ends TLS for the console, the alert webhook, the GitHub and Slack webhooks and the MCP server."
+              summary: "The cluster's ingress: ends TLS for the console, the alert webhook, the GitHub and Slack webhooks and every MCP server's guard."
               how: "k3s's Traefik with cert-manager certificates; only the exact webhook paths are routed for hooks."
               api: "`https://<app>.wardens.home.cloudutsuk.com`"
           - id: w_api
             label: k3s API
             icon: cluster
             status: built
-            views: [cicd, scans]
+            views: [cicd, scans, mcp]
             facts:
               summary: "The cluster's Kubernetes API, which Argo CD applies the agents' manifests to; every pod passes Kyverno's admission webhook."
               how: "k3s API server; Argo CD in `platform` holds its CA and a token in a cluster Secret."
@@ -497,7 +517,7 @@ nodes:
             children:
               - id: drift
                 label: terraform-drift
-                sub: "0.3.4 · shadow · L2 on dev"
+                sub: "0.5.0 · shadow · L2 on dev"
                 icon: git
                 status: built
                 facts:
@@ -548,17 +568,17 @@ nodes:
                 status: built
                 facts:
                   summary: "Answers who changed or deleted an Azure or GitHub resource, when, with which client and which Jira ticket covers it, when terraform-drift hands off `change.correlate`."
-                  how: "Azure: Activity Log and Resource Graph with its own Entra identity. GitHub: the events feed and the recorded change log (decision 0034). Jira: rule candidates a model ranks (0036). AWS CloudTrail is built, not live."
+                  how: "Azure: Activity Log and Resource Graph with its own Entra identity. GitHub: the events feed and the recorded change log (decision 0034). Jira: rule candidates a model ranks (0036). AWS: CloudTrail with its own read-only role (live 2026-11-29). Moving onto MCP is in progress."
                   where: "ns change-correlator"
                   api: "Temporal queue `change-correlator`"
               - id: author
                 label: stack-author
-                sub: "0.2.1 · shadow · L1"
+                sub: "0.7.0 · shadow · L1"
                 icon: message
                 status: built
                 facts:
                   summary: "A chat in the console's Author tab: shows the exact resources.yaml diff and opens a draft PR when the person presses the button."
-                  how: "One workflow per conversation (message signal, view query), closed after 30 idle minutes; local model through LiteLLM; targets refreshed weekly by its own workflow."
+                  how: "One workflow per conversation (message signal, view query), closed after 30 idle minutes; local model through LiteLLM; clouds and plans only through `wardens.mcp`; targets refreshed weekly by its own workflow."
                   where: "ns stack-author"
                   api: "Temporal queue `stack-author`"
               - id: triage
@@ -610,6 +630,97 @@ nodes:
                   summary: "The reviewed MCP server that searches through the pod's own SearXNG."
                   how: "`MCP_HTTP_HARDEN`, a static token from mcp-guard; private URLs refused by `web_url_read`."
                   api: "`http://127.0.0.1:3000/mcp`"
+
+          - id: ns_mcp_tools
+            label: MCP servers
+            sub: "a namespace each · mcp-guard in every pod"
+            icon: shield
+            status: built
+            facts:
+              summary: "The only path from an agent to an external system (decision 0051, owner rule 2026-12-03): each server runs on its pod's loopback behind its own mcp-guard, reachable only through LiteLLM."
+              how: "The guard checks LiteLLM's signed token, the per-server allow list generated from wardens-deploy, argument bounds from the agent's grant, and attributes every act. Vendor and our own FastMCP servers, pinned in wardens-deploy's reviewed list (decision 0058)."
+              api: "`https://mcp-<server>.wardens.home.cloudutsuk.com/mcp`"
+            children:
+              - id: mcp_github
+                label: mcp-github
+                sub: "github-mcp-server 2.3.0 · mcp-github-extras"
+                icon: devops/cicd/github-18.svg
+                status: built
+                facts:
+                  summary: "GitHub's own MCP server, and our mcp-github-extras (a repository's events feed), each behind its own guard in one pod."
+                  how: "One GitHub App; the guard mints its installation token and refreshes it. For an act a person starts with `/wardens run`, it opens their sealed GitHub user token (OpenBao transit) and calls as them; since 0.5.0 only when the arguments match (drift's rescan)."
+                  where: "ns mcp-github"
+                  api: "LiteLLM servers `github`, `github_extras`"
+              - id: mcp_azure
+                label: mcp-azure
+                sub: "Azure MCP 3.0.0 · azure-extras · entra"
+                icon: cloud/azure/azure-18.svg
+                status: built
+                facts:
+                  summary: "Microsoft's Azure MCP Server, and our mcp-azure-extras (Resource Graph, name availability) and mcp-entra, three guards in one pod."
+                  how: "One identity, the Entra app `wardens-mcp-azure` by workload identity federation, Reader. Read only."
+                  where: "ns mcp-azure"
+                  api: "LiteLLM servers `azure`, `azure_extras`, `entra`"
+              - id: mcp_aws
+                label: mcp-aws
+                sub: "ours · 0.2.0"
+                icon: cloud/aws/amazonwebservices-18.svg
+                status: built
+                facts:
+                  summary: "Our own AWS server: Cloud Control GetResource and ListResources, and a bounded `cloudtrail_lookup` (0.2.0, for change-correlator)."
+                  how: "The role `wardens-mcp-aws` by web identity: ViewOnlyAccess, Cloud Control reads, an explicit deny on data reads except CloudTrail LookupEvents. Chosen over awslabs' servers, whose free-form CLI call no bound could limit."
+                  where: "ns mcp-aws"
+                  api: "LiteLLM server `aws`"
+              - id: mcp_gcp
+                label: mcp-gcp
+                sub: "ours · 0.1.0"
+                icon: cloud/gcp/googlecloudplatform-18.svg
+                status: built
+                facts:
+                  summary: "Our own read-only Google Cloud server."
+                  how: "The service account `wardens-mcp-gcp` by workload identity federation."
+                  where: "ns mcp-gcp"
+                  api: "LiteLLM server `gcp`"
+              - id: mcp_cloudflare
+                label: mcp-cloudflare
+                sub: "ours · 0.1.0"
+                icon: miscellaneous/cloudflare-18.svg
+                status: built
+                facts:
+                  summary: "Our own read-only Cloudflare server: typed summaries, never a tunnel token, credentials or an Access app's policies."
+                  how: "One read-only API token; lists capped at 100 items and five pages."
+                  where: "ns mcp-cloudflare"
+                  api: "LiteLLM server `cloudflare`"
+              - id: mcp_kubernetes
+                label: mcp-kubernetes
+                sub: "kubernetes-mcp-server 0.1.3"
+                icon: cluster
+                status: built
+                facts:
+                  summary: "The community Kubernetes MCP server, read only, with Secrets kept out by RBAC and its denied resources."
+                  how: "Its own service account, trusted by the other clusters through the wardens issuer (ADR 0117). cluster-upgrade-readiness moves to it next."
+                  where: "ns mcp-kubernetes"
+                  api: "LiteLLM server `kubernetes`"
+              - id: mcp_zot
+                label: mcp-zot
+                sub: "ours · 0.1.0"
+                icon: package
+                status: built
+                facts:
+                  summary: "Our own read-only Zot server for CI run records and plans (`ci/records/**`, `ci/plans/**`)."
+                  how: "Its own read-only Zot account, never an agent's. Stack Author reads plans through it since 0.7.0."
+                  where: "ns mcp-zot"
+                  api: "LiteLLM server `zot`"
+              - id: mcp_jira
+                label: mcp-jira
+                sub: "ours · 0.1.0"
+                icon: search
+                status: built
+                facts:
+                  summary: "Our own read-only Jira Cloud server: issue search and issue get, both marked sensitive and granted only by exact name."
+                  how: "A dedicated Jira service user whose token is in OpenBao; for change-correlator's ticket reads."
+                  where: "ns mcp-jira"
+                  api: "LiteLLM server `jira`"
 
           - id: state_db
             label: wardens-state-db
@@ -694,7 +805,7 @@ nodes:
             label: Zot registry
             icon: package
             status: built
-            views: [cicd, scans]
+            views: [cicd, scans, mcp]
             facts:
               summary: "Holds the agent images, the wardens-py wheel image and their signatures, SBOM and agent-ci attestations; pods pull by digest."
               how: "OCI registry; CI pushes with role agent-ci or main, kubelets pull with the read-only puller; release tags never move (ADR 0105, 0109)."
@@ -1080,11 +1191,48 @@ edges:
   - {id: lite_vllm, from: litellm, to: vllm, proto: HTTPS, port: 443,
      why: "Used for every chat completion on qwen3.6-35b-a3b: LiteLLM forwards to vLLM on the gpu cluster.", certs: le-home}
   - {id: lite_tr, from: litellm, to: w_traefik, proto: HTTPS, port: 443, label: MCP,
-     why: "Used for an MCP call: LiteLLM calls the web-search server with a short-lived token it signs.", certs: le-home}
+     why: "Used for every MCP call: LiteLLM calls the server's guard with a short-lived token it signs, naming the agent.", certs: le-home}
   - {id: tr_guard, from: w_traefik, to: mcp_guard, proto: HTTP, port: 8080,
      why: "Used for every MCP request to mcp-web-search: Traefik hands it to mcp-guard.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
   - {id: guard_searx, from: mcp_guard, to: searxng, proto: HTTP, port: 3000,
      why: "Used for an allowed call: mcp-guard forwards it with mcp-searxng's own token.", certs: {none: "The pod's loopback."}}
+  - {id: tr_mcp_github, view: mcp, from: w_traefik, to: mcp_github, proto: HTTP, port: 8080,
+     why: "Used for every GitHub MCP call: Traefik hands it to the pod's guard for github or github_extras.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
+  - {id: tr_mcp_azure, view: mcp, from: w_traefik, to: mcp_azure, proto: HTTP, port: 8080,
+     why: "Used for every Azure, Azure extras or Entra MCP call: Traefik hands it to that server's guard.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
+  - {id: tr_mcp_aws, view: mcp, from: w_traefik, to: mcp_aws, proto: HTTP, port: 8080,
+     why: "Used for every AWS MCP call.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
+  - {id: tr_mcp_gcp, view: mcp, from: w_traefik, to: mcp_gcp, proto: HTTP, port: 8080,
+     why: "Used for every GCP MCP call.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
+  - {id: tr_mcp_cf, view: mcp, from: w_traefik, to: mcp_cloudflare, proto: HTTP, port: 8080,
+     why: "Used for every Cloudflare MCP call.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
+  - {id: tr_mcp_kube, view: mcp, from: w_traefik, to: mcp_kubernetes, proto: HTTP, port: 8080,
+     why: "Used for every Kubernetes MCP call.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
+  - {id: tr_mcp_zot, view: mcp, from: w_traefik, to: mcp_zot, proto: HTTP, port: 8080,
+     why: "Used for every Zot MCP call.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
+  - {id: tr_mcp_jira, view: mcp, from: w_traefik, to: mcp_jira, proto: HTTP, port: 8080,
+     why: "Used for every Jira MCP call.", certs: {none: "Plain HTTP inside the cluster; TLS ended at Traefik."}}
+  - {id: mcp_github_up, view: mcp, from: mcp_github, to: github, proto: HTTPS, port: 443,
+     why: "Used for an allowed GitHub call: the App's installation token, or for a person's own act from Slack their delegated user token.", certs: github-pub,
+     detail: "Acts are attributed: the branch starts with `<agent>/`, the commit and PR carry `Wardens-Agent` and `Wardens-Run` trailers, the PR gets the label `agent:<agent>`."}
+  - {id: mcp_azure_up, view: mcp, from: mcp_azure, to: azure, proto: HTTPS, port: 443,
+     why: "Used for an allowed Azure or Entra read, as the Entra app wardens-mcp-azure.", certs: azure-pub}
+  - {id: mcp_aws_up, view: mcp, from: mcp_aws, to: other_apis, proto: HTTPS, port: 443, label: AWS,
+     why: "Used for an allowed AWS read: Cloud Control or CloudTrail as the role wardens-mcp-aws.", certs: cloud-pub}
+  - {id: mcp_gcp_up, view: mcp, from: mcp_gcp, to: other_apis, proto: HTTPS, port: 443, label: GCP,
+     why: "Used for an allowed Google Cloud read as wardens-mcp-gcp.", certs: cloud-pub}
+  - {id: mcp_cf_up, view: mcp, from: mcp_cloudflare, to: other_apis, proto: HTTPS, port: 443, label: Cloudflare,
+     why: "Used for an allowed Cloudflare read with the read-only API token.", certs: cloud-pub}
+  - {id: mcp_jira_up, view: mcp, from: mcp_jira, to: other_apis, proto: HTTPS, port: 443, label: Jira,
+     why: "Used for an allowed Jira search or issue read as the service user.", certs: cloud-pub}
+  - {id: mcp_kube_up, view: mcp, from: mcp_kubernetes, to: w_api, proto: HTTPS, port: 6446, label: reads,
+     why: "Used for an allowed Kubernetes read with the server's own service-account token; the other clusters trust the same subject.", certs: k3s-ca}
+  - {id: mcp_zot_up, view: mcp, from: mcp_zot, to: zot, proto: HTTPS, port: 443, label: records · plans,
+     why: "Used for an allowed read of a CI run record or plan, with the server's own read-only Zot account.", certs: le-home}
+  - {id: sa_mcp, view: mcp, from: author, to: litellm, proto: HTTPS, port: 443, label: /mcp,
+     why: "Used for each dependency check and live validation, and to read a plan: `wardens.mcp` with the agent's MCP-only key.", certs: le-home}
+  - {id: td_acts_mcp, view: mcp, from: td_acts, to: litellm, proto: HTTPS, port: 443, label: /mcp,
+     why: "Used for a person's own rescan from Slack (`/wardens run`): actions_run_trigger through `wardens.mcp`, carrying the person's sealed GitHub token.", certs: le-home}
 
   # --- the other agents ---
   - {id: cc_q, from: correlator, to: q_cc, proto: gRPC, port: 7233, label: poll,

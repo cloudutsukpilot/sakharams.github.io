@@ -4,7 +4,7 @@ title: "Platform Wardens: Operations and Observability"
 date: 2026-11-09 00:14:00 +0530
 categories: [projects, platform-wardens]
 tags: [Projects, Platform Wardens, Observability, Operations]
-description: "One trace per incident keyed by the correlation id, JSON logs, Grafana dashboards, the console's Home tab, nightly eval gauges and P1 to P4 alerts for Platform Wardens."
+description: "One trace per incident keyed by the correlation id, JSON logs, MCP guard logs and live checks, the console's Home and Approvals views, nightly eval gauges and P1 to P4 alerts."
 project: platform-wardens
 project_step: 14
 image:
@@ -32,6 +32,7 @@ collector. Three layers are watched:
 | The agents | Runs, findings, cost, tokens, guardrail decisions, handoffs, approvals (registry and level 2), kill switch, agent info and cost ceilings |
 | Evaluation | The nightly eval gauges per agent and measure: score, threshold, accepted baseline, last run, and how many cases are unlabelled |
 | Temporal and the router | The SDK's worker metrics; a worker observer every 15 seconds (running workflows by age, each schedule's last and next fire, paused state and last result); the `wardens` version each agent's live workers report |
+| MCP | One JSON log line per call in `mcp-guard` (agent, run, tool, decision, and the reason for a refusal such as `out_of_bounds`), the same from `wardens.mcp` on the agent's side, the gateway's log of every call, and LiteLLM's health check of each server |
 | The platform | The `wardens` cluster's nodes and pods through the platform's monitoring pack; the event bus's relays, consumer, lag and dead letters; the nightly database dumps |
 
 Without an OTLP endpoint set, all of it is a no-op and never fails a run.
@@ -72,6 +73,12 @@ rate, running now, failed, p95 run time, model cost, tool calls and errors, appr
 executions with approvals first, and a per-agent table that links to Grafana. It's built for a quick look,
 phone included; Grafana is still where to go when a tile looks wrong.
 
+The Approvals view moved inside the console's layout on 2026-12-04 (it used to be a separate page with a
+"back to console" link), and it now lists **Recently decided** below the pending requests: everything
+approved or rejected in the last 14 days, who decided and when. That answers "did my approval go
+through?" without opening wardens-deploy. Level 2 actions decided in their own workflow aren't in that
+list; their workflow history has them.
+
 ## Distributed tracing
 {: #distributed-tracing }
 
@@ -96,7 +103,12 @@ excerpt. The GenAI semantic conventions aren't stable yet, so the version is pin
 ## Health checks
 {: #health-checks }
 
-The console, both relays and the ingress consumer answer `/healthz` without sign-in. Workers have no
+The console, both relays and the ingress consumer answer `/healthz` without sign-in. Each `mcp-guard`
+answers LiteLLM's health check without a token (since 0.2.3; before that the gateway marked every server
+unhealthy because the guard refused its unauthenticated probe), so LiteLLM's server list is the quick view
+of the MCP tier. A deeper check is `wardens.runtime.mcp_check` run inside an agent's pod: it calls each
+granted read tool with its reviewed probe through the real gateway and guard, and confirms an ungranted
+tool is refused. Workers have no
 HTTP port; their health is whether they poll their task queue, which the workflow dashboard shows and an
 alert watches ("a worker that stops polling").
 
@@ -151,6 +163,13 @@ with `UnpricedModelError`", after the homelab's chat model was renamed, and the 
 do when a card times out, when an approval ends `refused-changed` because the pull request or plan moved,
 and when a revert's apply gets a 403 because the App lacks `actions: write`.
 
+The MCP servers have their runbook in each homelab-gitops `apps/mcp-*` README. The one entry I'd point a
+new operator at first: an allow-list change doesn't need a restart. During a live test on 2026-11-27 the
+guards were restarted on the belief that they read their allow list only at start; they didn't need it
+(the guard follows the kubelet's swap of a mounted ConfigMap), and the restart came before the kubelet
+had even updated the volume. Since 0.2.2 the guard also checks every 10 seconds when idle and logs
+`mcp_guard_allowlist reloaded`, so the log line is the proof to wait for.
+
 ## Incident and problem management
 {: #incident-and-problem-management }
 
@@ -165,8 +184,10 @@ A platform incident worth remembering: on 2026-11-21 the Event Hubs pod was recr
 consumer's checkpoint container with it, and the ingress consumer retried "container does not exist" every
 15 seconds while reading nothing, until someone restarted it. Alerts and console sends both go through
 that hub, so the fix (create the container again before every read, `wardens` 0.10.0) mattered more than
-its size suggests. Problems that cost real
-time become lessons in the Cloudutsuk Platform's
+its size suggests. Another, from 2026-11-28: the console built from `wardens` 0.12.1 crash-looped on an
+import cycle in the registry package; Kubernetes kept the old pods serving, so nobody lost the console,
+and 0.12.2 fixed it the same day with a test that imports each package in a fresh interpreter. Problems
+that cost real time become lessons in the Cloudutsuk Platform's
 [lessons log](/posts/projects/cloudutsuk-platform/lessons-learned/), where the homelab work is recorded.
 
 ## Capacity and cost monitoring
@@ -193,5 +214,6 @@ so a wave of fallbacks after a quiet night reads as what it is.
 - [ ] Every agent's runbook has its kill-switch section filled in
 - [ ] Targets for incident triage are agreed
 - [ ] The CLIs and the router's activities log with the run's context
+- [ ] Every MCP server shows healthy in LiteLLM, and `mcp_check` passes in each granted agent's pod
 
 {% include project-nav.html %}
