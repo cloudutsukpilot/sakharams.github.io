@@ -349,3 +349,19 @@ details.project-iq.iq-has-tabs:not(.iq-show-all) > .iq-role::before {
   .lesson-body { grid-template-columns: 1fr; }
   .lesson-body dd { margin-bottom: 0.4rem; }
 }
+
+/* Agents lane: one card per agent of a multi-agent project (`agents:` in the data file). */
+.project-agents .project-agent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.25rem 0 0.4rem;
+  font-size: 0.8rem;
+}
+
+.project-agent-nav {
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  justify-content: flex-start;
+}

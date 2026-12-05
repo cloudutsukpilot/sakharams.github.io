@@ -366,6 +366,22 @@ row), fix that gap or list it for the user before starting new work, rather than
 top of it. Finish with `check.py <slug>` (and `sync_adrs.py <slug> --check` when ADRs changed), and in
 the report list the docs you updated next to the code changes.
 
+## Agents lane (optional, multi-agent projects)
+
+A project made of several agents or services can show one card per agent on its index, each linking that
+agent's own pages (Platform Wardens is the first):
+
+- In `_data/projects/<slug>.yml`: `agents_title` (default "Agents"), an optional `agents_intro`, and `agents:`,
+  a list of `{id, name, icon, status, repo, summary}` in display order. `status` is shown as a chip.
+- Each agent page is a normal post in `_posts/projects/<slug>/agents/<id>/` with `categories: [projects, <slug>]`,
+  `project: <slug>`, `project_agent: <id>`, `agent_page: <n>` (order on the card) and `agent_page_title` (the link
+  text), and `{% include project-agent-nav.html %}` right after `<!-- more -->` and as its last line (the agent's pages in order and a
+  link back to `/tags/<slug>/#agent-<id>`). No `project_step`, so check.py ignores them and they stay out of the
+  "Other posts" list.
+- Platform Wardens' set: five pages for a built agent (Plan and status, How it works, Authentication and access,
+  Security and guardrails, Governance and evals) and one "Plan and design" page for an agent that is only a
+  template repository. Add the other pages when it's built, and update `status` from its manifest's stage.
+
 ## Lessons learned (log as you build)
 
 While building a project (not while writing about it), **log every problem that cost real time or would

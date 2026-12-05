@@ -15,7 +15,7 @@ facts:
 - label: Type
   value: Multi-agent framework for DevOps, SRE and DBA operations
 - label: Stack
-  value: Python, Pydantic AI, Temporal, OpenTelemetry
+  value: Python, Pydantic AI, Temporal, MCP (every external call), OpenTelemetry
 - label: Models
   value: From configuration (LiteLLM to local models by default)
 - label: Hosting
@@ -25,9 +25,29 @@ facts:
 - label: Architecture
   value: System diagram
   url: /posts/projects/platform-wardens/05-technical-architecture/#system-context-and-component-architecture
+agents_title: Agents
+agents_intro: 'One card per agent. Each lives in its own warden-* repository and installs the wardens library; status is its lifecycle stage from its manifest. Built agents have five pages (plan, how it works, authentication and access, security and guardrails, governance and evals); the rest are template repositories with SRE skills and one plan page each until they are built.'
+agents:
+- {id: terraform-drift, name: Terraform Drift, icon: fas fa-code-compare, status: "Shadow, L1; L2 on development stacks", repo: warden-terraform-drift, summary: "Explains drift between cloud resources and their resources.yaml and recommends a fix as a draft PR or a revert; on development stacks it merges or applies after a Slack approval."}
+- {id: change-correlator, name: Change Correlator, icon: fas fa-user-clock, status: "Shadow, L0", repo: warden-change-correlator, summary: "Tells other agents and people who changed or deleted a cloud resource, when, with which client and which ticket covers it, from the provider's audit log."}
+- {id: incident-triage, name: Incident Triage, icon: fas fa-bell, status: "Shadow, L0", repo: warden-incident-triage, summary: "Records a firing alert that routing sent to it as a finding people can see. It proves the alert path; it doesn't diagnose yet."}
+- {id: cicd-triage, name: CI/CD Triage, icon: fas fa-screwdriver-wrench, status: "Build, L0", repo: warden-cicd-triage, summary: "Explains a failed GitHub Actions run: the failed step, cited evidence, likely cause, rerun safety and who should act, and proposes a fix PR a person merges."}
+- {id: stack-author, name: Stack Author, icon: fas fa-pen-ruler, status: "Shadow, L1", repo: warden-stack-author, summary: "In a conversation with a signed-in person, works out the terragrunt stack change, shows the exact diff and opens it as a draft PR when the person confirms."}
+- {id: cluster-upgrade-readiness, name: Cluster Upgrade Readiness, icon: fas fa-arrow-up-right-dots, status: "Shadow, L0", repo: warden-cluster-upgrade-readiness, summary: "Tells the platform team whether each Kubernetes cluster is ready for its next upgrade, what blocks it and the order to do it in."}
+- {id: log-analysis, name: Log Analysis, icon: fas fa-file-lines, status: "Build, L0", repo: warden-log-analysis, summary: "Finds error patterns, spikes and first occurrences in Azure, AWS, GCP or GitHub Actions logs for one scope and window, with redacted examples."}
+- {id: metrics-analysis, name: Metrics Analysis, icon: fas fa-chart-line, status: Qualify, repo: warden-metrics-analysis, summary: "For one metrics source and window, finds anomalies, saturation and change points and returns ranked findings with links to the evidence."}
+- {id: k8s-troubleshooter, name: Kubernetes Troubleshooter, icon: fas fa-dharmachakra, status: Qualify, repo: warden-k8s-troubleshooter, summary: "Diagnoses a failing workload (crash loops, OOM kills, pending pods, failed rollouts, probe failures) and recommends a fix, restart or rollback."}
+- {id: cost-capacity-analyst, name: Cost and Capacity Analyst, icon: fas fa-coins, status: Qualify, repo: warden-cost-capacity-analyst, summary: "Explains cost and capacity trends for cloud, Kubernetes and database resources and recommends rightsizing for a person to apply."}
+- {id: security-posture, name: Security Posture, icon: fas fa-shield-halved, status: Qualify, repo: warden-security-posture, summary: "Summarises vulnerability, policy and patch findings by owner and proposes the order to fix them."}
+- {id: backup-restore-assurance, name: Backup and Restore Assurance, icon: fas fa-database, status: Qualify, repo: warden-backup-restore-assurance, summary: "Investigates backup gaps and failed restore tests and recommends a fix with the evidence."}
+- {id: terraform-plan-reviewer, name: Terraform Plan Reviewer, icon: fas fa-magnifying-glass-chart, status: Qualify, repo: warden-terraform-plan-reviewer, summary: "Reviews the terraform plan on a pull request (destroys, replacements, blast radius, policy issues) and summarises it for the human reviewer."}
+- {id: rollback-advisor, name: Rollback Advisor, icon: fas fa-rotate-left, status: Qualify, repo: warden-rollback-advisor, summary: "When a release correlates with a regression, recommends whether to roll it back, with the evidence, for a person to decide."}
+- {id: alert-quality-reviewer, name: Alert Quality Reviewer, icon: fas fa-volume-xmark, status: Qualify, repo: warden-alert-quality-reviewer, summary: "Reports noisy, flapping and never-actioned alerts each week, with proposed threshold or routing changes for a person to approve."}
+- {id: slo-reporter, name: SLO Reporter, icon: fas fa-gauge-high, status: Qualify, repo: warden-slo-reporter, summary: "Explains SLO burn for a service, links it to incidents and changes, and flags services at risk of exhausting their error budget."}
+- {id: postmortem-drafter, name: Postmortem Drafter, icon: fas fa-file-pen, status: Qualify, repo: warden-postmortem-drafter, summary: "Drafts blameless postmortems, on-call handovers and weekly ops reports from run records and tickets, for a person to edit and publish."}
 diagrams:
 - {type: system-context, title: "Wardens platform", url: /posts/projects/platform-wardens/05-technical-architecture/#system-context-and-component-architecture, diagram: projects/platform-wardens/system-architecture, format: interactive}
-- {type: sequence, title: "Wardens call map", url: /posts/projects/platform-wardens/09-implementation/#feature-development, diagram: projects/platform-wardens/call-map, format: interactive}
+- {type: other, title: "Wardens call map", url: /posts/projects/platform-wardens/09-implementation/#feature-development, diagram: projects/platform-wardens/call-map, format: interactive}
 - {type: data-model, title: "Contracts: task, artifact, run record", url: /posts/projects/platform-wardens/05-technical-architecture/#data-architecture-and-data-models, format: mermaid}
 - {type: user-journey, title: "Daily drift, from the owner's side", url: /posts/projects/platform-wardens/04-user-experience-and-design/#user-flows, format: mermaid}
 - {type: cicd, title: "Merge to a running worker", url: /posts/projects/platform-wardens/12-cicd-and-release-management/#build-automation, format: mermaid}
