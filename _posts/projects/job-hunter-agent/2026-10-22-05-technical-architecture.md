@@ -115,6 +115,11 @@ lower-cased company name. More in [Data and Integration](/posts/projects/job-hun
 - **App to LinkedIn:** my own signed-in browser session, stored on a persistent volume. It's the most
   sensitive credential here, and it never leaves the pod.
 
+> **Update 2026-11-28:** every account can now connect its own LinkedIn. The sidecar runs a small supervisor that
+> gives each account a private home folder, virtual display and loopback port, with a sign-in that works from a
+> phone; it's one sidecar, not a pod per user. Design and status in [One Browser Sidecar, Many LinkedIn Accounts](/posts/projects/job-hunter-agent/linkedin-for-every-account-one-browser-sidecar/).
+{: .prompt-info }
+
 ## Hosting and deployment model
 {: #hosting-and-deployment-model }
 

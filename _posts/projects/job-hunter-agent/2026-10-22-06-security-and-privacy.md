@@ -83,6 +83,12 @@ again by Kopia before upload.
 - Egress isn't restricted. That's a gap: the app needs LinkedIn, Supabase, Wikidata, Google News and
   Slack, and an egress policy listing them would make an exfiltration harder.
 
+> **Update 2026-11-28:** with per-account LinkedIn sessions, the sidecar holds other people's sessions too. Each
+> lives in its own 0700 folder and runs on its own virtual display, so one person's sign-in viewer can't show
+> another's browser. The supervisor's loopback API needs a token that's random per start and mounted only by the
+> app, because other containers in the pod share the loopback. Details in [One Browser Sidecar, Many LinkedIn Accounts](/posts/projects/job-hunter-agent/linkedin-for-every-account-one-browser-sidecar/).
+{: .prompt-info }
+
 ## Input validation and secure coding
 {: #input-validation-and-secure-coding }
 
