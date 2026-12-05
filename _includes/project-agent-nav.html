@@ -1,0 +1,15 @@
+{% comment %}
+  Agent page navigation for a multi-agent project: put an include tag for project-agent-nav.html after
+  <!-- more --> and at the bottom of a post with `project: <key>`, `project_agent: <agent id>`, `agent_page: <n>` and an optional
+  `agent_page_title`. Lists the agent's pages in order and links back to its card on /tags/<project tag>/.
+{% endcomment %}
+{% assign pa_project = site.data.projects[page.project] %}
+{% assign pa_agent = pa_project.agents | where: 'id', page.project_agent | first %}
+{% assign pa_pages = site.posts | where: 'project', page.project | where: 'project_agent', page.project_agent | sort: 'agent_page' %}
+<nav class="project-nav project-agent-nav" aria-label="{{ pa_agent.name | default: page.project_agent }} pages">
+  <a href="{{ '/tags/' | append: page.project | append: '/#agent-' | append: page.project_agent | relative_url }}"><i class="{{ pa_agent.icon | default: 'fas fa-robot' }} fa-fw" aria-hidden="true"></i> {{ pa_agent.name | default: page.project_agent }}</a>
+  {% for p in pa_pages %}
+    <span class="text-muted" aria-hidden="true">·</span>
+    {% if p.url == page.url %}<strong>{{ p.agent_page_title | default: p.title }}</strong>{% else %}<a href="{{ p.url | relative_url }}">{{ p.agent_page_title | default: p.title }}</a>{% endif %}
+  {% endfor %}
+</nav>

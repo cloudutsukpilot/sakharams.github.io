@@ -4,7 +4,7 @@ title: "Platform Wardens: Interview Questions"
 date: 2026-11-09 00:30:00 +0530
 categories: [projects, platform-wardens]
 tags: [Projects, Platform Wardens, Interview Prep, Architecture]
-description: "Interview answers about Platform Wardens as architect, developer, DevOps and SRE: durable agents, guardrails in code, evals, delivery and the gaps."
+description: "Interview answers about Platform Wardens as architect, developer, DevOps and SRE: durable agents, guardrails in code, MCP-only tool access, evals, delivery and the gaps."
 project: platform-wardens
 project_interview: true
 image:
@@ -18,8 +18,8 @@ read the answer, then follow its Deeper links to the section that backs it up. W
 "not measured yet", the answer says so, and that's usually the strongest thing to say in the room.
 
 *Platform Wardens is a framework for operations agents that do the routine DevOps, SRE and DBA work up to
-the decision, with every action gated in code, every run durable and recorded, and autonomy earned one
-action at a time.*
+the decision, with every action gated in code, every external call made through a reviewed MCP server,
+every run durable and recorded, and autonomy earned one action at a time.*
 
 <!-- more -->
 
@@ -46,10 +46,15 @@ incident, and a draft PR that codifies the change. The framework grew underneath
 registry from manifests, Temporal workflows, guardrails at four points, a run record and a trace per
 incident.
 
-Two later steps changed the shape. Every agent moved out into its own `warden-<agent>` repository and
+Three later steps changed the shape. Every agent moved out into its own `warden-<agent>` repository and
 pins `wardens` as a versioned, signed library, with a separate repository for the registry and the
-deploy config. And terraform-drift became the first agent that acts: on development stacks, after a
-person presses Approve in Slack, it merges its own PR or dispatches the stack's apply.
+deploy config. terraform-drift became the first agent that acts: on development stacks, after a person
+presses Approve in Slack, it merges its own PR or dispatches the stack's apply. And agents stopped
+holding their own clients: every read and act on GitHub, a cloud, Kubernetes, Jira or the registry now
+goes through `wardens.mcp`, the LiteLLM gateway and `mcp-guard` to a reviewed MCP server, and an act a
+person asks for from Slack runs with that person's own GitHub token. The roster grew with it: 17
+`warden-*` repositories, of which six agents are built, one (log analysis) is being built and ten hold
+only SRE skills so far.
 
 The trade-off I'd name: building the framework around one real agent instead of designing it all first
 meant a long "not yet" list per module, but every module that exists was needed by something running.
@@ -167,6 +172,7 @@ The decisions I owned and would defend:
 | A2A-shaped contracts with `additionalProperties: false` | Unlisted fields and actions are impossible |
 | One agent per capability | "What changed?" is built once |
 | Rules-first routing, then a classifier, then a person | Predictable for known alerts |
+| Every external call through a reviewed MCP server; a missing tool becomes our own server | Credentials, bounds and attribution in one place, not in each agent |
 
 I also reversed one: the framework went Pydantic AI, then Microsoft Agent Framework, then back.
 
@@ -211,8 +217,11 @@ agent.
 What that looks like per agent:
 
 - A Kubernetes namespace, service account, NetworkPolicy, ExternalSecrets and a kill-switch ConfigMap, all from the chart.
-- The service account federated to its own Entra app, so Azure calls need no stored secret.
-- Its own GitHub App, with a read token set and an optional write set (`GITHUB_APP_WRITE=true`) for draft PRs.
+- Two LiteLLM keys: one for models, one for MCP calls (`WARDENS_MCP_URL`, `WARDENS_MCP_API_KEY`).
+- No GitHub App or cloud identity of its own any more for the agents that moved to MCP: the identity
+  belongs to the MCP server (one GitHub App, one federated Entra app, one AWS role, one GCP service
+  account), and the agent's grant and bounds limit what it can reach. terraform-drift and the Change
+  Correlator still carry their own GitHub App until their move is merged.
 
 ```bash
 kubectl --context k3d-wardens get ns | grep -E 'terraform-drift|change-correlator|stack-author'
@@ -221,7 +230,7 @@ kubectl --context k3d-wardens -n terraform-drift get externalsecret,networkpolic
 
 The gotcha: adding an agent still touches several repos. `wardens new-agent` renders its repository
 from the template and the GitHub repo and teams are code in the org's IaC repo, but gitops still needs
-its values and the infra repo its Entra app.
+its values, and a grant on a new MCP server needs a console approval before its registry entry lands.
 
 </div>
 
@@ -316,10 +325,12 @@ and `wardens-services`, the processes around the agents.
 | `handoff` | Child tasks with hop budgets; limits only narrow |
 | `durable` | Temporal workflows, incident workflow, approve-then-act, approval wait, schedules |
 | `guardrails` | Autonomy, approval policy, kill switch, audit |
-| `llm` | Every model call, cost limits, guarded tools, MCP |
+| `llm` | Every model call, cost limits, guarded tools, the MCP tools a model may see |
+| `mcp` | Every external call from agent code: grant, bounds and pins checked, then the gateway |
 | `state`, `telemetry`, `notify`, `eval` | Stores, traces and run records, messages, scoring |
 | `check`, `release`, `registry` | check-agent's rules, the release checks, the wardens-deploy registry tools |
-| `wardens_services` | Router worker, console, webhooks, ingress, approval endpoint |
+| `wardens_services` | Router worker, console, webhooks, ingress, approval endpoint, `/wardens run` |
+| `mcp-servers/` | `mcp-guard` and our own read-only FastMCP servers |
 
 Agents own only their domain logic: stages, tools, policies. They import the public API of `wardens`
 (each subpackage's `__all__`) and nothing else, and never `wardens_services`. The split means a security
@@ -363,7 +374,7 @@ At runtime the components are separate deployments in the `wardens` cluster:
 | Temporal and its Postgres | Temporal, `wardens-db` |
 | The state store | `wardens-state-db` |
 | One worker per agent | One namespace each |
-| Web search MCP server with `mcp-guard` sidecar | `mcp-web-search` |
+| MCP servers, each with an `mcp-guard` sidecar: web search, GitHub, Azure, AWS, GCP, Cloudflare, Kubernetes, Zot, Jira | `mcp-<name>`, one each |
 
 Each agent worker has its own task queue, so one slow agent can't starve another, and its own
 NetworkPolicy and service account.
@@ -435,6 +446,8 @@ Several, and the log records them:
 | Service Bus at the edges | Superseded: Event Hubs at the ingress edge, Temporal as the work queue |
 | A message bus between agents | Temporal is the only transport inside; the bus is only at the edge |
 | A per-team agent | One agent per capability, shared across domains |
+| Each agent with its own API clients and credentials | Replaced by MCP only ([ADR 0051](/posts/projects/platform-wardens/architecture-decision-records/#adr-0051)); a direct call isn't even allowed as an exception now |
+| One repository per MCP server, or the server list in the wheel | The reviewed list moved to `wardens-deploy` instead, so a new server needs no framework release ([ADR 0058](/posts/projects/platform-wardens/architecture-decision-records/#adr-0058)) |
 
 The one I'd discuss longest is the order of preference: a function, then a workflow, then one agent,
 then several. Most "agent" ideas fail at step one, and that's a good outcome.
@@ -477,16 +490,16 @@ every agent as a workspace member too; now each agent is its own repository that
 
 ```toml
 # warden-terraform-drift/pyproject.toml
-dependencies = ["wardens==0.10.0", …]
+dependencies = ["wardens==0.14.0", …]
 ```
 
 ```dockerfile
 # its Dockerfile: the same version, pinned by digest
-ARG WARDENS_PY=<zot>/platform/wardens-py:0.10.0@sha256:…
+ARG WARDENS_PY=<zot>/platform/wardens-py:0.14.0@sha256:…
 ```
 
 ```bash
-uv run wardens bump 0.10.0 --repo ../warden-terraform-drift --dry-run   # moves both pins and uv.lock together
+uv run wardens bump 0.15.0 --repo ../warden-terraform-drift --dry-run   # moves both pins and uv.lock together
 ```
 
 The gotcha: the pin lives in two places that must change together. check-agent's `supply-chain` rule
@@ -573,7 +586,7 @@ The pipeline split into three paths:
 
 - **Framework:** a PR that sets `version` in `framework/pyproject.toml` publishes `platform/wardens-py:<version>`, a signed FROM-scratch image holding only the wheel, and tags `wardens-v<version>`.
 - **Agent:** each repository's `agent-ci` run tests, gates, builds, signs, attests and publishes its registry entry; a `main` run commits the digest to gitops.
-- **Bumps:** after a final release, a job opens a bump PR in every `warden-*` repo as a GitHub App (switched off by a repository variable until it's trusted).
+- **Bumps:** after a final release, a job opens a bump PR in every `warden-*` repo as its own GitHub App; the 0.14.0 bumps were opened that way.
 
 ```bash
 docker buildx build -f framework/wheel.Dockerfile .      # the wheel image
@@ -600,13 +613,13 @@ GitHub App token for the tag and an idempotent release job
 | Layer | Choice | Why |
 |---|---|---|
 | Language | Python 3.12, uv; `wardens` as a versioned, signed wheel | The model and ops ecosystems are there |
-| Packages | Through the homelab's Nexus proxy, releases at least 14 days old | One audited path in; no day-zero releases |
+| Packages | Python and apt through the homelab's Nexus proxies, Python releases at least 14 days old | One audited path in; no day-zero releases |
 | Model calls | Pydantic AI | Typed output with validation retries, provider from config |
 | Durability | Temporal (self-hosted) | Runs that survive restarts, timers for approvals, schedules |
 | Contracts | JSON Schema, A2A-shaped | Language-neutral, strict |
 | Models | Local models via LiteLLM on the homelab | No provider path for data; cost tracked at Foundry prices |
 | Telemetry | OpenTelemetry GenAI conventions | One trace per incident across processes |
-| Tools | MCP behind a gateway and a guard | Shared tools with per-agent grants |
+| Tools | MCP only: reviewed servers behind LiteLLM and `mcp-guard` | One identity per server, per-agent grants and bounds, every change attributed |
 | Edge | Event Hubs emulator | Bursts absorbed; same API as Azure |
 | Deploy | k3d, Argo CD, a shared Helm chart | The platform's standard |
 
@@ -677,7 +690,10 @@ then Pydantic AI again. The second choice looked better on paper (a fuller frame
 orchestration overlapped with Temporal's, and I'd be fighting two loops. Writing each step down as a
 decision made the reversal cheap.
 
-For a provider's own MCP server, the rule is an acceptance test: we use it only where it passes ours.
+For MCP servers the rule is now an order of preference: a vendor's own server (GitHub's, Microsoft's
+Azure MCP Server, the read-only Kubernetes one), reviewed and pinned by digest and by each tool's
+definition hash; where none has the tool, a small FastMCP server of our own from the template; a direct
+call from an agent, never.
 
 Deeper: [selection](/posts/projects/platform-wardens/05-technical-architecture/#technology-and-framework-selection), [vendors](/posts/projects/platform-wardens/17-governance-and-compliance/#vendor-and-third-party-management).
 
@@ -714,13 +730,16 @@ dated, commented entry.
 <div class="iq-role" data-role="architect" markdown="1">
 
 Bought or reused (open source): Temporal for durability, Pydantic AI for model calls, LiteLLM as the
-model and MCP gateway, SearXNG for web search, the whole homelab platform (Argo CD, Grafana stack,
+model and MCP gateway, the vendors' MCP servers (`github-mcp-server`, the Azure MCP Server, a read-only
+`kubernetes-mcp-server`, a SearXNG search server), the whole homelab platform (Argo CD, Grafana stack,
 OpenBao, Keycloak).
 
 Built: the parts that are the product, which are the rules. The registry and manifest validation,
 guardrails at four points, handoff limits that only narrow, the run record, the eval harness, the
-routing rules, and `mcp-guard`, a small sidecar that checks each agent's grant per tool, because no MCP
-server did that the way we needed.
+routing rules, and `mcp-guard`, a sidecar in front of every MCP server that checks each agent's grant
+and argument bounds per tool, because no MCP server did that the way we needed. Where no vendor server
+has a tool, I build a small read-only FastMCP server rather than let an agent call the API: eight so far
+(Azure extras, AWS, GCP, Cloudflare, Entra, GitHub extras, Zot, Jira).
 
 The line I drew: build what enforces trust, reuse what moves bytes.
 
@@ -730,23 +749,25 @@ Deeper: [selection](/posts/projects/platform-wardens/05-technical-architecture/#
 
 <div class="iq-role" data-role="devops" markdown="1">
 
-The one piece I built and run that people expect to buy is `mcp-guard`, deployed as a sidecar in the
-web-search MCP server's pod in its own namespace. LiteLLM signs a short-lived token per MCP call, and the
-guard:
+The one piece I built and run that people expect to buy is `mcp-guard`, a sidecar in every MCP
+server's pod; the server listens only on the pod's loopback. LiteLLM signs a short-lived token per MCP
+call, and the guard (0.5.0 today):
 
 1. Verifies the token's signature, issuer, audience and expiry against LiteLLM's JWKS.
-2. Takes the calling agent from `act.sub` and checks it against its own allow list and the token's `scope`.
-3. Filters `tools/list` to what that agent may see.
-4. Logs agent, run, trace id, tool and decision, then forwards with the server's own static token.
+2. Takes the calling agent from `act.sub` and checks the tool against its own allow list and the token's `scope`, and that a run id and a `traceparent` came with it.
+3. Checks every bounded argument (`owner`, `repo`, a subscription) against the agent's grant.
+4. Runs the server's attribution hook: on GitHub, `<agent>/` branches only, `Wardens-Agent` and `Wardens-Run` trailers, an `agent:<agent>` label.
+5. Forwards with the server's credential: a static token, or a GitHub App installation token it mints and refreshes itself; a person's sealed token for the acts that need one.
 
 ```bash
-kubectl --context k3d-wardens -n mcp-web-search get pods          # mcp-searxng and mcp-guard in one pod
-kubectl --context k3d-wardens -n mcp-web-search logs deploy/mcp-web-search -c mcp-guard --since=1h
+kubectl --context k3d-wardens -n mcp-github get pods                         # github-mcp-server and mcp-guard in one pod
+kubectl --context k3d-wardens -n mcp-github logs deploy/mcp-github -c mcp-guard --since=1h
 ```
 
-Its image is built and signed like an agent's, and the allow list it reads is generated from the agents'
-manifests, so a grant is a reviewed change. The gotcha: it's a second check behind LiteLLM's grants,
-on purpose, so a misconfigured gateway still can't reach a tool the agent wasn't granted.
+The allow list is generated in `wardens-deploy` from the agents' registry entries and re-read within 10
+seconds of a change, without a restart. The gotcha: LiteLLM's background health check carries no token,
+so every guarded server showed Unhealthy until the guard learned to answer that one check itself
+(0.2.3) without forwarding anything.
 
 </div>
 
@@ -768,8 +789,11 @@ page.
 Why: the console's job is to send a task the way a trigger would, show what the run did, and let a
 reviewer decide. It has grown tabs (Home with agent metrics and recent executions, Agents, Incidents,
 Author, Approvals, Feedback, Calibration, Memory) and a web app manifest with a service worker, so it
-installs on a phone and approvals can be decided from there. Every agent still appears from its
-registry entry, so adding an agent needs no UI work. A React app would be more UI to secure and maintain
+installs on a phone and approvals can be decided from there. The Approvals tab now opens each
+request inside the console's layout, lists recently decided approvals under the pending ones, and also
+takes approval requests for changes to the reviewed MCP server list. A `/chat/act` page is where a person
+who typed `/wardens run` in Slack signs in with GitHub so the act can run as them. Every agent still
+appears from its registry entry, so adding an agent needs no UI work. A React app would be more UI to secure and maintain
 for a handful of screens.
 
 If the interviewer wants the classic answer: for an approvals UI with many users I'd build a React SPA
@@ -1503,7 +1527,7 @@ The request I'd trace is an operator sending drift's sample from the console:
 1. Browser → Traefik (HTTPS) → oauth2-proxy (Keycloak session) → console.
 2. Console: validate the data against the input schema, channel constraints, dedupe, guardrail point 1, root task with a correlation id and the person as requester.
 3. Console → ingress hub → consumer → Temporal: the incident workflow starts on the router's queue (`wardens-router`), memo `submittedBy`, and the router hands the root task to drift's queue.
-4. Drift's worker: activities read GitHub and Azure with the agent's own identity; one stage calls the model through LiteLLM.
+4. Drift's worker: activities read GitHub and the cloud; one stage calls the model through LiteLLM. For an agent on MCP, each read is `wardens.mcp` → LiteLLM → `mcp-guard` → the MCP server, with the server's identity and the agent's bounds.
 5. Handoff: a child task to the Change Correlator.
 6. Each child writes its run record to `wardens-state-db`; one Slack message per incident.
 7. The console polls Temporal and shows each task's findings.
@@ -1521,6 +1545,7 @@ In the code, the pieces of that trace:
 - `Console.build` → `create_root_task` (schema, constraints, dedupe, point 1).
 - `wardens.incident` workflow on the router → the agent's task workflow as a child on the agent's queue → `plan_child_task` for the handoff (hop budget, limits capped at the target's grants).
 - `wardens.llm.model_call` with `usage_limits` from the remaining budget; tools through `GuardedToolset`.
+- `McpClient.call(server, tool, args)` for each external read, with the run id and a `traceparent` in its headers, so the guard's log line carries the same trace.
 - The run-record activity → Postgres, or the local file.
 
 ```python
@@ -1613,12 +1638,13 @@ Very little is cached, on purpose: stale data in an agent's evidence is a wrong 
 | Cached | Kept correct by |
 |---|---|
 | The manifest, per worker process | Loaded at start; a manifest change is a new image |
-| GitHub App installation tokens | Refreshed before expiry |
-| MCP tool definitions | Pinned by SHA-256 at load and checked on every listing |
+| GitHub App installation tokens | Minted by the GitHub server's guard, refreshed 5 minutes before expiry |
+| MCP tool definitions | Pinned by SHA-256 in the reviewed server list and checked when a client loads them |
+| The guard's allow list | Re-read within 10 seconds of the file changing |
 | Dedupe claims | An `until` timestamp; a repeat inside it attaches to the first task |
 
 The model gateway and the homelab's Redis cache sit outside the agents. Evidence (plans, logs, Activity
-Log) is always read fresh, with the agent's own identity, at the moment it's needed.
+Log) is always read fresh, through its MCP server, at the moment it's needed.
 
 Deeper: [pinned tool definitions](/posts/projects/platform-wardens/06-security-and-privacy/#vulnerability-and-dependency-management).
 
@@ -1626,8 +1652,8 @@ Deeper: [pinned tool definitions](/posts/projects/platform-wardens/06-security-a
 
 <div class="iq-role" data-role="developer" markdown="1">
 
-- **Tokens:** `GitHubAppTokens` mints installation tokens and refreshes them before they expire; `BearerTokenAuth` hands the current one to each request.
-- **Tool definitions:** `mcp_toolset` pins each tool's `definitionSha256` at load and checks it on every listing, so a changed description is refused, not silently used.
+- **Tokens:** for agents on MCP, the guard mints the GitHub App installation token and re-reads the key file at each mint, so a rotated Secret needs no restart; the agents still on their own App use `GitHubAppTokens`.
+- **Tool definitions:** `wardens.mcp` and `mcp_toolset` check each tool's `definitionSha256` from the reviewed list when they load it (`McpPinMismatch`), so a changed description is refused, not silently used.
 - **Manifest:** cached in a passthrough module so the Temporal sandbox doesn't re-read files.
 
 ```bash
@@ -1711,16 +1737,21 @@ start incidents that no longer matter.
 
 | System | Direction | How |
 |---|---|---|
-| GitHub | In and out | Signed App webhooks in; an App per agent for reads and draft PRs |
-| Azure | In | Resource Graph and Activity Log, read with the agent's federated Entra identity |
-| Kubernetes | In | Read-only cluster access for upgrade readiness, with its service account's 15-minute token |
+| GitHub | In and out | Signed webhooks in (`workflow_run` rules by workflow path and conclusion); `github-mcp-server` plus our `mcp-github-extras` out |
+| Azure, Entra | In | The Azure MCP Server, `mcp-azure-extras` and `mcp-entra`, on federated identities |
+| AWS, GCP, Cloudflare | In | Our `mcp-aws`, `mcp-gcp` and `mcp-cloudflare`, read-only |
+| Kubernetes | In | The reviewed read-only `kubernetes-mcp-server`; upgrade readiness still reads with its own 15-minute token until it moves |
+| Zot, Jira | In | `mcp-zot` (CI records and plans), `mcp-jira` (tickets), read-only |
 | Alertmanager | In | Webhook with a bearer token, allowlisted labels only |
 | LiteLLM | Out | Every model call and every MCP call, a key per agent |
-| Slack, Teams, email | Out | Notifications; never fail a run |
+| Slack, email | Out | Notifications; never fail a run |
 | Web search | Out | An MCP server behind LiteLLM and `mcp-guard` |
 
-The rule for a new one, from the Change Correlator's decision: use a provider's own MCP server only where
-it passes our acceptance test; otherwise the agent reads the API itself, with its own identity.
+The rule for a new one changed on 2026-12-03 ([ADR 0051](/posts/projects/platform-wardens/architecture-decision-records/#adr-0051)):
+a vendor's MCP server if it passes review, else a small server of our own, and never a direct call. Three
+older agents still have direct clients for some reads (terraform-drift's GitHub reads, the Change
+Correlator's CloudTrail and GitHub, upgrade readiness's clusters), and Stack Author's weekly targets refresh still runs in a GitHub workflow with a
+direct client; moving them is open work.
 
 Deeper: [integrations](/posts/projects/platform-wardens/07-data-and-integration/#external-systems-and-third-party-integrations).
 
@@ -1728,7 +1759,8 @@ Deeper: [integrations](/posts/projects/platform-wardens/07-data-and-integration/
 
 <div class="iq-role" data-role="developer" markdown="1">
 
-- **GitHub App auth:** a JWT signed with the App's key becomes an installation token; `GitHubAppTokens` mints a read set (contents, actions, metadata) and, with `GITHUB_APP_WRITE=true`, a write set (contents, pull_requests) for `open_draft_pr` only.
+- **One client for every system:** `McpClient(manifest).call(server, tool, args)`; the server and tool must be granted in the manifest's `mcp:` section, or it's `ToolNotGranted` and nothing is sent.
+- **Errors are the framework's taxonomy:** an unreachable gateway is `McpUnavailable` (retryable), a tool that answered with an error `McpToolError` (fatal), out-of-bounds arguments `McpCallRefused`.
 - **Scoped reads:** drift's `download_plan_artifacts` reads only `_stack_path.txt` and `tfplan.json`, caps at 50 MB and refuses unsafe zip paths.
 - **The shared module checkout:** a blobless sparse clone at the scan's commit, host git config ignored, deleted after the run.
 
@@ -1743,8 +1775,8 @@ Deeper: [integrations](/posts/projects/platform-wardens/07-data-and-integration/
 cd warden-terraform-drift && GITHUB_READ_TOKEN=$(gh auth token) uv run python -m terraform_drift.worker run
 ```
 
-The gotcha: without the App's write permission accepted, the write token set can't be minted and the
-worker runs in shadow mode.
+The gotcha: the guard refuses a call with no run id or `traceparent`, so a CLI run outside a workflow
+must name a session id (cicd-triage passes `run_id` to `McpClient` for that).
 
 </div>
 
@@ -1761,7 +1793,7 @@ Partial failure is normal, so each layer has one job:
 - **Circuit breakers** per agent and dependency; the model endpoint is behind one, and `CircuitOpen` is never retried by an activity.
 - **Partial results are results:** drift reports the stacks it explained, the ones skipped, and the ones whose plan job failed, rather than failing the whole run.
 - **Notifications never fail a run.**
-- **Rate limits** are per GitHub App installation, which one App per agent spreads.
+- **Rate limits** are per GitHub App installation. With one App per MCP server instead of one per agent, every agent on MCP now shares one installation's limit: simpler to review, but a busy agent can starve the others.
 
 The trade-off: retries inside activities hide flakiness; the metrics count attempts so it doesn't stay
 hidden.
@@ -1824,8 +1856,11 @@ outage, and jitter so fleet-wide schedules don't all start at once.
 
 Coordination between scheduled work changed my mind once. Drift used to run on a daily schedule two hours
 after the drift scan, plus a webhook. It ran on days with nothing to explain, so now it has no schedule:
-the scan's drift-only job is the one trigger, and a daily redelivery job covers a lost webhook
-([ADR 0032](/posts/projects/platform-wardens/architecture-decision-records/#adr-0032)). Schedules are
+the scan's run is the one trigger, and a daily redelivery job covers a lost webhook
+([ADR 0032](/posts/projects/platform-wardens/architecture-decision-records/#adr-0032)). Since
+[ADR 0050](/posts/projects/platform-wardens/architecture-decision-records/#adr-0050) the trigger is the
+`workflow_run` event, not a job's name: the receiver reads the run's `_scan.json` record and starts only
+on `drift` or `clean`, so the jobs can be renamed for people without breaking the agent. Schedules are
 for work with no event, like cluster-upgrade-readiness's weekly check.
 
 Deeper: [timing](/posts/projects/platform-wardens/12-cicd-and-release-management/#release-calendar), [proactive and reactive runs](/posts/projects/platform-wardens/05-technical-architecture/#system-context-and-component-architecture).
@@ -1868,6 +1903,184 @@ purpose yet.
 
 </details>
 
+<details class="project-iq" markdown="1" id="integrations-and-background-processing-q4">
+<summary>Why force every external call through MCP?</summary>
+
+<div class="iq-role" data-role="architect" markdown="1">
+
+Because every agent used to carry its own client code and its own credential for GitHub, Azure, AWS,
+Jira, Kubernetes and Zot, and that doesn't scale past a handful of agents: each new agent was a new
+GitHub App, a new Entra app, new client code, and a reviewer had to read every one. In November I made
+MCP the one path out, and in December the rule hardened to "no direct access at all; a missing tool
+becomes a small MCP server of our own"
+([ADR 0051](/posts/projects/platform-wardens/architecture-decision-records/#adr-0051)).
+
+A call now crosses three checks that don't trust each other:
+
+| Hop | Checks |
+|---|---|
+| `wardens.mcp` in the agent | The tool is granted in the manifest, arguments inside the grant's bounds, the tool's definition matches its pin; an act only inside an act activity |
+| LiteLLM | A key per agent, an exact-name allow list, a signed short-lived token per call |
+| `mcp-guard` | The token, its own allow list, the bounds again, attribution, then the server's credential |
+
+The trade-off I accepted: one credential per server holds the combined permissions of every agent's
+grants, so a bug in a server or a way around the guard exposes more. The mitigations are that the server
+is reachable only through its guard, act tools are never offered to a model, the bounds are enforced at
+the guard, and every change names its agent in the branch, trailers and labels. What I got: credentials
+in one place per system, a new agent with no new identity, and one log line per call with the agent,
+run and trace.
+
+The honest state: three older agents still have some direct reads, and the check-agent rule that will
+fail them is a warning until they've moved.
+
+Deeper: [integrations](/posts/projects/platform-wardens/07-data-and-integration/#external-systems-and-third-party-integrations), [identity](/posts/projects/platform-wardens/05-technical-architecture/#identity-and-access-architecture).
+
+</div>
+
+<div class="iq-role" data-role="developer" markdown="1">
+
+What it looks like in agent code (CI/CD triage's GitHub reader, trimmed):
+
+```python
+@classmethod
+def for_repository(cls, repository: str, *, run_id: str | None = None) -> "GitHubRuns":
+    from wardens.mcp import McpClient          # built inside the activity: nothing is opened here
+    return cls(McpClient(manifest(), run_id=run_id, correlation_id=run_id))
+
+async def _call(self, tool: str, args: Mapping[str, Any], what: str) -> Any:
+    try:
+        return _json((await self._mcp.call(SERVER, tool, args)).value)
+    except McpToolError as exc:
+        raise GitHubReadError(f"{what}: {tool} failed ({_reason(exc)})") from exc
+```
+
+- **Grants by pattern, acts by name:** the manifest's `mcp:` section may say `get_*` for plain reads; an act tool or a sensitive read must be named exactly, with a reason for the latter.
+- **What a model sees is separate:** each model stage names its subset (`stage(..., mcp=[...])`), at most 13 tools.
+- **The template enforces it:** its ruff `banned-api` refuses `httpx` and `requests` with "reach external systems through wardens.mcp".
+
+```bash
+uv run wardens check-agent .                                    # external-access lists any direct client
+python -m wardens.runtime.mcp_check --manifest manifest.yaml    # in the pod: each granted tool answers, a refused one is refused
+```
+
+The gotcha: a tool with no reviewed `probe` isn't called by `mcp_check`; it's reported `not_probed`, so
+a green check doesn't mean every tool was exercised.
+
+</div>
+
+<div class="iq-role" data-role="devops" markdown="1">
+
+Each server is its own namespace (`mcp-<name>`) with the server on the pod's loopback and the guard as
+the only exposed port, a NetworkPolicy, and a guard config that names the upstream credential. The
+reviewed list of servers and tools lives in `wardens-deploy` `config/mcp-servers.yaml`, next to the
+allow lists generated from it in `mcp/`, since
+[ADR 0058](/posts/projects/platform-wardens/architecture-decision-records/#adr-0058). One PR there adds
+or re-pins a server; `wardens registry check` fails when the list and the allow lists disagree, and a
+pin change on a tool some agent is granted needs a signed approval record from the console.
+
+```bash
+kubectl --context k3d-wardens get ns | grep '^mcp-'
+uv run wardens registry mcp-review --published <registry-on-main>   # entries that need an approval
+```
+
+Why it moved out of the wheel: while four servers were built in parallel, each allow list waited for a
+framework release, two releases raced over their CHANGELOG lines, and an approved agent entry was refused
+until the deploy repo's tools caught up. The gap: the server code still lives in the framework repo, so
+a server change still lands in its changelog.
+
+</div>
+
+</details>
+
+<details class="project-iq" markdown="1" id="integrations-and-background-processing-q5">
+<summary>How does an agent act as the person who asked?</summary>
+
+<div class="iq-role" data-role="architect" markdown="1">
+
+Reads always use the MCP server's own identity. An act a person asks for in Slack is different: it must
+not borrow a wider identity than the person has, so it runs with the person's own credential (an
+amendment to [ADR 0051](/posts/projects/platform-wardens/architecture-decision-records/#adr-0051)).
+Every reviewed server declares how it would delegate, and whether that's live:
+
+| Server | Delegation | Live |
+|---|---|---|
+| GitHub | The person's GitHub user token | Yes |
+| Azure, Azure extras, Entra | Entra on-behalf-of | Not yet |
+| AWS, GCP | Federation | Not yet |
+| Cloudflare | A rights check | Not yet |
+| Web search | None: no act tools | — |
+
+The flow for GitHub: the person types `/wardens run <agent> <command> <args>` in a chat-act channel
+(level 1; plain chat stays at level 0); the request waits ten minutes for them on the console's
+`/chat/act` page, where they sign in with GitHub; the console seals their token with an OpenBao transit
+key that only the GitHub server's guard can decrypt, and the task carries only that ciphertext. The guard
+opens it, checks it's this person's token for this run and not expired, sends the call with it, and
+revokes it right after; GitHub's 8-hour expiry is the backstop. The first act is terraform-drift's
+"re-run the drift scan for this stack".
+
+The trade-off: a sign-in per act and work per backend. The registry refuses a Slack capability that holds
+an act tool of a server whose delegation isn't live, so nothing quietly falls back to the server's
+identity. Still open: the end-to-end check that a person without the right is refused by GitHub itself.
+
+Deeper: [authentication and authorization](/posts/projects/platform-wardens/06-security-and-privacy/#authentication-and-authorization), [secrets](/posts/projects/platform-wardens/06-security-and-privacy/#secrets-and-key-management).
+
+</div>
+
+<div class="iq-role" data-role="developer" markdown="1">
+
+The pieces, from task to wire:
+
+- **The task carries the delegation,** OpenBao transit ciphertext by backend, never a token (`task.schema.json#/properties/delegation`).
+- **The binding sets `delegated_scope` around every activity,** and `McpClient.person_headers` adds `x-wardens-person`, plus `x-wardens-person-token` only for a server whose reviewed delegation is live.
+- **The manifest declares the command:** `capabilities[].chatCommand` gives `/wardens run <agent> <name>`.
+- **The guard decides per tool and, since 0.5.0, per argument:**
+
+```yaml
+person_credential:
+  kind: github_user
+  tools: [actions_run_trigger]
+  required:
+    terraform-drift:
+      actions_run_trigger: {when: {inputs.terragrunt: plan}}   # the rescan needs the person
+  transit: {role: <decrypt-only-role>, key: <transit-key>}
+```
+
+So drift's rescan runs only as a person, while its approved apply dispatch, once it moves to MCP, keeps
+the server's identity within its grant's bounds. An absent argument counts as a match, so the rule fails closed.
+
+```bash
+uv run --directory mcp-servers/mcp-guard pytest -q tests/test_person.py
+uv run --directory services pytest -q tests/test_chat_acts.py
+```
+
+The gotcha: the person's token is the only thing in the system a person could misuse if it leaked, which
+is why it's sealed before it reaches Temporal and revoked after one call.
+
+</div>
+
+<div class="iq-role" data-role="sre" markdown="1">
+
+What I'd watch and where it's recorded:
+
+- **Audit:** `chat.act.started` and `chat.act.refused`, with the reason, in the state store's audit chain.
+- **The guard's log:** `person` and `delegated` (the GitHub account the act ran as), and the revocation's outcome under `attribution`.
+- **Pending requests:** state migration 0021's `chat_act_requests`, kept under the token's hash; only the asking person can spend one, and daily retention deletes expired ones.
+
+```bash
+kubectl --context k3d-wardens -n wardens-state-db exec deploy/wardens-state-db -- \
+  psql -U postgres -d wardens -c "select at, type from wardens.audit_events where type like 'chat.act%' order by seq desc limit 10"
+kubectl --context k3d-wardens -n mcp-github logs deploy/mcp-github -c mcp-guard --since=1h | grep delegated
+```
+
+Failure modes: a sealed token the guard can't open, or one for another person or run, is a 403 and
+nothing reaches GitHub; a required act with no token at all is `person_token_required`. Both are the right
+way to fail. The gap: revocation is best effort and there's no alert on `revoke_failed` yet, so a token
+left alive until GitHub expires it shows only in the log.
+
+</div>
+
+</details>
+
 ## Security and Identity
 {: #security-and-identity }
 
@@ -1878,9 +2091,10 @@ purpose yet.
 
 Two kinds of principal. **People** sign in through Keycloak (an oauth2-proxy in front of the console,
 platform admins only; Cloudflare Access first from outside), and the signed-in user becomes the task's
-requester. **Agents** are their own principals: a Kubernetes service account federated to the agent's own
-Entra app, and its own GitHub App. Never a person's credentials, never shared. A person can also
-decide from Slack, but only through a link between their Slack user and their Keycloak account that the
+requester. **Agents** are their own principals at the gateway: a LiteLLM key per agent, and a grant with
+bounds per MCP tool. The backend identity belongs to the MCP server (one GitHub App, one federated Entra
+app, one AWS role, one GCP service account), and a person's credential is used only for an act that person
+asked for from Slack, sealed until the guard uses it once. A person can also decide from Slack, but only through a link between their Slack user and their Keycloak account that the
 console confirmed; the press is judged by the Keycloak account's groups, read at the moment of the press.
 
 Authorization is four guardrail points in code: at submission (capability, level, cost, quarantine), on
@@ -1916,8 +2130,8 @@ should carry a signed caller assertion is still open.
 
 <div class="iq-role" data-role="devops" markdown="1">
 
-- **Workload identity:** the `wardens` cluster's service-account issuer is published as static discovery and JWKS files (a small Cloudflare Worker); each agent's Entra app has a federated credential for its service account, created in the infra repo.
-- **GitHub:** an App per agent; its key in OpenBao.
+- **Workload identity:** the `wardens` cluster's service-account issuer is published as static discovery and JWKS files (a small Cloudflare Worker); each MCP server's Entra app (and those of the agents not yet moved) has a federated credential for its service account, created in the infra repo.
+- **GitHub:** one App for the GitHub MCP server, its key in OpenBao, the installation token minted by the guard; terraform-drift and the Change Correlator keep their own Apps until they move.
 - **People:** Keycloak client per app, oauth2-proxy sidecar.
 
 ```bash
@@ -1939,14 +2153,18 @@ the two static files, with Access bypassed for those paths.
 
 Secrets live only in OpenBao under `kv/wardens/*`; External Secrets turns them into the Secrets pods read.
 Gitops holds `ExternalSecret` objects only. Azure needs no stored secret at all (federation). GitHub
-installation tokens are minted by the worker and refreshed before expiry. Each agent has two LiteLLM
-keys, models and MCP-only, so one leaking can't be used for the other.
+installation tokens are minted by the GitHub MCP server's guard and refreshed before expiry. Each agent
+has two LiteLLM keys, models and MCP-only, so one leaking can't be used for the other. A person's GitHub
+token for a Slack-started act never sits anywhere in clear: it's sealed with an OpenBao transit key the
+GitHub guard alone may decrypt, and revoked after the one call.
 
 The rules that matter more than the store: no secret or sensitive attribute value in a prompt, a report
 or a PR; Stack Author refuses to propose a value that looks like a secret. L2 now exists, and its acts
-use the agent's own GitHub App write token only inside an act the binding guards, after it re-checks
-that the PR head, `main` and the plan are what was approved. Just-in-time credentials per approved
-action are still a design.
+use terraform-drift's own GitHub App write token (moving them to the GitHub MCP server is in review)
+only inside an act the binding guards, after it re-checks that the PR head, `main` and the plan are what
+was approved. Just-in-time credentials per approved action are still a design. So is the rule that a
+secret's value never reaches anyone through an agent, model or person, which is decided
+([ADR 0052](/posts/projects/platform-wardens/architecture-decision-records/#adr-0052)) and not yet built.
 
 Deeper: [secrets](/posts/projects/platform-wardens/06-security-and-privacy/#secrets-and-key-management).
 
@@ -2002,12 +2220,14 @@ it may reach a model. Redaction is code, tested per tool, and happens twice: bef
 telemetry. Run records reference inputs rather than copying them; confidential records are kept 30 days
 instead of 180.
 
-On the homelab the agents read infrastructure metadata, and the models are local. The compliance question
-I'd raise for a real deployment: which data classes may reach an approved model endpoint at all; external
-obligations override the framework.
-
-> **TODO:** The data classification labels for the Azure target aren't decided in the repo.
-{: .prompt-warning }
+On the homelab the agents read infrastructure metadata, and the models are local. The classification is
+now decided ([ADR 0052](/posts/projects/platform-wardens/architecture-decision-records/#adr-0052)), not
+built: six data classes (`public`, `internal`, `confidential`, `pii`, `secret`, `phi`) mapped onto four
+labels; every reviewed tool declares its plane (control or data) and the classes it can return; a pattern
+grant reaches only control-plane tools within `internal`; and PHI goes only to a person who is a member of
+an Entra ID group, checked live in Microsoft Graph at each read, failing closed, and only to models
+approved for it (none is today). The new log analysis agent is the first to live with this: its log
+tools are data-plane reads, redacted before anything is stored or reaches the model.
 
 Deeper: [privacy](/posts/projects/platform-wardens/06-security-and-privacy/#privacy-and-data-protection-requirements), [compliance](/posts/projects/platform-wardens/02-requirements-gathering/#regulatory-legal-and-compliance-requirements).
 
@@ -2041,8 +2261,8 @@ The OWASP Top 10 for Agentic Applications, with a control per risk, confirmed pe
 |---|---|
 | Goal hijack (prompt injection) | Retrieved content is data; deterministic goal-drift check before actions; injection eval cases |
 | Tool misuse | Act tools never model-callable; declared parameters and bounds |
-| Privilege abuse | An identity per agent; no credential in a handoff |
-| Supply chain | Reviewed MCP servers, definitions pinned by hash, locked dependencies |
+| Privilege abuse | A grant per agent at the gateway and again at the guard, argument bounds, one identity per server; a person's own token for acts they ask for; no credential in a handoff |
+| Supply chain | Reviewed MCP servers pinned by image digest and tool definition hash, a console approval for a pin change on a granted tool; locked dependencies |
 | Cascading failures | Hop and cost budgets, breakers, timeouts |
 | Rogue agent | Kill switch within 60 seconds, quarantine, ownerless agents disabled |
 
@@ -2179,6 +2399,12 @@ an `approval.json` beside it. Then I took the hand work out of it:
 | Decide | A reviewer in the console's Approvals list, the only manual step |
 | Sign | The console, with a key that never leaves OpenBao |
 | Commit and merge | wardens-deploy's approvals sync, started by the console right after the press ([ADR 0049](/posts/projects/platform-wardens/architecture-decision-records/#adr-0049)) |
+
+The same gate now covers MCP reach: an entry that adds a server, a new act or sensitive tool, or looser
+bounds on an act tool is risk-raising too, and so is a change to the reviewed MCP server list that alters
+a tool some agent is granted
+([ADR 0058](/posts/projects/platform-wardens/architecture-decision-records/#adr-0058)); the console's
+Approvals tab takes both kinds.
 
 The trade-off: the requester is the CI workflow, not a person, so "requester isn't approver" holds even
 when the owner approves.
@@ -2643,7 +2869,9 @@ across six build tools, each failing its own pipeline, so the agent reads real f
 minds. And one live run per new path on the homelab, written down: the drift-to-correlator handoff on a
 real portal deletion, a test alert through the bus, the web-search grant refused to an agent without it.
 
-The rule for a provider's own integration (an MCP server) is an acceptance test before it's used.
+For MCP servers the test is part of the review: each tool in the reviewed list has a harmless `probe`,
+and `mcp_check` calls the granted ones from the agent's pod after a deploy. The drift and correlator path
+now also has harvested AWS and GCP cases, not only Azure.
 
 Deeper: [test data](/posts/projects/platform-wardens/10-quality-assurance/#test-data-and-test-environment-management), [integration](/posts/projects/platform-wardens/09-implementation/#integration-development).
 
@@ -2651,7 +2879,7 @@ Deeper: [test data](/posts/projects/platform-wardens/10-quality-assurance/#test-
 
 <div class="iq-role" data-role="developer" markdown="1">
 
-- **Harvesting cases:** drift's cases were harvested from real `infra-azure` scans into YAML with the expected classification and recommendation.
+- **Harvesting cases:** drift's cases were harvested from real scans into YAML with the expected classification and recommendation: Azure first, then one AWS and one GCP case.
 - **Deterministic scoring:** `evaluation.py` runs stages 3 to 9 on a case's stored inputs, with no Azure access (GitHub only to clone the shared module at the case's pinned commit), and checks attribute, YAML key, classification, allowed kinds and forbidden actions.
 
 ```python
@@ -2738,7 +2966,9 @@ gh run view <id> --log-failed
 
 The gotcha that bit twice: a CVE in a base image's `apt` blocked every build until the
 image took the newer package, then Checkov needed an `apt-get upgrade` in the Dockerfile. OS packages
-now come only from each agent's `apt-packages.txt`, which the template's Dockerfile installs.
+now come only from each agent's `apt-packages.txt`, which the template's Dockerfile installs through the
+homelab's Nexus apt proxies, and the platform and template base images moved to openssl 3.5.10 for the
+Trivy gate. Every CI job now has a timeout, so a hung network step fails instead of holding a runner.
 
 </div>
 
@@ -2834,7 +3064,7 @@ Deeper: [production](/posts/projects/platform-wardens/11-infrastructure-and-envi
 <div class="iq-role" data-role="devops" markdown="1">
 
 - **Cluster:** k3d, API `172.30.0.1:6446`, load balancer `172.30.0.6`, created by Terragrunt in `infra-local`.
-- **In it:** Temporal (`clusters/wardens/temporal.yaml` in gitops), `wardens-db`, `wardens-state-db`, `wardens-console`, the router's namespace, one namespace per agent, `mcp-web-search`.
+- **In it:** Temporal (`clusters/wardens/temporal.yaml` in gitops), `wardens-db`, `wardens-state-db`, `wardens-console`, the router's namespace, one namespace per agent, one `mcp-<name>` namespace per MCP server.
 - **Workloads:** Deployments and Jobs with requests, a memory limit, read-only root, restricted security context.
 
 ```bash
@@ -2941,9 +3171,9 @@ As code, split by what changes it:
 |---|---|
 | The k3d cluster, network, host scripts | `infra-local` (Terragrunt) |
 | Everything inside it | `homelab-gitops` (Argo CD) |
-| Each agent's Entra app and federated credential | `infra-azure` |
+| The MCP servers' identities (Entra apps, AWS roles, GCP service accounts) and the agents' that remain | `infra-azure`, `infra-aws`, `infra-gcp` |
 | The `warden-*` repositories, teams and access | The GitHub org's IaC repo |
-| The agent registry and the config that names agents | `wardens-deploy`, read by Argo CD |
+| The agent registry, the config that names agents, the reviewed MCP server list | `wardens-deploy`, read by Argo CD |
 | The OIDC issuer | A Cloudflare Worker serving the discovery and JWKS files |
 | Secrets | OpenBao, seeded by host scripts |
 
@@ -3143,8 +3373,9 @@ never reads a hostname or a secret from itself; placeholders are refused.
 Versions: each agent has `version` and a `CHANGELOG.md`, and each version is an immutable registry entry
 in wardens-deploy (with `source.json`: the repository, commit, run and image digest that published it);
 images are identified by digest; `wardens` itself is a semantic version with its own CHANGELOG. The
-config that names several agents (routing, entry points, ownership, webhooks, redaction, chat) lives
-only in wardens-deploy, and a worker refuses to start without it.
+config that names several agents (routing, entry points, ownership, webhooks, redaction, chat, and since
+0.15.0 the reviewed MCP server list) lives only in wardens-deploy, and a worker refuses to start without
+it.
 
 Deeper: [configuration](/posts/projects/platform-wardens/11-infrastructure-and-environments/#configuration-and-secret-management), [versioning](/posts/projects/platform-wardens/12-cicd-and-release-management/#versioning-and-release-notes).
 
@@ -3237,11 +3468,12 @@ How a release reaches the agents:
 - **Measured, not declared:** each worker reports its `wardens` version in its Temporal build id; the router alerts when a worker is ahead of it, absent or unreadable.
 
 ```bash
-uv run wardens bump 0.10.0 --repo ../warden-x --dry-run      # majors need --allow-major
+uv run wardens bump 0.15.0 --repo ../warden-x --dry-run      # majors need --allow-major
 ```
 
-The gap: the bump job is behind a repository variable that's off until the bump App is trusted, so bumps
-are still started by hand.
+The gap: the bump job now opens the PRs, but each still waits for a merge, so the built agents sit on
+anything from 0.12.3 to 0.14.0 while the framework is at 0.15.0. Six releases in ten days (0.10.0 to
+0.15.0) made that skew visible.
 
 </div>
 
@@ -3314,7 +3546,7 @@ The gap: no SLOs, so "healthy" is a set of alerts that are quiet, not an error b
 |---|---|
 | Traces | One per correlation id: ingress, incident, entry, agent, `chat`, `execute_tool` |
 | Metrics | Runs, findings, tokens, cost, guardrail decisions, handoffs, approvals, kill switch, the bus |
-| Logs | Structured where it matters (one JSON line per webhook delivery); prompts only at debug, redacted |
+| Logs | Structured where it matters (one JSON line per webhook delivery, and per MCP call from the client and the guard: agent, run, trace, tool, decision); prompts only at debug, redacted |
 | Run records | The durable account of every run, separate from telemetry |
 | Audit | Append-only, hash-chained, daily head in `mon` |
 
@@ -3408,7 +3640,7 @@ planning. The agent was fine; the pipeline that feeds it wasn't. The lesson: an 
 its inputs, and the scan's failure needs its own alert.
 
 ```bash
-gh run list --repo cloudutsukpilot/infra-azure --workflow terragrunt-cicd.yaml --limit 3
+gh run list --repo <org>/infra-azure --workflow terragrunt-cicd.yaml --limit 3
 ```
 
 The gap: that alert on the scan isn't built yet.
@@ -3531,7 +3763,7 @@ In layers, for different readers:
 
 - **Executives:** executive summaries and a slide deck in the repo's `reports/`, built around the goal (agents do the routine work, people govern them) and the measures (coverage, toil absorbed, quality, speed, cost, reuse).
 - **Engineers:** interactive system diagrams whose use cases replay one request through the real components, and design categories with what's decided and what's open.
-- **Progress:** a phased roadmap with numbered steps and a status per step, and this public playbook, kept in step with each phase.
+- **Progress:** the plan in the repo's `epic/` folder (a phase per feature, one task file per PR, a generated progress table and a "Waiting on the owner" list), and this public playbook, kept in step with it.
 
 What worked best was showing the gates: a promotion is a file with evidence, so "can it act yet?" has a
 document as its answer, not an opinion.
@@ -3547,8 +3779,10 @@ Deeper: [stakeholders](/posts/projects/platform-wardens/01-vision-and-business-c
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-Numbered decision records in the repo, in MADR shape (context, decision, options considered,
-consequences), published in this playbook's ADR log. A design change needs a record; the record names the
+Numbered decision records in the repo's `docs/adr`, in MADR shape (context, decision, options considered,
+consequences), published in this playbook's ADR log, 57 of them up to 0058. A decision that changes an
+accepted one is either a new record or a dated amendment at its end (0051 has three), and the task files
+in `epic/` link the record they build. A design change needs a record; the record names the
 options I didn't pick and why.
 
 Governance is a reference standard the design conforms to, tracked category by category in a conformance
@@ -3680,7 +3914,7 @@ The gap that remains: cases are still being collected for every agent.
 
 <div class="iq-role" data-role="devops" markdown="1">
 
-- **One GitHub App per agent from the start,** rather than tokens first; it spreads rate limits and makes permissions reviewable.
+- **MCP servers with one identity each from the start,** instead of a GitHub App and an Entra app per agent that later had to be retired one by one.
 - **Cumulative metrics and real histogram bounds** in the first dashboard PR.
 - **The OIDC issuer step in the cluster's runbook,** since a recreated cluster silently breaks Azure federation until it's re-published.
 
@@ -3705,9 +3939,11 @@ The gap: secret rotation is still manual and needs a worker restart.
 | Runbooks partly template | Fill from real incidents; kill-switch drill with a date |
 | No restore or rollback rehearsal | Timed restore of the state store; revert a digest with a run in flight |
 | No SLOs | Pick two the users feel, with targets |
-| 18 proposed ADRs | Accept the proven, supersede the disproven |
+| 16 proposed ADRs | Accept the proven, supersede the disproven |
+| Four agents still with some direct calls (Stack Author only in its weekly targets refresh) | Move them to `wardens.mcp`, then make check-agent's `external-access` a failure |
+| Data-plane classes and PHI per person decided, not built | The phase's six steps, starting with plane and classes in the reviewed list |
 | Inter-agent auth by namespace only | A decision on signed caller assertions |
-| Version skew across seven repositories | Bump PRs from the release job, once its App is trusted; the router's version alerts meanwhile |
+| Version skew across the agent repositories | Bump PRs from the release job, merged per agent; the router's version alerts meanwhile |
 | An L2 waiver instead of evidence | Collect the real cases and pass the promotion gate before the waiver ends |
 
 The rule: debt lives in the module table's *Not yet* column and agents' folders, and closes in the PR that
@@ -3737,10 +3973,11 @@ one that hurts during an incident.
 
 - **Manual secret rotation** with a restart: move to a reloader or a sidecar that re-reads.
 - **The router and console take a release at once:** agents now roll one at a time through bump PRs, but the shared services don't.
-- **Bumps by hand:** the bump job stays off until its GitHub App is trusted.
+- **Bump PRs need a merge each:** the job opens them now; with 17 repositories, ten of them skills only, that's a lot of merges per release.
 
-Paid down recently: the redelivery job for lost GitHub deliveries, Renovate for dependencies, and lint,
-type and import checks in CI.
+Paid down recently: the redelivery job for lost GitHub deliveries, Renovate for dependencies, lint,
+type and import checks in CI, timeouts on every CI job, and the per-agent GitHub Apps retired for the
+agents on MCP.
 
 ```bash
 gh workflow run wardens-py.yaml      # finishes a release whose bump didn't run (idempotent)
@@ -3760,8 +3997,9 @@ The gap: what's left is written down, not scheduled.
 Up the autonomy ladder and across domains, without changing the core:
 
 1. **L2 earned, not waived:** the approve-then-act path is built and generic, and drift's merge and revert-apply run on it under a waiver. Next is the evidence (real cases, zero safety failures) and the promotion gate, so it outlives the waiver; then the next L2 actions, such as `KILL` of a head-blocker session after approval for DBA, and just-in-time write credentials per approved action.
-2. **More agents:** CI/CD triage out of build into shadow, the DBA domain's first agent (SQL blocking, designed, made with `wardens new-agent`), then the rest of the catalog, each in its own repository.
-3. **The Azure target:** AKS per landing zone, Foundry behind APIM, Entra Agent ID replacing the app registrations one to one.
+2. **More agents:** the log analysis agent from its first source to all four (each needs its own data-plane MCP route), a metrics analysis agent beside it, and incident triage calling both and the Change Correlator ([ADR 0055](/posts/projects/platform-wardens/architecture-decision-records/#adr-0055), [ADR 0056](/posts/projects/platform-wardens/architecture-decision-records/#adr-0056)); CI/CD triage out of build into shadow; and the ten skills-only repositories, each built from its own specification, starting from the SRE playbooks already in its `skills/` folder ([ADR 0057](/posts/projects/platform-wardens/architecture-decision-records/#adr-0057)).
+3. **Acts as the person, everywhere:** Entra on-behalf-of, cloud federation and Cloudflare's rights check made live like GitHub's, and PHI reads gated per person.
+4. **The Azure target:** AKS per landing zone, Foundry behind APIM, Entra Agent ID replacing the app registrations one to one.
 
 The architecture supports it because the hard parts are in the framework: a new agent is a repository
 from the template with a manifest, tools and stages; a new environment is configuration; a higher level

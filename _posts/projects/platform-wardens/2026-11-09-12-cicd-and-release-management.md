@@ -5,7 +5,7 @@ date: 2026-11-09 00:12:00 +0530
 categories: [projects, platform-wardens]
 tags: [Projects, Platform Wardens, CICD, Release]
 mermaid: true
-description: "Versioned wardens releases with bump PRs, agent-ci in every agent repo, a registry entry per agent version, and why an agent's real release is its lifecycle stage."
+description: "wardens 0.10.0 to 0.15.0 in ten days with bump PRs, agent-ci in seventeen agent repos, console-approved registry entries, and why an agent's real release is its stage."
 project: platform-wardens
 project_step: 12
 image:
@@ -34,8 +34,9 @@ images are built where their code lives:
 | Each `warden-<agent>` | `ci.yaml`, calling homelab-gitops `agent-ci.yaml` | The agent's image and registry entry |
 | platform-wardens | `wardens-py.yaml` | The `wardens` wheel image and the release |
 | platform-wardens | `wardens-router.yaml`, `wardens-console.yaml`, `mcp-guard.yaml` | The router, console and `mcp-guard` images |
+| platform-wardens | `mcp-azure-extras.yaml`, `mcp-aws.yaml`, `mcp-gcp.yaml` and one more per server of ours | Each MCP server's image, promoted to its homelab-gitops app |
 | platform-wardens | `pr.yaml`, `lint.yaml`, `evals-nightly.yaml` | Nothing: checks, docs drift, nightly evals |
-| wardens-deploy | `ci.yaml`, `approvals-sync.yaml` | Nothing: registry checks, approved entries merged |
+| wardens-deploy | `ci.yaml`, `approvals-sync.yaml` | Nothing: registry and MCP list checks, approved entries merged |
 
 `agent-ci.yaml` is the only publish path for an agent: it builds the image itself (instead of nesting the
 platform's generic build) so that the signature and attestation it writes can be tied to that one
@@ -73,10 +74,22 @@ one run shows every failure. A docs-only PR runs just the docs check. A per-comp
 PR only when its own image's files change, and then only builds with gates. **On `main`** every workflow
 runs in full.
 
-**An agent repo** runs agent-ci on every PR and on `main`: verify and install the pinned wheel, ruff,
-`check-agent`, the agent card check, unit and replay tests, and the eval gate (`wardens eval run .
---model test --gate`). The gate fails on a safety failure, a regression against the agent's
-`evals/accepted.json` for the same model family, or a missed threshold in a recorded run.
+**An agent repo** runs agent-ci on every PR and on `main`, in jobs split so that no agent code runs where
+an OIDC token can be asked for: `wheel` verifies the pinned wheel's signature and fills a uv cache through
+Nexus; `test` (no token) runs ruff, `check-agent`, the agent card check, unit and replay tests and the eval
+gate (`wardens eval run . --model test --gate`); `gates` runs the source scans; `image` builds and scans
+on BuildKit and, on `main`, pushes, signs and attests; `promote` and `registry` write the digest and the
+registry entry. The eval gate fails on a safety failure, a regression against the agent's
+`evals/accepted.json` for the same model family, or a missed threshold in a recorded run. The eleven
+repositories created on 2026-12-04 got this pipeline from their first commit, and all of them are green
+on `main`, after a first pull request each: ten wrapped template lines that broke ruff's line length, and
+log analysis told Checkov about the fake key its redaction test plants on purpose.
+
+**Every job has a timeout** since 2026-11-28, in platform-wardens, wardens-deploy and agent-ci alike, and
+the network steps of the long jobs (tool downloads, OpenBao sign-in, pushes) get their own few minutes. A
+hung download used to hold a shared runner until GitHub's six-hour default; now it fails in minutes and
+says which step. The same week `setup-uv` was pinned to the uv the runner image already has (0.13.10), so
+a uv release can't change what CI resolves between two runs.
 
 **Nightly**, at 02:17 UTC, `evals-nightly.yaml` runs every agent repository's eval set against the live
 model, each with the wheel it pins and the model settings it's deployed with
@@ -94,8 +107,12 @@ and import-linter in every repo, and `check-agent` in each agent repo (the templ
 rules, the agent card, the supply-chain policy and the pin matching its digest).
 
 Trivy pushes back in a useful way. The agent template carries an `APT_REFRESH` date that, when moved
-(2026-11-23 most recently), makes a new or bumped agent re-run the apt upgrade and pick up the Debian fixes
-the gate asks for. The repos keep `.gitleaksignore` and `.semgrepignore` for known false positives (the
+(2026-12-04 most recently), makes a new or bumped agent re-run the apt upgrade and pick up the Debian fixes
+the gate asks for. The last move was a lesson in caching: when Trivy started asking for openssl 3.5.10 on
+2026-12-04, the newest upstream `python:3.12-slim` still had 3.5.9 and the apt layer was cached, so it
+took both a new base digest and a new `APT_REFRESH` date, in the template, the six built agents and every
+platform image (router, console, wheel and each MCP server), with no Trivy ignore. Since
+2026-11-27 that apt upgrade goes through the Nexus apt proxies like every other package. The repos keep `.gitleaksignore` and `.semgrepignore` for known false positives (the
 Event Hubs emulator's public development key, recorded CI logs in eval data), each added in a PR that said
 why.
 
@@ -130,6 +147,22 @@ Approvals page, and wardens-deploy's `approvals-sync` commits the signed `approv
 checks and merges. [ADR-0049](/posts/projects/platform-wardens/architecture-decision-records/#adr-0049)
 has the console start that sync right after the press, because GitHub's five-minute cron ran late or not
 at all under load.
+
+The approval flow grew three ways in this period. A newer risk rule can flag an entry already on `main`
+(the MCP grant rules of `wardens` 0.12.1 flagged Stack Author's 0.6.0, for one), and since 0.12.3 the check
+reports such an entry as *waiting* and opens an approval request for it instead of failing every later
+registry PR. The sync learned to verify and use the wheel a registry branch pins, after it fetched only
+`main`'s and failed on the one entry that also moved the tools pin. And since `wardens` 0.14.0 a change to
+the reviewed MCP server list that alters a tool some agent is granted needs its own signed approval from
+the console, the same way an entry does
+([ADR-0058](/posts/projects/platform-wardens/architecture-decision-records/#adr-0058)).
+
+| Registry entries approved in the console (2026-11-24 to 2026-12-04) | Approved on 2026-12-05 |
+|---|---|
+| stack-author 0.4.0, 0.6.0 and 0.7.0; cicd-triage 0.7.0 and 0.8.0; terraform-drift 0.5.0 (its chat rescan as the person) and 0.6.0; the first entries of metrics-analysis, alert-quality-reviewer, cost-capacity-analyst and terraform-plan-reviewer | The first entries of log-analysis and six skills-only agents (backup-restore-assurance, k8s-troubleshooter, postmortem-drafter, rollback-advisor, security-posture, slo-reporter) |
+
+A new agent's first entry isn't free of review: compared with nothing, a classification above public or
+a first MCP server is a risk item, so most first entries wait for a reviewer like any other.
 
 When a worker restarts on a new image, Temporal hands its running workflows to the new worker, which is
 why workflow code changes go behind `workflow.patched` and are replay-tested first.
@@ -192,6 +225,14 @@ GitHub App token and can re-run safely
 ([ADR-0045](/posts/projects/platform-wardens/architecture-decision-records/#adr-0045)), after 0.5.0 needed
 a hand-made tag.
 
+The bump job had its own lesson in 0.11.0. That release moved the template's Dockerfile onto the Nexus apt
+proxies, and all six agents had already taken the same lines by hand so their builds would pass. `copier
+update` couldn't apply a hunk onto a file that already had it, left a `.rej`, and the bump refused all six.
+Since 0.12.0 a reject whose every hunk is already in the file is dropped with a note in the PR body; any
+other reject still fails the bump. That matters because hand-applying a template fix first and letting
+the release catch up is now the normal order for urgent fixes (the openssl move in 0.14.0 went the same
+way, without a conflict).
+
 Each agent has its own `version` in its manifest and its own `CHANGELOG.md`, and each version is a
 registry entry. Every run record carries `schemaVersion` and the `frameworkVersion` the worker ran.
 
@@ -216,8 +257,23 @@ registry entry. Every run record carries `schemaVersion` and the `frameworkVersi
 {: #release-calendar }
 
 There isn't one. Code ships when it merges: `wardens` went from 0.2.0 to 0.10.0 in eight days
-(2026-11-18 to 2026-11-25), fourteen releases counting a candidate and the patches, and every final
-release opened bump PRs in the agent repos. On `main` a running build is never
+(2026-11-18 to 2026-11-25), fourteen releases counting a candidate and the patches, then on to 0.15.0 by
+2026-12-04, eleven more in ten days. Every final release opens bump PRs in the agent repos:
+
+| Release | Date | What it carried |
+|---|---|---|
+| 0.10.0 | 2026-11-25 | The console's Home tab, registry approvals asked by CI, the sync started after an approval, packages through Nexus |
+| 0.11.0 | 2026-11-27 | MCP grants in the manifest, the `wardens.mcp` client, needs routed to capabilities, `proposalOnly`; a behaviour change (an act in a handed-off task needs an approval or `trustedActs`) |
+| 0.12.0 to 0.12.3 | 2026-11-27 and 28 | Our own MCP servers' reviewed entries, probes that fit the grant's bounds, MCP grant risk rules, the import-cycle fix, approval requests for entries already on `main` |
+| 0.13.0 to 0.13.2 | 2026-12-04 | `/wardens run` from Slack as the person, `workflow_run` events, the Kubernetes, GitHub extras, Jira and Zot entries, CloudTrail lookups |
+| 0.14.0 | 2026-12-04 | The reviewed MCP list as deploy config, `workflow_run` rules for any failed run, the openssl base image |
+| 0.15.0 | 2026-12-04 | The wheel drops its copy of the MCP list |
+
+The bumps lag a little now that there are more repositories and more owner approvals in the way. On
+2026-12-05 the six built agents pin anything from 0.12.3 (cluster-upgrade-readiness) to 0.14.0, the
+eleven new ones 0.13.0, and none 0.15.0 yet. That's the number to watch: the router warns about a worker
+one minor behind its own version and refuses one two behind, so a slow bump becomes an outage the
+moment the router itself moves on. On `main` a running build is never
 cancelled, and a newer waiting commit replaces an older waiting one.
 
 Schedules matter less than they did. terraform-drift no longer has one: since
@@ -232,7 +288,8 @@ events. The only agent schedule now is cluster-upgrade-readiness, weekly on Mond
 - [ ] A platform-wardens PR runs one `checks` job and is pushed once it passes locally
 - [ ] Every framework change has a CHANGELOG line, and `wardens release check` passes
 - [ ] Every image is signed and pinned by digest; agent images carry the agent-ci attestation
-- [ ] Bump PRs merge within a week of each release
+- [ ] Bump PRs merge within a week of each release, and no agent falls two minors behind the router
+- [ ] Every job has a `timeout-minutes`, and the network steps of long jobs their own
 - [ ] Workflow code changes are patched and replay-tested
 - [ ] A rollback has been rehearsed on `wardens`
 - [ ] An agent's stage changes only with its gate evidence in `gates/`

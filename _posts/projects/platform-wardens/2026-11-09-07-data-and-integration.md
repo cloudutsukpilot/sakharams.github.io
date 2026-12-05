@@ -4,7 +4,7 @@ title: "Platform Wardens: Data and Integration"
 date: 2026-11-09 00:07:00 +0530
 categories: [projects, platform-wardens]
 tags: [Projects, Platform Wardens, Data, Integration]
-description: "What Platform Wardens stores, for how long, how its schemas and registry change, and the contracts at its edges: alerts, GitHub, Slack, the bus, models and MCP."
+description: "What Platform Wardens stores and for how long, its data classes, and the contracts at its edges: alerts, GitHub runs by id, Slack, the bus, and MCP as the only way out."
 project: platform-wardens
 project_step: 7
 mermaid: true
@@ -15,8 +15,8 @@ image:
 
 Platform Wardens owns very little data and reads a lot of other people's. Its own data is the record of
 what the agents did: run records, artifacts, the audit chain. Everything else (plans, logs, Activity Log
-entries, alerts) belongs to another system and is read with the agent's own identity, at the moment
-it's needed. The integration work is mostly about the edges: what comes in, in what shape, and what
+entries, alerts) belongs to another system and is read at the moment it's needed, and since 2026-12-03 only
+through an MCP server behind `mcp-guard`. The integration work is mostly about the edges: what comes in, in what shape, and what
 happens when it comes in twice.
 
 <!-- more -->
@@ -32,7 +32,7 @@ happens when it comes in twice.
 | Approvals, verdicts on runs, chat links and threads | The services (`wardens-state-db`) | Internal; chat text is checked for secrets before it's kept, and stays out of Temporal history |
 | Workflow history | Temporal (`wardens-db`) | Operational; replay only |
 | Manifests, prompts, eval cases | The agent's owner, in the agent's own `warden-<agent>` repository | Reviewed like code |
-| Published registry entries, deploy config | `wardens-deploy` | Reviewed; an entry that raises risk needs a signed approval |
+| Published registry entries, deploy config, the reviewed MCP server list | `wardens-deploy` | Reviewed; an entry that raises risk, or a changed pin on a tool an agent is granted, needs a signed approval |
 | Plans, CI logs, Activity Log, CloudTrail, Jira tickets, cluster state | The system that produced them | Read in place, referenced, not copied |
 | Traces, metrics, logs | The platform's `mon` cluster | Redacted at the source |
 
@@ -43,6 +43,14 @@ people reaches a model" was designed out rather than allowed: when the Change Co
 tickets, assignees, reporters and comment authors aren't sent, and emails, mentions and account ids are
 removed from the text first
 ([ADR-0036](/posts/projects/platform-wardens/architecture-decision-records/#adr-0036)).
+
+The classification itself got sharper on 2026-11-28
+([ADR-0052](/posts/projects/platform-wardens/architecture-decision-records/#adr-0052)): six classes (`public`,
+`internal`, `confidential`, `pii`, `secret`, `phi`) mapped onto the four labels, with `secret` standing apart because
+its value never reaches anyone through an agent. Every reviewed MCP tool is to declare its plane and the worst class
+it can return, and resource tags named `data-classification` are the source of truth for what a resource holds. This
+is decided, not built; the full design is in
+[Security and Privacy](/posts/projects/platform-wardens/06-security-and-privacy/#privacy-and-data-protection-requirements).
 
 ## Data retention and deletion
 {: #data-retention-and-deletion }
@@ -67,8 +75,8 @@ reviewed code change, not a setting someone can quietly turn down.
 
 The state store's schema is owned by the framework as numbered migrations, applied by
 `python -m wardens.state.migrate`. In gitops it runs as a plain Kubernetes Job from the console image,
-named after the newest migration (twenty migrations by wardens 0.10.0, the last for the chat link's
-channel). A Job can't change once created,
+named after the newest migration (22 by wardens 0.14.0: the last two record a person's acts from Slack and
+approval requests for the reviewed MCP server list). A Job can't change once created,
 so a new migration means a new Job name and an image that carries it; migrating twice changes nothing.
 It's a sync wave after the password and pull secrets, and not an Argo CD hook, so self-heal never
 recreates a finished Job.
@@ -118,29 +126,39 @@ People's verdicts on runs leave the console only one way: a read-only endpoint t
 which serves run id, stage, verdict, state and case id and nothing about the people
 ([ADR-0044](/posts/projects/platform-wardens/architecture-decision-records/#adr-0044)).
 
-The one import is eval cases: drift's cases were harvested from real drift scans of `infra-azure`, and
-CI/CD triage's 42 real cases from harvested failed runs (plus 17 from the failure lab), each stored as
-YAML with the inputs and the expected outcome.
+The one import is eval cases: drift's cases were harvested from real drift scans of `infra-azure`, and since
+2026-11-30 from `infra-aws` and `infra-gcp` too (one each, a tag on the AWS test VPC and a routing-mode change on the
+GCP test network, labels confirmed by the owner); CI/CD triage's 42 real cases came from harvested failed runs (plus
+17 from the failure lab). Each is stored as YAML with the inputs and the expected outcome, and drift's harvest now
+reads a scan's plans from Zot first.
 
 ## External systems and third-party integrations
 {: #external-systems-and-third-party-integrations }
 
+Every system below is reached through an MCP server, or is moving there
+([ADR-0051](/posts/projects/platform-wardens/architecture-decision-records/#adr-0051)):
+
 | System | Used by | How |
 |---|---|---|
-| GitHub | Drift, Stack Author, CI/CD triage, the Change Correlator, the webhook | A GitHub App per agent; installation tokens; signed webhooks in, including org and repository change events |
-| Azure (Resource Graph, Activity Log) | Drift, Change Correlator | Entra workload identity federation, read only |
-| AWS CloudTrail event history | Change Correlator | `LookupEvents` through a federated read-only role, no keys; built, waiting for its role and a live check ([ADR-0035](/posts/projects/platform-wardens/architecture-decision-records/#adr-0035)) |
-| Jira Cloud | Change Correlator | REST search, read only, a dedicated viewer account whose token is in OpenBao; a model only ranks the candidates the rules found ([ADR-0036](/posts/projects/platform-wardens/architecture-decision-records/#adr-0036)) |
-| Kubernetes APIs | Cluster Upgrade Readiness | Read only, with its own 15-minute service account token |
+| GitHub | Drift, Stack Author, CI/CD triage, the Change Correlator, the webhook | `github-mcp-server` and our `mcp-github-extras` (the events feed) behind one GitHub App; CI/CD triage and Stack Author read through it, drift's Slack rescan acts through it as the person, and drift's other calls and the correlator's still use their own Apps until their moves land. Signed webhooks in, including org and repository change events |
+| Azure (Resource Graph, Activity Log, ARM) | Stack Author, Change Correlator | The Azure MCP Server, our `mcp-azure-extras` and `mcp-entra`, one Entra app by workload identity federation, read only. The correlator still reads with its own Entra app |
+| AWS | Stack Author, Change Correlator | Our `mcp-aws` (Cloud Control, and `cloudtrail_lookup` since 2026-12-04). The correlator's CloudTrail reads run today with its own role, allowed only `LookupEvents`, live since 2026-11-29 ([ADR-0035](/posts/projects/platform-wardens/architecture-decision-records/#adr-0035)) |
+| Google Cloud, Cloudflare | Stack Author | Our `mcp-gcp` and `mcp-cloudflare`, read only |
+| Jira Cloud | Change Correlator | Our `mcp-jira` (issue search and get, sensitive, granted by exact name) with a dedicated service user, deployed with its credential on 2026-12-05; the correlator still calls Jira's REST search itself until it moves. A model only ranks the candidates the rules found ([ADR-0036](/posts/projects/platform-wardens/architecture-decision-records/#adr-0036)) |
+| Zot (CI run records and plans) | Webhook receiver, drift, Stack Author | The receiver reads drift-scan records with its own read-only account; Stack Author reads plans through our `mcp-zot` (0.7.0), and drift's move is waiting for the owner |
+| Kubernetes APIs | Cluster Upgrade Readiness | Read only, with its own 15-minute service account token today; `kubernetes-mcp-server` (read only, no Secrets) is deployed for its move |
 | LiteLLM | Every model call, MCP | A virtual key per agent, a model key and an MCP-only key |
 | Alertmanager (Mimir) | Incident triage | Webhook with a bearer token |
 | Slack | Team chat, approval cards | One app: events, presses and commands in through the relay; posts out only from the chat egress worker, which alone holds the bot token |
 | Slack, Teams, email (notify) | Findings digests and failure notices | Incoming webhooks, Teams Workflows, Graph email |
 | SearXNG (web search) | Agents granted it | MCP through LiteLLM and `mcp-guard` |
 
-The Change Correlator's decision ([ADR-0016](/posts/projects/platform-wardens/architecture-decision-records/#adr-0016))
-sets the rule for adding one: a provider's own MCP server is used only where it passes our acceptance
-test; otherwise the agent reads the API itself.
+The rule for adding a system changed with it. The Change Correlator's decision
+([ADR-0016](/posts/projects/platform-wardens/architecture-decision-records/#adr-0016)) used a provider's MCP server
+only where it passed our acceptance test and otherwise read the API directly. Now the fallback is our own small
+FastMCP server on the same kind of read-only identity, never a direct client, and the server's entry goes into the
+reviewed list in wardens-deploy
+([ADR-0058](/posts/projects/platform-wardens/architecture-decision-records/#adr-0058)).
 
 ## Event and messaging contracts
 {: #event-and-messaging-contracts }
@@ -171,7 +189,17 @@ flowchart LR
 The relays answer as soon as the event is on the hub, or 503 if the hub won't take it. The consumer
 reads at its own pace, waits while Temporal is down, skips stale events, and dead-letters a refused task
 at once. Delivery is at least once, so the workflow id is derived from the source event (for a drift
-scan, `incident-drift-<owner>-<repo>-<run>`) and Temporal refuses a second start.
+scan, `incident-drift-<owner>-<repo>-<run>`; for a `taskData: run` rule, the rule's own prefix plus the run and
+its attempt, so a re-run is a new workflow and a redelivery isn't) and Temporal refuses a second start.
+
+GitHub's events are matched on ids, never on names
+([ADR-0050](/posts/projects/platform-wardens/architecture-decision-records/#adr-0050)). Job names changed under
+the drift agent three times in two weeks, and each rename needed a matcher release. Now every stack job of the shared
+pipeline writes a small `_job.json` (kind, stack, cloud, environment, job id, run id, attempt) and the run a
+`_scan.json` with whether drift was found, to their own Zot repositories. A `workflow_run` rule names the workflow
+path, branch, repositories and conclusions; for a drift scan the webhook receiver reads `_scan.json` with a
+read-only account that can't see the plans, and starts the incident only when the scan found drift (a clean scan
+becomes a quiet task). The old name matchers stay only until runs without records age out.
 
 Chat has three event types of its own: a message or `/wardens` command, a button press, and a member
 change. The consumer checks Slack's signature again over the signed body the event carries, refuses a
@@ -225,5 +253,8 @@ PostgreSQL), and the audit chain's anchors are how you'd reconcile that nothing 
 - [ ] Every event source's workflow id makes a redelivery a no-op
 - [ ] A restore of the state store from the nightly dump has been tested
 - [ ] Velero backs up `wardens`, and the nightly dump's job is reviewed
+- [ ] Every reviewed MCP tool declares its plane and data classes, and the `phi` source list stays empty until the PHI check is live
+- [ ] No agent reads an external system except through `wardens.mcp`
+- [ ] The job-name matchers are removed once every run in retention has a record
 
 {% include project-nav.html %}

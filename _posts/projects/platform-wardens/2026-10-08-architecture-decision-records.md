@@ -14,20 +14,39 @@ image:
 
 Every significant decision in Platform Wardens is written down as an architecture decision record (ADR): what
 forced the decision, what was decided, which options lost and why, and what it costs. This post is the
-full log, generated from the project's repo (`platform-wardens/docs/decisions`), so it always matches what the project works to.
+full log, generated from the project's repo (`platform-wardens/docs/adr`, where the records moved from
+`docs/decisions` when the plan moved into `epic/`), so it always matches what the project works to.
 
 <!-- more -->
 
-The log runs from ADR-0001 to ADR-0049: 48 records (there's no 0014), of which 26 are accepted, 18 are
+The log runs from ADR-0001 to ADR-0058: 57 records (there's no 0014), of which 37 are accepted, 16 are
 still proposed and 4 have been superseded. The early ones set the shape: autonomy granted per action,
-Temporal underneath, Pydantic AI inside a stage, guardrails in code. The recent ones are about running
-the thing as a platform: one repository per agent with `wardens` as a versioned library
-([0040](#adr-0040)), a versioned registry and deploy config in `wardens-deploy` ([0042](#adr-0042)),
-release checks that treat a contract tightening or a stricter check-agent rule as breaking
-([0043](#adr-0043)) and a release job that tags and finishes idempotently ([0045](#adr-0045)), nightly
-evals across the agent repositories that read people's feedback through the console ([0044](#adr-0044), [0046](#adr-0046)), the first level 2 actions after a
+Temporal underneath, Pydantic AI inside a stage, guardrails in code. The middle run is about running the
+thing as a platform: one repository per agent with `wardens` as a versioned library ([0040](#adr-0040)),
+a versioned registry and deploy config in `wardens-deploy` ([0042](#adr-0042)), release checks that
+treat a contract tightening or a stricter check-agent rule as breaking ([0043](#adr-0043)), nightly evals
+across the agent repositories ([0044](#adr-0044), [0046](#adr-0046)), the first level 2 actions after a
 Slack approval ([0047](#adr-0047)), and signed registry approvals that CI asks for and a reviewer's press
 completes ([0048](#adr-0048), [0049](#adr-0049)).
+
+The newest records, 0050 to 0058, change how agents reach the outside world and what they're allowed to
+see:
+
+- **CI by id, not name** ([0050](#adr-0050)): agents find a pipeline's jobs from records the workflow
+  writes and read them by job id, so a renamed job no longer breaks an agent.
+- **MCP as the only way out** ([0051](#adr-0051)): every read and act on an external system goes through
+  `wardens.mcp`, LiteLLM and `mcp-guard` to a reviewed MCP server; a missing tool becomes a small server
+  of our own, not a direct call. Web search was the first shared server ([0053](#adr-0053)), and the
+  reviewed server list is now deploy config in `wardens-deploy`, with console approval for a pin change
+  on a granted tool ([0058](#adr-0058)).
+- **Data planes and PHI per person** ([0052](#adr-0052)): six data classes, a control or data plane per
+  tool, and PHI only for a person in an Entra ID group, checked live. Decided, not built yet.
+- **New common agents** ([0055](#adr-0055), [0056](#adr-0056)): a log analysis agent across Azure, AWS,
+  GCP and GitHub Actions logs, a separate metrics analysis agent, and incident triage calling both.
+- **SRE playbooks as skills** ([0057](#adr-0057)): each agent repository carries the SRE skills of its
+  job as reference, and ten catalog agents got skills-only repositories before any code.
+- **The call map and this playbook** ([0054](#adr-0054)): the diagrams are drawn from the code as built,
+  and the public copy carries no private names.
 
 {% include project-nav.html %}
 
@@ -37,6 +56,10 @@ completes ([0048](#adr-0048), [0049](#adr-0049)).
 - **Proposed** decisions are still waiting on evidence, such as a spike or a baseline; **accepted** ones
   are what the platform is built to. A changed decision never edits an accepted ADR: a new ADR replaces
   it and the old one is marked **superseded**, with a link forward, so the history stays.
+- Numbers are never reused. A few records were numbered after the fact when the log moved to
+  `docs/adr`: 0053 (web search) and 0054 (the call map) are dated earlier than 0050.
+- Some accepted records carry dated **amendments** or **notes** at the end (0051 has several: no direct
+  access at all, acts as the person who asked). Read to the bottom; the amendment holds where it differs.
 - Each ADR names the repos it affects. The summary table is in the
   [Technical Architecture](/posts/projects/platform-wardens/05-technical-architecture/#architectural-decision-records) post.
 
@@ -93,10 +116,6 @@ flowchart LR
   - Tier-2 promotion criteria: the evaluation bar and who can authorise a promotion.
   - Identity and permissions, and Approval workflow, now only need to cover the tier-2 path in detail.
 
-#### Related
-
-- **Resolves open decision:** Autonomy level
-
 ## ADR-0002: Routing pattern: hierarchical per-domain supervisors, introduced lazily
 {: #adr-0002 }
 
@@ -146,10 +165,6 @@ flowchart TB
 - **Follow-up decisions** (still open):
   - the threshold for giving a domain its own supervisor (a specialist count, or measured routing accuracy)
   - the path for cross-domain handoffs: direct between specialists, or always through the top-level router
-
-#### Related
-
-- **Resolves open decision:** Routing pattern (partly; see Consequences)
 
 ## ADR-0003: Agent framework: Pydantic AI for all agents
 {: #adr-0003 }
@@ -212,11 +227,6 @@ Pydantic AI's durable-execution integrations (Temporal, DBOS, Prefect) wrap the 
 - **Migration work.** The Terraform drift agent must be ported from LangGraph when it moves into this repo.
 - **Approval pattern.** Approval stays at the orchestrator level, not Pydantic AI's deferred-tool approval, because destructive actions are never LLM tool calls.
 - **Model hosting stays open.** Pydantic AI is model-agnostic, so this decision doesn't constrain it.
-
-#### Related
-
-- **Status note:** (durable-execution clause earlier superseded by [0004](#adr-0004)). The choice of Pydantic AI was restored by [0012](#adr-0012).
-- **Resolves open decision:** n/a (confirms the "Agent framework" assumption in the project's technical direction; replaces the original LangGraph assumption)
 
 ## ADR-0004: Durable execution: Temporal
 {: #adr-0004 }
@@ -291,11 +301,6 @@ sequenceDiagram
 - Temporal hosting: the existing self-hosted instance or Temporal Cloud, and namespaces per environment.
 - Whether a Temporal child workflow becomes the cross-agent handoff transport, which would affect the Routing details decision.
 
-#### Related
-
-- **Status note:** (still in force under [0012](#adr-0012), which returns to Pydantic AI; 0012 explains how its Temporal integration relates to the alternatives below)
-- **Resolves open decision:** n/a (supersedes the "durable execution out of scope" clause of [0003](#adr-0003))
-
 ## ADR-0005: Agent framework: Microsoft Agent Framework for all agents
 {: #adr-0005 }
 
@@ -360,11 +365,6 @@ Telemetry moves from Logfire to OpenTelemetry, which MAF emits.
 
 **Revisit trigger.** When the Durable Task extension is GA for Python, evaluate replacing Temporal so the whole stack is MAF (would supersede 0004).
 
-#### Related
-
-- **Status note:** (Pydantic AI); earlier amended by [0009](#adr-0009) (group chat and Magentic restricted)
-- **Resolves open decision:** n/a (supersedes [0003](#adr-0003))
-
 #### Rationale
 
 - **Fit with Azure and Foundry.** MAF has first-party Foundry and Azure OpenAI connectors and is aligned with the target runtime.
@@ -411,10 +411,6 @@ Framework documentation is organised by the repo's design categories, not by the
 - Follow-up records: [0007](#adr-0007) (autonomy levels), [0008](#adr-0008) (contracts), [0009](#adr-0009) (coordination patterns), [0010](#adr-0010) (observability stack), [0011](#adr-0011) (alert and approval routing).
 - The standard adds open decisions: registry location, ownership of shared parts, A2A exposure, data classification, and named roles. They are tracked in section 10 of the project goal.
 - Other references are reviewed against, not conformed to. The first is the AWS Enterprise Agentic AI Platform Blueprint (2026-11-03), which covers the platform side the standard leaves open; its accepted items become decision records [0018](#adr-0018) to [0025](#adr-0025).
-
-#### Related
-
-- **Resolves open decision:** n/a
 
 ## ADR-0007: Autonomy levels L0–L4, granted per action, with reversibility ratings
 {: #adr-0007 }
@@ -469,12 +465,6 @@ Rules:
 - 0001 gave tier 0 the human role "none". Under L0 the human is the operator who reads the output, so an L0 agent still needs a named recipient.
 - **Still open:** the volume and accuracy each agent must show per level (the standard leaves this to the specification), and who holds the sponsor role that approves gates in this organisation. Tracked as "Promotion thresholds and authority" in `open-decisions.md`.
 - **Failure mode to watch:** promoting on aggregate accuracy while one action is weak. Evidence is per action, not per agent.
-
-#### Related
-
-- **Resolves open decision:** Tier-2 promotion criteria (partly; see Consequences). Supersedes [0001](#adr-0001).
-- **Written exception:** [0028](#adr-0028) (proposed): one approval covers `cicd-triage`'s bounded fix loop.
-- **Refined by:** [0024](#adr-0024) (proposed): the evidence a promotion needs for each control (allowed twin, exact denial, mutation test), and [0023](#adr-0023) (proposed): G3 and G4 evidence comes from evaluating the deployed shadow worker.
 
 #### Implementation note (2026-11-17, plan repo-per-agent phase 3 step 2)
 
@@ -551,10 +541,6 @@ flowchart LR
 - **Not modelled:** A2A's `auth-required` and `unknown` states. Add them if an external peer needs them.
 - **Open:** when the first A2A boundary appears, and how agent cards are signed. Tracked as "A2A exposure".
 
-#### Related
-
-- **Resolves open decision:** n/a. Closes design-category gaps 2 (clarification status) and 10 (A2A alignment).
-
 ## ADR-0009: Coordination patterns: order of preference and restrictions
 {: #adr-0009 }
 
@@ -604,11 +590,6 @@ Move down the list only when the previous option has demonstrably failed on the 
 - Supervisor designs carry a known risk: the standard cites 39–70% degradation on sequential reasoning tasks. Sequential cross-domain work such as SRE triage → SQL blocking therefore goes through a typed task with full context references, not a supervisor summarising between levels.
 - "Aggregate in code" means concurrent analyses that disagree are resolved by deterministic rules or escalated to a person, never reconciled by a further LLM call (category 1).
 - Everything else in 0005 stands.
-
-#### Related
-
-- **Status note:** carried over to Pydantic AI by [0012](#adr-0012), which maps the MAF patterns below to their Pydantic AI equivalents
-- **Resolves open decision:** n/a. Amends [0005](#adr-0005).
 
 ## ADR-0010: Observability stack: Application Insights, Log Analytics and managed Prometheus, shown in Azure Managed Grafana
 {: #adr-0010 }
@@ -683,11 +664,6 @@ flowchart LR
 - **Telemetry is not the audit trail.** Sampled traces and retention limits never affect audit, which stays in ADX, or run records, which are never sampled.
 - **Preview risk:** some OTLP-to-Application-Insights paths are marked preview by Microsoft. Before the Phase 0 exit gate, check the status of the collector path; if it is still preview and that blocks production, switch to the fallback exporter.
 - **Open:** whether to adopt the Agent 365 SDK for agent telemetry; workspace retention per data class. Alert routing is decided in [0011](#adr-0011).
-
-#### Related
-
-- **Resolves open decision:** "Observability stack" in 12; "trace and log backend" in Phase 0.
-- **Amended by:** [0025](#adr-0025) (proposed): the same dimensions on every span, metric, resource and gateway call; the collector marks spans without a cell as `unallocated`.
 
 ## ADR-0011: Alerts go to SRE; agents act only in their own domain; approvals go to that domain's team
 {: #adr-0011 }
@@ -764,11 +740,6 @@ flowchart LR
 - Cross-domain handoff pairs must be allow-listed in the registry before an agent can hand a problem to another domain (5).
 - **Open:** who decides a disputed entry in the ownership map (proposed: the framework owner, 26).
 
-#### Related
-
-- **Resolves open decision:** "who is authorised per action" in 10 (the rule; the named groups are set per action). Closes "per-team alert routing" in [0010](#adr-0010).
-- **Refined by:** [0021](#adr-0021) (proposed): alerts still go to SRE on-call; 0021 names the owner of the follow-up for each kind of failure.
-
 ## ADR-0012: Agent framework: Pydantic AI for all agents (return from MAF)
 {: #adr-0012 }
 
@@ -837,10 +808,6 @@ The comparison also found that MAF has **no Temporal integration**, while Pydant
 - MAF adds a first-party Temporal integration, or we move off Temporal (would supersede 0004).
 - FIDES or an equivalent deterministic information-flow control reaches GA, and our own gates prove insufficient.
 - Company standards require a Microsoft-supported agent framework.
-
-#### Related
-
-- **Resolves open decision:** n/a (supersedes [0005](#adr-0005); restores the choice made in [0003](#adr-0003), with Temporal from [0004](#adr-0004) and the coordination rules from [0009](#adr-0009))
 
 #### Rationale: what Pydantic AI gives us over MAF
 
@@ -913,12 +880,6 @@ The manifest lists the action at `level: 1`, with both reversibility ratings `re
 - **Revisit** for any repository that applies on pull request open, or whose ruleset or environment protection is weakened: there the pull request is an action and needs L2.
 - Supersedes, for drift, the autonomous import-and-commit plan in the shared module's `.github/prompts/ai-remediation-agent-plan.md`.
 
-#### Related
-
-- **Date note:** amended 2026-11-02: homelab on GitHub Free
-- **Resolves open decision:** n/a (amends [0007](#adr-0007) on what counts as an action at L1)
-- **Extended by:** [0028](#adr-0028) (proposed), for `cicd-triage` only: what a level 1 pull request may change depends on what opening it can reach.
-
 #### Amendment: homelab on GitHub Free (2026-11-02)
 
 The homelab organisation (`cloudutsukpilot`) is on GitHub Free. Private repositories there get no branch
@@ -940,7 +901,7 @@ public`), so the checks above can never pass. The owner accepts draft pull reque
 ## ADR-0015: Azure Service Bus at the edges only: event ingress and result egress
 {: #adr-0015 }
 
-<span class="adr-status adr-status-superseded">Superseded by <a href="#adr-0030">ADR-0030</a></span> <span class="adr-meta text-muted">2026-11-01 · `platform-wardens`</span>
+<span class="adr-status adr-status-superseded">Superseded by <a href="#adr-0030">ADR-0030</a></span> <span class="adr-meta text-muted">2026-11-06 · `platform-wardens`</span>
 
 #### Context
 
@@ -1016,11 +977,6 @@ Why the emulator and not RabbitMQ or NATS locally: the emulator speaks the same 
   - **Poison message:** dead-letter queue and alert.
 - **Cost:** a Standard tier namespace per environment. Premium only if isolation or private endpoints require it (platform owner).
 - **Threat model:** add a spoofed event on the ingress topic (mitigated by sender RBAC plus the source allow-list in `entry-points.yaml`) and data leakage through result events (mitigated by references only).
-
-#### Related
-
-- **Status note:** (2026-11-06): Azure Monitor, Grafana and GitHub can't send to Service Bus, and Temporal already gives what its lock and duplicate detection would add
-- **Resolves open decision:** "Entry points" in 16 (the transport for event sources; the channel list stays open). 0014 is reserved for the drift trigger referenced in framework/README.md.
 
 ## ADR-0016: Change evidence comes from the Change Correlator, which uses a provider's MCP server only where it passes our acceptance test
 {: #adr-0016 }
@@ -1128,10 +1084,6 @@ We tested Microsoft's Azure MCP server (`@azure/mcp` 3.0.0, `--read-only`) on th
 - **Vendor MCP servers we adopt** are pinned (`reviewedServerEntry`, `definitionSha256`). An upgrade blocks the Correlator until someone reviews it, and that review is the price of not maintaining the API client ourselves.
 - **Deletions get proposals in the drift agent** (remove from code with a draft PR when intended; re-create by apply when not). That is a separate decision.
 
-#### Related
-
-- **Refines:** the Change Correlator in phase 2 §1.4 and stage 5 `correlate` in the terraform-drift build guide.
-
 ## ADR-0017: Cluster upgrade readiness: one provider-neutral agent, a small adapter per Kubernetes distribution
 {: #adr-0017 }
 
@@ -1204,10 +1156,6 @@ Measured on the homelab on 2026-11-02:
   - the Kyverno policy API versions and core v1 Endpoints are deprecated without a removal date. They are warnings until a removal release is set.
 - **Upgrades stay human:** L0 only. L1 (draft PRs bumping the k3s image in infra-local) is a later decision, once the report has proved accurate.
 
-#### Related
-
-- **Replaces:** the AKS-only "AKS Upgrade Readiness" candidate in phase 3 §1.2. There is no AKS cluster in any subscription (2026-11-02), and the owner wants a proactive agent that also runs on the local homelab.
-
 ## ADR-0018: Models are reached only through a gateway the agent cannot bypass: profiles, a guardrail on every call, and no provider credential in the agent
 {: #adr-0018 }
 
@@ -1265,14 +1213,10 @@ The AWS blueprint makes the gateway non-bypassable, identity-bound and the singl
 - A gateway outage stops every model call. Agents fall back to their deterministic stages, so findings degrade to "unknown" instead of failing silently. Gateway health is a platform SRE alert ([0021](#adr-0021)).
 - Local development keeps direct providers, so an agent's behaviour against the real gateway is proven only in `shadow` ([0023](#adr-0023)).
 
-#### Related
-
-- **Resolves open decision:** "Logical model profiles" and "content safety" in 15; the inference half of the identity question in 08. Items C1, C2, C3, C9 and C10 of the blueprint gap review.
-
 ## ADR-0019: Tool calls are checked against the manifest inside the stage; an MCP gateway comes with the first shared MCP server
 {: #adr-0019 }
 
-<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-11-03 · `platform-wardens`</span>
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-03 · `platform-wardens`</span>
 
 #### Context
 
@@ -1322,9 +1266,13 @@ Point 2 stays in the stage as a second check. Which gateway product is chosen th
 - Control tests for point 2 follow [0024](#adr-0024): an allowed call next to each refused one.
 - The gateway choice is a future decision record, triggered by the first shared MCP server in the phase plan. That record is [0031](#adr-0031), which also decides whose credential each MCP server uses.
 
-#### Related
+#### Note (2026-11-27): accepted with decision 0051
 
-- **Resolves open decision:** "MCP gateway product, or `wardens` middleware only" in 14; "inter-agent authentication" in 08. Items C4 and C9 of the blueprint gap review.
+The owner accepted this decision together with [0051](#adr-0051). It
+changes when MCP is used: MCP is now the only path from an agent to an external system, not only for a server that
+more than one agent shares. The check inside the stage (point 2) stays, and the planned `wardens.mcp` client checks
+agent code's calls against the manifest's grants too. A direct call through `wardens.clients` is an exception declared
+in the manifest's `directAccess:`.
 
 ## ADR-0020: Domain cells: the unit of ownership, budget and blast radius above the agent
 {: #adr-0020 }
@@ -1376,10 +1324,6 @@ Nothing outside the pipeline changes a cell or its agents. `cells.yaml` and mani
 - homelab-gitops: the cell label and a cell kill-switch ConfigMap in the `wardens-agent` chart; per-cell defaults in the wrapper charts. Azure keeps the namespace layout in the shared-agents phase doc.
 - Cell spend, alerts and dashboards come from the `wardens/cell` label.
 - Promotion and retirement still happen per agent ([0023](#adr-0023)); a cell has no stage of its own.
-
-#### Related
-
-- **Resolves open decision:** n/a (formalises the namespace layout in shared-agents-deployment §2). Item A2 of the blueprint gap review.
 
 ## ADR-0021: Platform ownership and fleet operations: who owns the shared parts, who owns each failure, and the review cadence
 {: #adr-0021 }
@@ -1453,10 +1397,6 @@ The platform roles and the agent roles follow the same rule: no person checks th
 - A fleet runbook (`docs/operations/fleet-runbook.md`) holds the failure table, with commands, and the cadence calendar.
 - The dashboard needs the dimensions in [0025](#adr-0025).
 - The sponsor names the people; until then, the framework owner holds the unnamed roles and the gap is reported in the monthly review.
-
-#### Related
-
-- **Resolves open decision:** open matter 1 of the standard, "who owns the shared parts once more than one team builds" (framework/README.md); the platform half of "named roles" in 26. Refines [0011](#adr-0011). Items A1, A8, A9 and A10 of the blueprint gap review.
 
 ## ADR-0022: Golden paths: versioned agent templates per shape, and onboarding from a self-service template
 {: #adr-0022 }
@@ -1532,11 +1472,6 @@ Nothing is applied without review. The scaffolder opens the pull requests; the n
 - The manifest schema gains `template`; the registry check for supported versions is added.
 - `self-service-portal` gains a scaffolder template, and the generator lives in this repo so the CLI and the portal produce the same output.
 - The measure "share of agents on a supported template version" ([0021](#adr-0021)) comes from the registry.
-
-#### Related
-
-- **Date note:** onboarding steps updated 2026-11-20, see the note at the end
-- **Resolves open decision:** n/a (extends the adoption steps in 17 and `templates/agent/`). Items A3 and A4 of the blueprint gap review.
 
 #### Note (2026-11-20): onboarding is a new repository, not a folder
 
@@ -1642,10 +1577,6 @@ A promotion pull request without a passing report for the same digest fails CI. 
 - Shadow doubles the model calls of a scheduled agent while both run. Shadow budgets are set per cell ([0020](#adr-0020)).
 - `templates/*/docs/retirement.md` points to the ordered steps and the inventory script.
 
-#### Related
-
-- **Resolves open decision:** "CI wiring" of evaluation in framework/README.md; how gates G3 and G4 of 17 get their evidence. Items A5, A6, A7 and C6 of the blueprint gap review.
-
 ## ADR-0024: Control evidence: every denial test has an allowed twin, names the exact denial, and fails when the control is removed; threat baseline adds OWASP LLM Top 10 and STRIDE
 {: #adr-0024 }
 
@@ -1722,10 +1653,6 @@ Each agent's `docs/threat-model.md` still confirms the agentic and LLM rows for 
 - The conformance matrix gains an "evidence" column: proven (twin + exact + mutation), partial, unproven.
 - Category 18 and the agent threat-model template gain the LLM Top 10 table; category 18 gains the STRIDE tables.
 
-#### Related
-
-- **Resolves open decision:** n/a (refines the evidence that [0007](#adr-0007), 13 and 18 require). Items C5 and C11 of the blueprint gap review.
-
 ## ADR-0025: One set of dimensions on every span, metric, resource and gateway call, so behaviour and cost can be sliced and reconciled per agent and cell
 {: #adr-0025 }
 
@@ -1784,10 +1711,6 @@ The blueprint uses a fixed tag contract (application, agent, tenant, cost centre
 - `wardens.durable` and `wardens.llm`: the run-wide budget.
 - homelab-gitops: chart labels, the collector's `unallocated` default, a Grafana dashboard per cell, and the platform measures dashboard of 0021. infra-azure: tags on agent identities and APIM subscriptions.
 - 0010's collector rules gain one step before export: add `wardens.cell = "unallocated"` when the attribute is missing.
-
-#### Related
-
-- **Resolves open decision:** n/a (amends [0010](#adr-0010); extends cost accounting in 15). Items C7 and C8 of the blueprint gap review.
 
 ## ADR-0026: A conversational agent is one Temporal workflow per conversation, and the first one authors stack changes
 {: #adr-0026 }
@@ -1857,11 +1780,6 @@ starts, and a spent one ends the conversation with a message. It still writes on
 id and counting its runs. Its text now also crosses runs in the carried state, under the same retention.
 07 has the details.
 
-#### Related
-
-- **Amended by:** [0029](#adr-0029): the agent is in `shadow` and can be routed to; a person still starts every conversation.
-- **Relates to:** [0007](#adr-0007), [0012](#adr-0012), [0013](#adr-0013), homelab-gitops ADR 0076. Fills in the store for 21 with a file store for this agent only.
-
 ## ADR-0027: The CI/CD triage agent investigates a failed run in any pipeline stage, with code deciding and the model explaining
 {: #adr-0027 }
 
@@ -1915,10 +1833,6 @@ Phase 2 names a CI/CD Failure Investigator, and a draft plan names a CI/CD Failu
 - A failure in Argo CD after the digest commit isn't a workflow run, so this agent can't see it. It belongs to `incident-triage`.
 - Release strategy has no standard yet: nothing in the org defines canary, blue-green or rollback. Until it does, the agent can only recognise a failed release step and refuse to call a rerun safe.
 - `docs/devops/agent-use-cases.md` and phase 2 are corrected in the same change.
-
-#### Related
-
-- **Relates to:** [0007](#adr-0007), [0009](#adr-0009), [0013](#adr-0013), [0028](#adr-0028), homelab-gitops ADR 0082 and ADR 0083. Plan: cicd-triage-implementation-plan.md.
 
 ## ADR-0028: A fix pull request's level depends on what opening it can reach; a person always merges
 {: #adr-0028 }
@@ -1996,10 +1910,6 @@ A repository that gains a secret or a self-hosted job drops off the path on its 
 - `model_fix_pr` and the other model actions rate `consequence: irreversible` once they run in CI. Low-reach fixes rate `reversible` on both tests.
 - A pull request's green result doesn't always prove the fix. A step that runs only on `main` reports `green-not-exercised`, and the pull request stays a draft.
 - Each action needs its own 30 real cases, per 0007.
-
-#### Related
-
-- **Relates to:** [0007](#adr-0007), [0011](#adr-0011), [0027](#adr-0027). **Extends** [0013](#adr-0013) for `cicd-triage` only.
 
 ## ADR-0029: Routing is rules first, then a classifier, then a person
 {: #adr-0029 }
@@ -2093,10 +2003,13 @@ A later chat agent will author pipelines ([0027](#adr-0027) already keeps that a
 - Until `evals/routing/` has run against the real model, an unmatched alert never reaches an agent.
 - The manifest schema gains an optional `chat` block on a capability. The change re-triggers every agent's evals.
 
-#### Related
+#### Amended (2026-11-27) by 0051
 
-- **Resolves open decision:** "Router implementation" in 02
-- **Relates to:** [0002](#adr-0002), [0013](#adr-0013), [0015](#adr-0015), [0026](#adr-0026) (amended here), [0027](#adr-0027), [0028](#adr-0028), homelab-gitops ADR 0084.
+[0051](#adr-0051) point 13 routes the `needs[]` in findings the same way.
+Rules in wardens-deploy `config/routing.yaml` match a need's `system`, `resource` and `operation` first, with no model.
+The classifier then handles the rest, and for a need it proposes the capability only: the target's intake builds the
+inputs. Below the threshold the need goes to a person. A need with no provider at all is refused with `no_provider`,
+goes to a person, and is recorded as a capability gap.
 
 ## ADR-0030: Event Hubs at the ingress edge, Temporal as the work queue
 {: #adr-0030 }
@@ -2182,11 +2095,6 @@ The adapter (`EventHubsSource` / `EventHubsSink`) is the same code everywhere; o
 - **Kill switch:** never depends on the hub (23).
 - **Threat model:** add a spoofed event on the hub (mitigated by the NetworkPolicy now, RBAC in Azure, and the source allow-list) and a poisoned event (dead-letter queue).
 
-#### Related
-
-- **Supersedes:** [0015](#adr-0015) (Azure Service Bus at the edges)
-- **Relates to:** [0004](#adr-0004), [0009](#adr-0009), [0029](#adr-0029), 16, 19. Implementation plan: event-bus-ingress.
-
 #### Note 2026-11-20: the webhook receiver runs two replicas and stops gracefully
 
 Owner decision, after 307 failed GitHub deliveries in 72 hours (none of them lost an incident): some were the receiver's
@@ -2204,7 +2112,7 @@ single pod restarting during a rollout, with no drain.
 ## ADR-0031: MCP calls go through a gateway that checks the agent per tool; no server forwards the agent's token, and each shared MCP server reaches its backend with its own identity
 {: #adr-0031 }
 
-<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-11-06 · `platform-wardens`</span>
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-06 · `platform-wardens`</span>
 
 #### Context
 
@@ -2360,11 +2268,6 @@ A server refuses a call that has no trace id. To answer "which agent made this A
   - an act tool's Activity Log entry whose correlation id finds the calling agent in the gateway log.
 - **Category 14:** its "MCP gateway product" open item is resolved by this decision.
 
-#### Related
-
-- **Resolves open decision:** "MCP gateway product, or `wardens` middleware only" in 14, which [0019](#adr-0019) left to "a future decision record".
-- **Refines:** [0018](#adr-0018) point 5 (inference and tools are separate trust boundaries) and the identity part of [0016](#adr-0016) §5.
-
 #### Verification (2026-11-06)
 
 **Code inspection.** In the running LiteLLM (v1.103.1, `ai` cluster), the guardrail is at `litellm/proxy/guardrails/guardrail_hooks/mcp_jwt_signer/`, and the proxy serves `/.well-known/jwks.json`. Its setup code has no licence check. Signing agents in with a JWT instead of a virtual key stays enterprise-only, so point 1 keeps virtual keys.
@@ -2401,6 +2304,14 @@ image builds `framework/` with it. Nothing else changes: it still checks the tok
 its own allow list and metrics, and is still not an agent (it has no manifest and stays in platform-wardens after the
 split, decision [0040](#adr-0040)).
 
+#### Note (2026-11-27): accepted with decision 0051
+
+The owner accepted this decision together with [0051](#adr-0051), which
+holds where the two differ. Each server has one credential for its reads and writes alike, which replaces point 3's
+separate read and act identities. Manifests grant tools by pattern over the reviewed server list, which holds the pins.
+The guard writes the agent into every change an act tool makes (branch, trailer, label, correlation id).
+`credential: agent` and `person` stay as exceptions.
+
 #### Sources
 
 - [MCP specification: Security Best Practices (2025-11-25)](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices): token passthrough, confused deputy, scope minimisation.
@@ -2415,7 +2326,7 @@ split, decision [0040](#adr-0040)).
 ## ADR-0032: The terraform-drift agent runs on drift events only, with no schedule
 {: #adr-0032 }
 
-<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-09 · `platform-wardens`</span>
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-20 · `platform-wardens`</span>
 
 #### Context
 
@@ -2448,6 +2359,10 @@ The owner wants the agent to run only when drift is found, in any `infra-*` repo
 5. **Each repository scans at its own time.** `drift_scan_cron` in its `config.yaml`; without it, the generator picks a fixed time per repository. Every repository used to queue at `0 6 * * *`, and GitHub started those runs about 6 hours late.
 6. **One exception: the plans of the agent's own import PRs.** The webhook rule `own-pull-request-plan` starts the agent on a successful plan of a pull request on one of its own `drift/` branches. An object being imported that differs from the code (a tag set by hand) shows only in that plan, and the merge's apply would overwrite Azure's value; the agent comments on the PR and can add a codify to it. The owner considered removing the rule (only scans start the agent) and kept it (2026-11-10). A closed PR's plan stops the agent before any read.
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - **Fewer runs.** A day without drift costs nothing: no artifact download, no clone, no run record, no message.
@@ -2455,11 +2370,6 @@ The owner wants the agent to run only when drift is found, in any `infra-*` repo
 - **The job name is an interface** between the shared module and platform-wardens. Renaming it in the template without changing `framework/config/webhooks.yaml` silently stops the agent. Tests on both sides pin the name.
 - **Another agent can still have a schedule.** The framework keeps `wardens.durable.schedules`.
 - **An operator can still start a run** from the console with a run id.
-
-#### Related
-
-- **Status note:** amended by the note of 2026-11-20 (a scan that found no drift leaves a small run)
-- **Relates to:** [0016](#adr-0016), [0030](#adr-0030). Implementation plan: event-driven-drift-agent.
 
 #### Note 2026-11-20: a scan that found no drift leaves a small run
 
@@ -2549,6 +2459,10 @@ recorded as not applicable in that PR.
    Agent Trigger job runs, the webhook starts `incident-drift-<repo>-<run>`, and the incident completes.
    Without drift, the trigger job is skipped and nothing starts. Record which one you saw in the plan.
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - Every provider goes through the same steps, and the plan shows what each one is missing (coverage, eval
@@ -2557,10 +2471,6 @@ recorded as not applicable in that PR.
   the data is harvested.
 - The two `repositoryPattern`s stay in step through a test, not only a comment.
 - Outside Azure the agent never says who changed something; that waits for a correlator source per cloud.
-
-#### Related
-
-- **Relates to:** [0032](#adr-0032) (point 3), [0016](#adr-0016). Implementation plan: event-driven-drift-agent, steps 8a to 8f.
 
 ## ADR-0034: Change evidence for GitHub on the Free plan: the events API, and a recorded webhook log
 {: #adr-0034 }
@@ -2613,6 +2523,10 @@ the call returns 404 whatever the token's permissions (checked 2026-11-10). Two 
 7. **The person stays out of models.** The sender's login is an actor id like a UPN: shown to people,
    masked in evals, never sent to a model (the correlator's `neverDoes`).
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - "Who changed it" for infra-github: visibility made public, collaborators and repository creation from the events
@@ -2624,10 +2538,6 @@ the call returns 404 whatever the token's permissions (checked 2026-11-10). Two 
 - If the org ever moves to Enterprise Cloud, the audit-log API replaces both sources in this one tool.
 - AWS (CloudTrail), GCP (Cloud Audit Logs) and Cloudflare (audit log API) each get their own decision when
   their turn comes; 0016's table lists the candidates.
-
-#### Related
-
-- **Relates to:** [0016](#adr-0016) (the Change Correlator), [0033](#adr-0033) (point 2: a provider joins `CORRELATED` by its own decision). Plan: correlator-other-clouds.
 
 #### Note 2026-11-21: the organization's own objects, and five more events
 
@@ -2707,6 +2617,10 @@ trusts for the correlator's Azure identity.
    `change.correlate` request. Then a dispatched infra-aws drift scan checks the handoff end to end. Until then
    the drift agent keeps saying "not checked" for AWS.
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - "Who changed it" for infra-aws's VPC, subnet, internet gateway, security group and S3 bucket units, 90 days
@@ -2718,10 +2632,6 @@ trusts for the correlator's Azure identity.
 - Data events (S3 object reads and writes) and changes older than 90 days are not covered. A trail would add
   them, at a cost, if a case needs it.
 - GCP (Cloud Audit Logs) and Cloudflare (audit log API) follow with their own decisions.
-
-#### Related
-
-- **Relates to:** [0016](#adr-0016) (the Change Correlator),
 
 ## ADR-0036: Jira tickets as change evidence in the Change Correlator
 {: #adr-0036 }
@@ -2763,6 +2673,10 @@ candidates but can't tell "delete X" from "X is slow".
 6. **The drift handoff passes repository, stack and commit** in an optional `context` object of the
    `change.correlate` input, so 2(b) can run. Without it only 2(a) runs.
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - Drift findings and the decision in 0037 can say "CLOUD-12 asked for this deletion" or "no ticket found".
@@ -2770,10 +2684,6 @@ candidates but can't tell "delete X" from "X is slow".
   correlation, not cause, like every Correlator answer.
 - One more secret to rotate: Atlassian tokens expire within a year (PENDING.md has the date).
 - The Correlator gets a model and a model key (cost ceiling raised to cover ranking).
-
-#### Related
-
-- **Relates to:** [0016](#adr-0016) (the Change Correlator; ticket
 
 #### Amendment (2026-11-24): an unrelated ticket adds nothing
 
@@ -2838,6 +2748,10 @@ deletion itself wasn't found (the Activity Log keeps 90 days).
 - The message shows each deleted resource in plain sentences: what and where, what the next apply does, who and
   when, the ticket (or why none was found), what depends on it, the verdict and its reason, and the links.
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - The case that started this (a ticket asking for removal) needs one review and a merge instead of a person
@@ -2848,10 +2762,6 @@ deletion itself wasn't found (the Activity Log keeps 90 days).
 - Not built yet: an open or merged pull request that already removes the entry should be linked instead of
   preparing branches. Today the one-open-drift-PR-per-stack rule returns the agent's own open PR for the stack,
   but a person's PR isn't found.
-
-#### Related
-
-- **Relates to:** [0013](#adr-0013) (a draft PR is the agent's recommendation, L1),
 
 ## ADR-0038: The console's incident view, console sends through the ingress hub, and console roles
 {: #adr-0038 }
@@ -2914,10 +2824,6 @@ could start agent runs.
   Superseded by [0039](#adr-0039): the accepted report in the agent's folder.
 - Viewer and editor groups can be let into the hosted console once it runs this code with the groups header.
 
-#### Related
-
-- **Relates to:** [0030](#adr-0030) (the ingress hub and consumer), [0026](#adr-0026)
-
 ## ADR-0039: The accepted eval report lives in the agent's folder, and console conversations are their starter's alone
 {: #adr-0039 }
 
@@ -2963,10 +2869,6 @@ who knew the id, including a conversation another person had with an agent.
 - A `--model none` run can be accepted, and the file and the inspector say it measured the deterministic stages only.
 - A broken `accepted.json` fails `read_accepted` (a bug to fix); the console logs it and leaves the scores out.
 - A viewer can't read another person's conversation, and neither can an admin through this route.
-
-#### Related
-
-- **Relates to:** [0038](#adr-0038) (the incident view and console roles),
 
 #### Note (2026-11-18, plan repo-per-agent phase 3 step 14)
 
@@ -3129,10 +3031,6 @@ the platform (Kyverno `verifyImages`, LiteLLM, `mcp-guard`, the chart's kill swi
   admission, so a bypass of `agent-ci` produces an image Kyverno refuses.
 - Decisions for every agent stay here; agent repos link to them.
 
-#### Related
-
-- **Relates to:** [0004](#adr-0004) (Temporal), [0012](#adr-0012)
-
 #### Note (2026-11-18): how rule 2 is checked, and what counts as a major change
 
 Plan phase 4 step 2 built the check rule 2 asks for: `wardens release check` (`wardens.release`, in
@@ -3188,7 +3086,7 @@ the router (or pass `--require-two-person`), and empty `wardens-owners`.
 ## ADR-0041: Team chat: one channel per cell, threads as durable sessions, Slack first
 {: #adr-0041 }
 
-<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-11-18 · `platform-wardens`</span>
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-11-20 · `platform-wardens`</span>
 
 #### Context
 
@@ -3283,12 +3181,6 @@ identity, the classification ceiling, the Slack plan, and the security questions
 - Category docs updated: 08, 09,
   10, 11 and
   18 with this decision. 16, 20 and 21 follow step 18's own edits.
-
-#### Related
-
-- **Status note:** the note of 2026-11-20 sets how a thread closes and what an ask sees of it
-- **Amends:** [0011](#adr-0011) (a `slackBot` channel on the domain audiences),
-- **Relates to:** [0018](#adr-0018) (model gateway),
 
 #### Note 2026-11-20: idle threads close after 15 minutes, and a reply resumes the whole thread
 
@@ -3396,10 +3288,6 @@ pairs the handoff contract checks cover, and how the monorepo keeps working whil
   in `mayRequest`.
 - A risk-raising entry waits for a pull request merge, with the approval record of phase 5 step 4.
 - Until phase 5 step 6, wardens-deploy is checked and published to but not yet what the pods read.
-
-#### Related
-
-- **Relates to:** [0040](#adr-0040) (repo per agent: rules 4, 5, 8 and
 
 #### Note (2026-11-19): how the pods read this repository (phase 5 step 6, first for incident-triage)
 
@@ -3589,12 +3477,6 @@ Six choices were made as interim values while the repo-per-agent plan ran, each 
 - The `chat` limits and the judge settings are no longer listed as waiting on the owner; the `chat` limits have a
   revisit trigger.
 
-#### Related
-
-- **Status note:** decision 5's way in amended by [0044](#adr-0044)
-- **Decided by:** the owner, 2026-11-19 (six pending items in the workspace's PENDING.md and the plan's "Waiting on the
-- **Relates to:** [0040](#adr-0040) (rules 2, 3, 4, 6 and 16),
-
 ## ADR-0044: The nightly evals read production feedback through a read-only console endpoint, not from Postgres
 {: #adr-0044 }
 
@@ -3665,12 +3547,6 @@ read-only role `wardens_eval`, with a DSN from OpenBao. It could not work yet: w
 - The console fetches GitHub's JWKS over HTTPS (its egress already allows 443) and caches the keys.
 - A new machine caller of the console needs its own route and its own token check; this route is not a general API.
 
-#### Related
-
-- **Decided by:** the owner, 2026-11-19 (option (d) of the network choice decision 0043 decision 5 left open)
-- **Amends:** [0043](#adr-0043) decision 5
-- **Relates to:** plan repo-per-agent phase 3 step 14. homelab-gitops ADR 0113 (the
-
 ## ADR-0045: The release job tags with a GitHub App token and finishes a release idempotently
 {: #adr-0045 }
 
@@ -3719,6 +3595,10 @@ later commit and rebuilt the image from it, whose version tag already names anot
    main finishes a release whose bump didn't run; the release and bump jobs run on `finish`. A push still releases
    only when the version moves, and a dispatch for an older version than the newest tag finishes nothing.
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - Until the owner creates the App and sets the variable, a release whose window contains a workflow change still
@@ -3728,13 +3608,6 @@ later commit and rebuilt the image from it, whose version tag already names anot
   `wardens-py.yaml` on main, and the token is narrowed to this repository and revoked at the end of the job.
 - wardens 0.5.0's release lacked its API reference; it was added by hand from the release commit (the same `pdoc`
   command, `uv.lock` at 316deb7).
-
-#### Related
-
-- **Status note:** (the App is waiting for the owner; until then the job uses `GITHUB_TOKEN` and says what to do)
-- **Decided by:** Claude, for the owner's request after wardens 0.5.0 ("fix the release job, so a release doesn't need a
-- **Amends:** plan repo-per-agent phase 4 step 2 (how `wardens-py.yaml` creates the tag
-- **Relates to:** [0040](#adr-0040) rule 6 (bumps), homelab-gitops ADR 0105
 
 ## ADR-0046: The nightly evals run every agent repository from platform-wardens' `evals-nightly.yaml`
 {: #adr-0046 }
@@ -3799,11 +3672,6 @@ Two homes were possible:
   not read, and that agent's job fails).
 - An agent with no eval harness (cicd-triage, cluster-upgrade-readiness today) passes with "no harness yet" and sends
   no gauges, as before.
-
-#### Related
-
-- **Decided by:** the plan's owner session (the plan left the nightly run's home open after phase 8; no owner choice
-- **Relates to:** plan repo-per-agent phase 3 step 14 ("Live-model runs") and phase 8;
 
 #### Note (2026-11-20): owner decision A4a, the trust boundary stays as stated
 
@@ -3893,10 +3761,14 @@ the console confirms.
   (decision 0042).
 - To watch: a merge whose apply fails. The run reports the apply's conclusion and never retries an apply by itself.
 
-#### Related
+#### Note (2026-11-22): owner confirmations for the approval step
 
-- **Decided by:** the owner, 2026-11-21 (three choices: merge on approval; an owner waiver for development and qa
-- **Relates to:** decisions [0007](#adr-0007) (autonomy levels), [0013](#adr-0013)
+- Approvers are the Keycloak group `wardens-devops-editors`.
+- The waiver's limit of 30 approved runs is tracked by hand; only its dates (2026-11-21 to 2026-12-21) and
+  environments (development, qa) are enforced in code.
+- An approval request expires after 24 hours, counted as a denial.
+- Codify commits to the agent's own pull request and the end-of-incident pull requests (remove, restore, the
+  correlator's imports) stay level 1.
 
 ## ADR-0048: Registry approvals are requested by CI and committed when a reviewer approves
 {: #adr-0048 }
@@ -3939,6 +3811,10 @@ pressing Approve is the last step.
    Neither machine route reads the sign-in proxy's headers; both answer 401 to a bad token and 503 when not
    configured, like the eval feedback route (decision 0044).
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - No copying manifests, downloading records or committing by hand; the reviewer's press is the only manual step, and a
@@ -3949,10 +3825,46 @@ pressing Approve is the last step.
   workflow, which is why the sync runs the checks itself before merging.
 - Two more paths the sign-in proxy lets through without a session (homelab-gitops `wardens-web` `auth.skipAuthRoutes`).
 
-#### Related
+#### Amended (2026-11-28): an entry already on main that a newer rule refuses
 
-- **Amends:** [0040](#adr-0040) rule 5 (how the approval record is asked for
-- **Plan:** registry-approval-requests
+**Context.** wardens 0.12.1 added the risk rule `mcp_server_added` (decision 0051 amendment of 2026-11-28). Stack
+Author 0.6.0 was already on wardens-deploy `main`, published when no rule flagged it; with the new rule the gate
+refused it (`approval_missing`), so the router refused it too. Nothing asked for the approval: agent-ci asks only when
+its publish opens a pull request, and a re-run publishes `unchanged`. The owner pasted both manifests on the console's
+`/approvals`; the tools bump had to ride on that entry's branch (wardens-deploy #36), because wardens-deploy's CI failed
+every change while the entry on main was unapproved, and approvals-sync needed #37 to use that branch's wheel. The owner
+asked (2026-11-28) for the supported path.
+
+**Decision.**
+
+1. **Waiting, not failing.** wardens-deploy's checks take the registry already on `main` (`wardens registry check
+   --published DIR`, `wardens registry verify-approval --published DIR`, wardens 0.12.3): a pull request's base, or
+   the commit before a push. An entry refused *only* by the approval gate whose same entry (same `entry_hash`) is
+   already there is *waiting*: CI reports it as a warning, and the contracts, config and routing checks treat it as
+   approved. So a `tools/` bump that adds a rule, or any unrelated change, lands on `main` on its own. A new or changed
+   entry without its approval still fails, and rule 5 of decision 0040 is unchanged where it counts: the router (and
+   the console) refuse a waiting version until its record is there.
+2. **wardens-deploy asks.** `approval-requests.yaml` (after a push to `main` touching `tools/`, `registry/` or `keys/`,
+   daily, and on a dispatch) lists the waiting entries on `main` and asks the console for each approval through the
+   same machine route, `POST /api/registry-approvals`, with `current` the gate's baseline (the last accepted version)
+   and `new` the waiting manifest. The console accepts this workflow's own GitHub OIDC token besides agent-ci's:
+   audience `WARDENS_APPROVAL_REQUESTS_AUDIENCE` (`wardens-console-approval-requests`), workflow
+   `WARDENS_APPROVAL_REQUESTS_WORKFLOW` (`cloudutsukpilot/wardens-deploy/.github/workflows/approval-requests.yaml` at
+   `refs/heads/main`), a self-hosted runner, the organisation's id, and the caller's repository the deploy repository.
+   The requester is `approval-requests:cloudutsukpilot/wardens-deploy`, a machine identity, so a person of the cell
+   approves it the usual way. The console computes the risk itself and answers a repeat with the open or decided
+   request (one request per entry hash, whoever asks), so the daily run asks nothing new and a rejection stays.
+3. **No pull request.** The entry is unchanged, so there is nothing to review in Git: the reviewer's press is the
+   review. `approvals-sync.yaml` takes an approved record whose entry is on `main` with no `approval.json` and no open
+   pull request, writes it beside the entry on `main`, runs the same checks (the entry must now be accepted), and
+   commits it to `main`. (wardens-deploy's `GITHUB_TOKEN` may not open pull requests: the repository's Actions
+   setting is off, and opening one would add only an empty commit.)
+
+**Consequences.** A rule change lands without a hand-made branch or a pasted manifest; the approval request appears on
+the console's Approvals page within a day of the change (at once after a push to `main`). The console links such a
+request to the entry on `main` instead of a pull request. The manual path stays for anything else. Until the approval,
+the waiting version is still not routable: an owner who wants it routed sooner approves it, or rolls the agent's image
+back to its last accepted version.
 
 ## ADR-0049: The console starts the approvals sync right after a registry approval
 {: #adr-0049 }
@@ -3996,6 +3908,10 @@ Options considered:
    its own OIDC token and verifies each one before committing it (0048 point 4). Starting it when there is nothing
    to do costs one short run.
 
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
 #### Consequences
 
 - An approved entry merges within a few minutes of the press (the sync's own run time), not whenever GitHub runs the
@@ -4004,10 +3920,768 @@ Options considered:
 - A burst of approvals starts several runs; the workflow's `concurrency` group runs them one after another and the
   later ones find nothing left to do.
 
+## ADR-0050: Agents identify CI jobs by workflow, run and job id; job names are for people
+{: #adr-0050 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-26 · `platform-wardens`</span>
+
+#### Context
+
+terraform-drift and the webhook rules in wardens-deploy `config/webhooks.yaml` find the jobs of an infra repository's
+Terragrunt run by their names: `Plan <stack> / Terragrunt Plan` gives a stack's plan and its outcome, `Apply <stack> …
+/ Terragrunt Apply` its last or pending apply, `Drift Scan - Discover Stacks` marks a manual scan, and
+`Drift Detection - Agent Trigger` starts the incident. Names have already changed twice under the agent (the discover
+job on 2026-11-14, the `IaC / ` prefix with platform-as-code #136) and again on 2026-11-26, when the owner asked for
+each stack's jobs to be named after its cloud, environment and stack (platform-as-code #156). Each rename needed a
+matcher release in step, and a missed one silently reads a run wrong. The owner (2026-11-26): the agent works from
+ids; names are passed along only for people to read.
+
+GitHub's job API has no field that says which stack a job is for, and doesn't return the job's YAML key. Only the
+workflow can say it.
+
+#### Decision
+
+1. **The workflow records each stack job.** Every stack job of the shared pipeline (plan, apply, and the checks
+   before them) writes, as its first step and whatever happens after, a small `_job.json`: schema version, kind
+   (`plan`, `plan-after-apply`, `apply`), stack path, cloud, environment, provider, subscription, the job's id
+   (`job.check_run_id`), run id, run attempt and the job's display name. It goes to the run's artifact store (Zot
+   or GitHub artifacts, as the plans do), so a failed plan has a record too.
+2. **The run records what it was.** The discover job records that the run is a drift scan, and the drift analysis
+   records `resource_drift_found` and `drift_found`, in a run-level `_scan.json`.
+3. **Agents read records and ids.** A stack's plan, apply and their outcomes are found through the records and read
+   by job id (`GET /actions/jobs/{id}`); a run is chosen by the workflow's path (`.github/workflows/terragrunt-cicd.yaml`)
+   and its run id. A job's name is never matched; it is carried into messages and links as text.
+4. **Webhooks start from the run, not a job's name.** The GitHub App subscribes to `workflow_run`; a rule names the
+   workflow path, branch and repository patterns and the conclusions it wants. The agent then reads `_scan.json` to
+   decide (drift found → incident, nothing → recorded as clean). `jobNamePattern` goes.
+5. **Bridge.** Name matchers stay only until runs without records have aged out of artifact retention (7 days after
+   the records ship), then they are removed.
+
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
+#### Consequences
+
+- A job can be renamed for readability without touching an agent.
+- One more small artifact per stack job and per run; the agent reads one artifact per stack instead of one jobs list
+  per run, and pays one `GET` per job it needs an outcome for.
+- The GitHub App needs the `workflow_run` event (an owner step), and the framework's rule shape changes (a wardens
+  release, then a wardens-deploy config change).
+- Other agents that read CI (cicd-triage) already take a run or job URL and are not affected.
+
+#### Note 2026-11-29: the webhook receiver reads the run record
+
+Rule 4 needs someone to read `_scan.json` before anything starts, because a `workflow_run` delivery says only that the
+run finished. The owner chose (2026-11-29) that the **webhook receiver** reads it: a rule on `workflow_run` names the
+result it wants (`scanResult: drift` starts the incident, `scanResult: clean` the quiet `scan-completed` task), and
+the receiver reads the record from Zot with its own read-only account. An agent task can't open an incident, and
+teaching one to was the larger change.
+
+The plan files in `ci/plans/**` hold secrets, and the receiver is the internet-facing entry point, so its account must
+not read them. The records therefore move to their own Zot repositories, `ci/records/<owner>/<repo>` (same tags):
+`webhook-reader` reads `ci/records/**` only, `drift-reader` reads both. The GitHub artifact store is unchanged; a
+repository on it has no Zot record, and a `scanResult` rule ignores its runs (all six infra repositories use Zot).
+
+## ADR-0051: Agents reach external systems only through MCP; needs are routed to whichever agent can help
+{: #adr-0051 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-27 · `platform-wardens`</span>
+
+#### Context
+
+Every agent reaches GitHub, Azure, AWS, Jira, Kubernetes and Zot directly through `wardens.clients`, with its own
+credential and its own client code (principle 6). The only MCP server is web search (homelab-gitops ADR 0091), and
+no agent code calls it. 0031 decided how MCP calls are made safely, but it left MCP optional: a tool moved to MCP only
+when a second agent needed it.
+
+On 2026-11-27 the owner set a different target:
+- MCP is the one way agents reach external systems, so the servers stay general-purpose;
+- authentication and authorization live in platform-wardens (the gateway, `mcp-guard` and the registry);
+- every change is labelled with the agent that asked for it.
+
+The same discussion settled how an agent built today can get help from an agent built later. That needs two things:
+neither agent may have to know the other, and neither may need editing.
+
+#### Decision
+
+### Tools: MCP only
+
+1. **MCP is the only path to an external system.** Agent code calls MCP through `wardens.mcp`
+   (`await mcp.call(server, tool, args)`), and model tools go through `wardens.llm.mcp`. A local tool keeps the
+   agent's own logic (ranking, validation, building a diff) and fetches through `wardens.mcp`. The placement rule in
+   14 ("promote to MCP when a second agent needs it") is replaced.
+2. **A direct call is an exception, declared and checked.**
+   - The manifest's `directAccess:` names, for each one, the system, the operation, why no MCP server covers it, and
+     the `wardens.clients` module it uses.
+   - check-agent's `external-access` rule fails an agent that imports a client module it hasn't declared there.
+   - Each exception is reviewed when an MCP server for that system lands.
+3. **A missing tool is added to MCP, not called directly.**
+   - First choice: a small FastMCP server of our own (`templates/mcp-server`), on the backend identity of the server
+     it extends (for example `mcp-azure-extras` for name availability).
+   - A `directAccess` exception is the last resort: a `git clone`, or a backend with no API an MCP server could wrap.
+4. **Vendor servers, behind `mcp-guard`.** The servers are GitHub's `github-mcp-server`, Microsoft's Azure MCP Server
+   and other official servers, each in its own namespace, with the guard as a sidecar (as for web search). Each image
+   is reviewed and pinned by digest in the reviewed server list.
+
+### Credentials and authorization
+
+5. **One credential per server, used for reads and writes alike** (owner, 2026-11-27). This replaces 0031 point 3's
+   separate read and act identities.
+   - The accepted risk: the server's identity holds the combined permissions of every agent's granted tools. A bug
+     in the server, or a way around the guard, would expose them.
+   - The mitigations:
+     - the server is reachable only through its guard (NetworkPolicy);
+     - two exact-name allow lists, one in LiteLLM and one in the guard, both generated from the registry;
+     - `bounds` on arguments, enforced by the guard (for example `owner` and `repo` limited to an agent's targets);
+     - act tools are never offered to a model; only deterministic stages call them, after the guardrails and the
+       approval;
+     - the identity's permissions are the union of what the granted act tools need, and are reviewed whenever a
+       grant widens.
+   - 0031's `credential: agent` and `person` stay available as exceptions.
+6. **Every call is attributed.**
+   - The gateway logs the agent, run, trace, tool and decision for each call, as 0031 already requires.
+   - For act tools, the guard also writes the agent into the change itself:
+     - **GitHub:** the branch must start with `<agent>/`; the commit message and the PR body get the trailers
+       `Wardens-Agent: <agent>` and `Wardens-Run: <run>`; the PR gets the label `agent:<agent>`.
+     - **Azure:** `x-ms-correlation-request-id` is set to the trace id.
+   - So a change made under the shared identity still names its agent where people look for it.
+
+### Grants in the manifest
+
+7. **Grants name tools by pattern, checked against the reviewed list.**
+   - The manifest's `mcp:` section lists, per server, tool names or patterns (`get_*`, `list_*`) and optional `bounds`.
+   - Pins move out of the manifest into the reviewed server list, wardens-deploy `config/mcp-servers.yaml` (decision
+     [0058](#adr-0058); it was package data in the `wardens` wheel
+     until 0.15.0). It holds each tool's `kind`, `definitionSha256`, `probe` and, where it applies, `sensitive`.
+   - The registry expands patterns into exact names at publish time. The gateway and the guard only ever see exact
+     names.
+8. **A pattern matches only plain read tools.**
+   - An act tool must be named exactly.
+   - So must a `sensitive` read tool: one that can return a secret value or personal data, such as a Key Vault
+     secret's value. It needs a `reason`. Tools that list names or read properties stay open to patterns.
+   - The registry check refuses a pattern that matches nothing, and a grant that reaches an act or sensitive tool
+     through a pattern.
+9. **Grants are separate from what a model sees.**
+   - A grant says what the agent may call, at any size.
+   - Each model stage names the subset the model sees (`stage(..., mcp=[...])`), at most 13 tools (principle 3).
+     check-agent fails a stage that would show more.
+   - For a large server, the reviewed list may instead carry the server's grouped mode (one tool per service area)
+     as an entry of its own, with its own pins.
+
+### Gaps and acts
+
+10. **A cause outside the agent's reach still ends in a finding.**
+    - The finding states the likely cause and its evidence, marks it not verified when the agent couldn't check it,
+      and proposes the fix to a person: the exact change, and the owning team from `ownership.yaml`.
+    - The run record notes the capability gap (`system/operation`).
+    - Gaps and recurring proposed fixes are the evidence for adding a read or an act. Acts are never inferred: each
+      one is named in `actionCatalog`, with its level, approval and idempotency.
+
+### Handoffs: needs, routed
+
+11. **A source states a need; it doesn't name a target.**
+    - A finding may carry `needs[]`. Each need has:
+      - `system`, `resource` and `operation` (for example `azure-keyvault`, `kv-app-prod/app-db`, `verify`);
+      - a goal;
+      - references to the evidence;
+      - its classification and `verified: false`.
+    - The values of `system` and `operation` come from a reviewed vocabulary
+      (`framework/src/wardens/config/defaults/needs.yaml`). An unknown value is a warning, not an error.
+    - The source needs no knowledge of other agents or their input schemas, so agents in the pipeline don't need
+      manifests ahead of time.
+12. **The target derives its own inputs.**
+    - Each capability declares an intake: a deterministic mapping, or a small model stage. It turns a need and its
+      evidence into the capability's `inputSchema`.
+    - When something is missing, the task goes to the A2A `input-required` state, which goes back to the source or to
+      a person.
+13. **The router matches needs: rules first, then the classifier, then a person.**
+    - Rules in wardens-deploy `config/routing.yaml` match a need's `system`, `resource` and `operation` with no model.
+    - The 0029 classifier handles the rest. It is one call with no tools, and its candidates are generated from the
+      registry's capability descriptions. For a need it proposes the capability only, because the target's intake
+      builds the inputs.
+    - Below the threshold measured by `evals/routing/`, the need goes to a person. With no provider at all, it is
+      refused with `no_provider`, goes to a person, and is recorded as a capability gap.
+    - This is not a supervisor agent: the incident workflow keeps the state, the hop and budget limits, and the
+      consent checks in code. Per-domain supervisors ([0002](#adr-0002)) only narrow the candidates.
+14. **Consent by attributes, not names.** This refines 0040 rule 11.
+    - **Source side:** `handoffs.mayRequest` may use patterns (`secrets.*`) and a value for "any read-only
+      capability".
+    - **Target side:** `acceptsHandoffs.from` may be
+      `match: {domain, ownerTeam, minStage, classificationAtMost}`, checked against the source's registry entry when
+      the handoff happens. Named ids stay, and `any` stays for capabilities with no acts.
+    - **Any act in a handed-off task waits for a person**, whatever the target's own level. The only exception is an
+      act listed in `acceptsHandoffs.trustedActs`, for a source named exactly.
+    - The registry warns about a `match` rule that admits no agent today. It refuses `trustedActs` combined with
+      `match`.
+15. **Explicit handoffs keep working.** A source built together with its target may still name the capability and
+    send its inputs, as terraform-drift does with `change.correlate`.
+
+#### Considered options
+
+- **MCP only for tools two agents share** (0031 and category 14 until now): rejected by the owner. The servers stay
+  general-purpose, and authentication and authorization live in one place, instead of in each agent's client code
+  and credentials.
+- **Separate read and write identities per server** (0031 point 3): rejected by the owner, in favour of one
+  credential with authorization in the platform. The accepted risk and its mitigations are in point 5.
+- **Exact tool names only:** rejected. Every new read would need a manifest edit. Patterns over a reviewed list keep
+  the pins without that.
+- **The source picks a target from the registry and fills its inputs** (agent-card style): rejected. The source's
+  model would have to understand every target's schema, and a poisoned log line could steer the choice.
+- **A supervisor agent** (LangGraph style) that holds the incident and picks the next agent after each step:
+  rejected. It is harder to evaluate and has a bigger blast radius. The state and the limits stay in code.
+- **Manifests and input schemas for every planned agent up front:** rejected. They would be guesses, and every
+  correction would become a contract change in every source. The need vocabulary is the only shared contract.
+
+#### Consequences
+
+- **wardens 0.11.0** (with a `### Breaking` section for `external-access`) gains:
+  - in the manifest schema: `mcp:` grants, `directAccess:`, `needs[]` in findings, intake per capability, and the
+    consent fields;
+  - in the reviewed list: `sensitive`, plus `needs.yaml`;
+  - `wardens.mcp`, pattern expansion, allow lists per server, and need routing.
+- **`mcp-guard`** gains allow lists per server, argument `bounds`, attribution hooks for act tools, and a credential
+  provider (GitHub App installation tokens, refreshed).
+- **Allow lists** are generated into wardens-deploy `mcp/` and mounted from there by homelab-gitops, so the hand copy
+  of the web search allow list ends.
+- **Each agent moves in its own repository** (plan phases 3 to 5) and declares its remaining `directAccess`.
+- **homelab-gitops ADR 0126** records the servers deployed on the homelab. The infra repos create their identities.
+- **Tests:** a need is routed to a provider added after the source was built, with neither changed; an unmatched
+  need ends as `no_provider`; missing inputs give `input-required`; an injected instruction can't redirect a
+  handoff; an act in a handed-off task waits for approval; the guard refuses an ungranted tool and a call outside
+  its `bounds`, and adds the attribution to a GitHub write.
+
+#### Amended (2026-11-27): acts a person asks for in Slack run as that person
+
+The owner added a general rule after point 5, against the confused deputy problem.
+
+- **Slack conversations.** When a person asks an agent for a direct act in a Slack conversation (team chat), it runs
+  with that person's delegated credential, never with the server's identity:
+  - Entra on-behalf-of for Azure and Entra;
+  - a GitHub App user-to-server token for GitHub;
+  - Keycloak token exchange for the homelab;
+  - federation for AWS and GCP.
+- **No delegation.** For a backend that can't delegate, the guard first checks that the person holds the right
+  themselves, and refuses the act if it can't check.
+- **Tasks the platform starts** (alerts, schedules, webhooks, handoffs) keep the server's identity. The approver team
+  approves their acts in the console or in Slack.
+- **Proposal acts.** An act that only opens a draft PR into a repository whose own review and CI/CD gate the change
+  uses the server's identity for anyone, with `Requested-By`. Such a capability is marked `proposalOnly`. Stack
+  Author is one: anyone may author a change, and the Terragrunt plan on the PR and the apply on merge are the gate.
+- **Reads** use the server's read-only identity in every case.
+
+This replaces 0031's `credential: person` as an exception: it is the rule for direct acts in Slack conversations.
+The plan's OBO section has the design. It is phase 2b, built backend by backend with the first such act.
+
+#### Amended (2026-11-28): which grant changes need the owner's approval
+
+Stack Author 0.6.0 gained grants on four servers it had never called (azure_extras, entra, aws, gcp), and agent-ci
+published it straight to wardens-deploy with no risk reason: the registry risk diff ([0040](#adr-0040)
+rule 5, [0048](#adr-0048)) didn't read `mcp:`. The
+owner decided:
+
+- **Needs a console approval:** a registry entry whose grants add a server the agent couldn't call before
+  (`mcp_server_added`), or any act tool, named exactly (`mcp_act_added`, which also counts a `sensitive` read and a
+  tool the reviewed list doesn't know). Looser bounds on an act tool the agent already has count too
+  (`mcp_act_widened`).
+- **Publishes on its own:** more read tools on a server the agent already has, and narrower bounds.
+
+Each entry is compared with the agent's last accepted one, as the other rules are (`wardens.registry.risk_diff`,
+wardens 0.12.1). Stack Author 0.6.0, published before the rule, is refused (`approval_missing`) until its approval
+request is approved in the console.
+
+#### Amended (2026-12-03): no direct access; a missing tool is our own MCP server
+
+The owner, 2026-12-03: using `wardens.mcp` for every external call is mandatory. Points 2 and 3 change:
+
+- **Point 2 (replaced): there is no direct-call exception.** Agent code never calls an external system through
+  `wardens.clients` or an SDK, declared or not. The manifest's `directAccess:` stops being a way out: check-agent's
+  `external-access` rule fails any `wardens.clients` client module the code under `src/` uses, and a declared
+  `directAccess` entry fails too (epic task 040, in a major release: the rule turns from WARN to FAIL and the
+  `directAccess:` field is removed from the manifest contract, with the migration under `### Breaking`).
+- **Point 3 (replaced): a missing tool is built as MCP.** When no MCP server offers an operation, we create one of our
+  own FastMCP servers from `templates/mcp-server`, or add the tool to one we already run, on the backend identity of
+  the server it extends, review it into wardens-deploy `config/mcp-servers.yaml` (decision 0058), and grant it. This
+  covers what point 3 used to leave as the last resort (a `git clone`, a backend with no API): such a case is wrapped
+  by a server of ours, and when even that is impossible the case goes to the owner as a decision, never to a
+  `directAccess` entry.
+- **Where it is written:** this decision, 14, and the agent template's manifest
+  example and banned-import messages (`templates/agent`). The repositories' instruction files follow once the owner
+  confirms that change.
+- **Consequence:** the exceptions recorded so far (terraform-drift's `git clone` and Zot reads, Stack Author's plan
+  artifact download and its weekly targets refresh, change-correlator's CloudTrail and Jira, cluster-upgrade-readiness's
+  Kubernetes and k3s channel reads) each move to an MCP server, ours where no vendor server fits, in epic task 038
+  before task 040's release.
+
+## ADR-0052: Data planes, data classes, and PHI entitlement per person in Entra ID
+{: #adr-0052 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-28 · `platform-wardens`</span>
+
+#### Context
+
+0051 decided which agent may call which tool. It did not decide what kind of data a tool returns, or for whom the
+agent reads it. On 2026-11-28 the owner asked for a classification of reads by control and data plane, for secrets
+to be told apart from PHI, and for the person who invokes an agent to be checked before PHI is returned. The plan's
+findings: the reviewed list has one `sensitive` bit for secrets and personal data together; several live identities
+(AWS `ReadOnlyAccess`, GCP `roles/viewer`, Graph `Group.Read.All`, the GitHub App's whole installation) can read more
+of the data plane than their tools do; and the person is lost when the task is created, so `mcp-guard` never knows
+who asked.
+
+The plan put eleven questions to the owner. The owner answered all of them on 2026-11-28: ten as proposed, and Q3
+changed from a Keycloak group to an Entra ID group.
+
+#### Decision
+
+1. **Six data classes** (Q1): `public`, `internal`, `confidential`, `pii`, `secret`, `phi`. They map onto the four
+   labels: `public`→Public, `internal`→Internal, `confidential` and `pii`→Confidential, `phi`→Restricted. `secret`
+   stands apart.
+2. **Every reviewed tool declares `plane` (`control` or `data`) and `dataClasses`**, worst case, with `returns` cases
+   where the arguments make one tool two reads. Every server declares the `identity` it runs as and that identity's
+   plane. `sensitive` becomes derived and then goes (expand, then contract).
+3. **A pattern grant matches only `plane: control` tools within `internal`** (refines 0051 point 8). Data-plane tools
+   and any tool with `pii`, `secret` or `phi` are granted by exact name with a reason, and two new risk rules need a
+   console approval: `mcp_data_plane_added` and `mcp_class_raised`. An agent's `dataClassification.highest` must
+   cover its grants, and `reachesModel` is per class.
+4. **A secret value never reaches anyone through an agent** (Q2), neither the model nor a person. Agents return
+   existence and metadata only; a person who needs the value reads it from the vault with their own rights.
+5. **PHI entitlement is membership of the Entra ID security group `wardens-phi-readers`** in tenant
+   `cloudutsuk.com` (Q3, changed from the proposed Keycloak group).
+   - `mcp-guard` checks the requesting person's membership **live in Microsoft Graph at each PHI read**
+     (`checkMemberGroups`, transitive), by the group's object id from reviewed config.
+   - The person is identified by their Entra object id (`oid`): console and Slack users sign in through Keycloak
+     with Entra brokered in, and an identity-provider mapper keeps the ID token's `oid` as the admin-only Keycloak
+     user attribute `entra_oid`. A person with no Entra link is not entitled.
+   - The guard calls Graph as a dedicated least-privilege app, **`wardens-phi-check`**: application permissions
+     `GroupMember.Read.All` and `User.ReadBasic.All` only (what Graph requires to check another user), a federated
+     credential, no secret, no Azure role. Not `wardens-mcp-azure`, so the Azure MCP server's identity never decides
+     entitlement. Admin consent is an owner step.
+   - Results are cached at most 60 seconds. When Graph can't be reached the PHI call is refused (fail closed).
+   - Membership is the owner's decision per person, reviewed quarterly. Keycloak holds no PHI group.
+6. **PHI reaches only approved models** (Q4): models marked `phiApproved` (local vLLM on `gpu` first; an external
+   endpoint only under a BAA), and only for an agent whose manifest allows `reachesModel` for `phi`. None is approved
+   today.
+7. **Runs with no person don't read PHI** (Q5) unless a capability's `servicePurpose` for PHI is approved in the
+   console; its output then goes only to entitled people or a `Restricted` channel.
+8. **Refuse, then filter** (Q6): refuse before the call when the person isn't entitled; filter answers only for
+   tools that mix PHI with other data, by field classes our own servers set; a detector is a backstop that refuses an
+   answer, never the main control.
+9. **Cedar, embedded in `mcp-guard`, is the policy decision point** (Q7). Default deny; `forbid` wins; CI proves no
+   `permit` covers `phi` without the group condition or `secret` values at all.
+10. **The person reaches the guard in a run-context token** (Q8): a short JWT the router signs at task start (`run`,
+    `agent`, `requester` with the Keycloak subject and the Entra `oid`, `purpose`, `exp`), sent as
+    `x-wardens-context` and verified against the router's JWKS and LiteLLM's `act.sub`. It never carries groups;
+    membership comes from Entra at the read. Handoffs carry the original requester, and the ceiling is the lowest of
+    the person's entitlement and every agent's and handoff's classification.
+11. **Identities are narrowed to their plane** (Q9): AWS now, ahead of the rest (`ViewOnlyAccess` plus Cloud
+    Control reads, with the extended deny list); GCP, Entra (`GroupMember.Read.All` on `wardens-mcp-azure`) and
+    per-call GitHub tokens in phase 2, before any data-plane grant. A data-plane read gets its own server entry and
+    identity (refines 0051 point 5: one credential per server and plane).
+12. **No system holds PHI today** (Q10). The `phi` source list in wardens-deploy `config/data-sources.yaml` starts
+    empty; resource tags `data-classification` are the source of truth, and an untagged resource on the data plane
+    is treated as `phi`.
+13. **PHI is stored by reference only** (Q11): a claim check in a PHI store with a 7-day TTL and an access check,
+    encrypted Temporal payloads (key in OpenBao) for PHI-entitled runs, references in run records, nothing in memory.
+
+#### Considered options
+
+Not recorded when this decision was written; see Context and Decision.
+
+#### Consequences
+
+- The guard gains a Graph dependency on the PHI path only; an Entra outage refuses PHI reads and nothing else.
+- New owner steps, all later: create `wardens-phi-readers`, grant admin consent to `wardens-phi-check`, add the
+  members and review them quarterly. The plan's "Setup and owner steps" has the commands.
+- The Keycloak directory client the plan first proposed for the guard (`wardens-guard-directory`) is not needed; the
+  router reads `entra_oid` with the existing read-only `wardens-chat-directory` client.
+- Membership lives in Entra, so it can be reviewed and audited there (Entra audit log, access reviews where licensed)
+  rather than in Keycloak.
+- Phases 1 to 6 of the plan build this; nothing changes in the running platform until then, except the AWS role.
+
+## ADR-0053: Web search is the first shared MCP server: a vetted server behind our own mcp-guard, in Python
+{: #adr-0053 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-06 · `platform-wardens`, `homelab-gitops`</span>
+
+#### Context
+
+Decision [0031](#adr-0031) puts every MCP call behind a gateway that checks the agent
+per tool. The first shared server had to prove three things end to end: the server knows which agent is calling, from
+a token it verifies itself; a tool an agent isn't granted is blocked at LiteLLM and again at the server; one trace id
+joins the agent's run record, LiteLLM's log and the server's log. Web search came first because it needs no
+credentials, has only read tools and is useful to more than one agent.
+
+The candidate server, `ihor-sokoliuk/mcp-searxng` (MIT, Cosign-signed images), can't check LiteLLM's token: its static
+mode takes one shared bearer token, and its OAuth mode requires `typ: at+jwt`, `client_id` and `jti`, which LiteLLM's
+`mcp_jwt_signer` doesn't send. It has no rules per agent.
+
+#### Decision
+
+1. **A vetted server plus our own guard.** We adopt `mcp-searxng`, pinned to v2.7.0 (the newest release at least 14
+   days old on review day), and don't write a search server. Of its four tools, agents may be granted
+   `searxng_web_search` and `web_url_read`; the guard hides and refuses `searxng_search_suggestions` and
+   `searxng_instance_info`.
+2. **`mcp-guard` is a small Python reverse proxy of our own, run as a sidecar.** It verifies LiteLLM's signed token
+   (signature, issuer, audience, expiry against the JWKS), checks the agent and tool against its own allow list
+   generated from the manifests, logs agent, run, trace, tool and decision, and forwards with the server's static
+   token. The same guard goes in front of any third-party MCP server adopted later.
+3. **Our MCP code is Python**, in this uv workspace: the guard and any server we write. Category 14's "TypeScript" rule
+   changes to match.
+4. **The gateway is the homelab's existing LiteLLM** in the `ai` cluster, with `mcp_jwt_signer`.
+5. **One pod, three containers, in `wardens`:** `mcp-guard` is the only port exposed; `mcp-searxng` and a SearXNG of
+   its own listen on `127.0.0.1`, so `wardens` doesn't depend on the `platform` cluster's SearXNG.
+
+The first grants were chosen to test the checks: `stack-author` both tools (allowed calls from a real LLM loop),
+`incident-triage` and `terraform-drift` search only (per-tool blocking), `change-correlator` none.
+
+#### Considered options
+
+1. **Write our own search MCP server**: turned down; a vetted server with signed images costs less to keep, and the
+   guard covers what it lacks.
+2. **Use the server's OAuth mode without a guard**: not possible; LiteLLM's signer doesn't send the claims it requires,
+   and it would still have no per-agent rules.
+3. **Use the `platform` cluster's SearXNG**: turned down, to keep `wardens` free of a dependency on another cluster.
+
+#### Consequences
+
+- Good: every later MCP server, vendor or ours, reuses the same guard and the same three checks (the agent's stage,
+  LiteLLM, the guard).
+- Good: one trace id follows a call across the agent, LiteLLM and the server.
+- Bad: one more component of our own to build, release and keep in step with LiteLLM's token format.
+- Decision [0051](#adr-0051) later made MCP the only way agents reach
+  external systems, with this guard in front of every server.
+
 #### Related
 
-- **Amends:** [0048](#adr-0048) point 3 (when the sync
-- **Plan:** approvals-sync-dispatch
+- MCP tool platform: agents reach external systems only through MCP
+
+## ADR-0054: The call map is drawn from the code as built, and the public playbook carries no private names
+{: #adr-0054 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-09 · `platform-wardens`, `sakharams.github.io`</span>
+
+#### Context
+
+The how-docs explain each mechanism on its own and the existing diagrams show where things run or the design, but none
+follows a call from an agent's code into the framework: which agent function starts an effect, which `wardens`
+function it calls, and which check, guardrail or LLM practice that call applies. The framework was also to be explained
+in public, as a project playbook on cloudutsuk.com, which is public and must not name the company, its teams, tenants,
+subscriptions, internal hosts or private repositories.
+
+#### Decision
+
+1. **Two copies of the call map, built together:** `diagrams/wardens-call-map/` in this repo and the blog's
+   platform-wardens playbook. The blog copy follows the public-content rules: no private repo links, ids or channel
+   names; file paths and function names are fine.
+2. **The traced agents are `terraform-drift`** (the reference path: kill switch, LLM stages, action checks, act tool,
+   handoff) **and `stack-author`** (`GuardedToolset`, budget-derived usage limits, a conversation workflow and
+   long-term memory). One diagram with four levels and its use cases; each how-doc links to the use case that shows it.
+3. **Gaps in the code are drawn as they are:** planned arrows and stated limits, never as if built. A how-doc that reads
+   otherwise is corrected in the same pull request. Every arrow is traced to a line of code.
+4. **Company and team names were removed from this repo first, and never reach the blog.** Before every blog commit the
+   new files are checked against the removed names and the lesson deny list. Facts the repo doesn't give become
+   visible TODO callouts, never guesses.
+5. **The decision log is published as the playbook's ADR log** by the blog's `sync_adrs.py`, which reads this repo's
+   decision records.
+6. **The playbook keeps its own roadmap;** the Cloudutsuk Platform roadmap keeps only the steps that host wardens on
+   the homelab and links to it.
+
+#### Considered options
+
+1. **One copy, in this repo only**: turned down; the playbook needs the same picture, and building both at once keeps
+   them in step.
+2. **Draw the intended design**: turned down; a reader who follows an arrow into the code must find it there.
+
+#### Consequences
+
+- Good: the call map found real gaps (guardrail point 1 on schedule fires), recorded as tasks instead of hidden.
+- Bad: a change to a traced path means rebuilding two diagrams.
+- `sync_adrs.py` reads both record formats; since the records moved to `docs/adr/`, the next sync of the playbook's
+  ADR log reads that folder instead of `docs/decisions/`.
+
+#### Related
+
+- Call map and the public playbook
+
+## ADR-0055: A common log analysis agent reads Azure, AWS, GCP and GitHub Actions logs through data-plane MCP servers
+{: #adr-0055 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-03 · `platform-wardens`, `warden-log-analysis`, `wardens-deploy`, `homelab-gitops`, `infra-azure`, `infra-aws`, `infra-gcp`</span>
+
+#### Context
+
+Reading logs is work all three teams do the same way: DevOps reads pipeline and deployment logs, SRE application and
+platform logs in an incident, DBA the SQL Server error log. The project goal lists it as the first common agent,
+"Log analysis" (SRE, L0, wave 1), with one job: for a scope and a time window, return evidence-backed findings.
+
+Logs live in four places the platform reaches: Azure Log Analytics workspaces, AWS CloudWatch Logs, GCP Cloud Logging
+and GitHub Actions job logs. Decision 0051 says every external read goes through an MCP server behind `mcp-guard`, and
+decision 0052 says a log read is a data-plane read whose answer can hold personal data, a leaked secret or PHI. Today
+no MCP route reads logs except GitHub's `get_job_logs`, and the AWS server's role denies log events on purpose.
+
+The owner asked for all four sources in the first release (2026-12-02).
+
+#### Decision
+
+1. **One common agent, `log-analysis` (the Log analysis agent), in its own repository** `warden-log-analysis`, owned by SRE, at L0 with no plan to act.
+   Capability `logs.analyse`; other agents call it with a child task.
+2. **Typed input:** one source scope, a window of at most 24 hours, an optional symptom, an optional baseline and a
+   correlation id. **Output:** ranked findings with template, counts, spike factor, first occurrence, redacted
+   examples and a link that opens the same query in the source's console.
+3. **Deterministic first.** Code runs the queries, redacts, clusters lines into templates, ranks them and looks up
+   first occurrences. One model stage explains the result from that evidence. **The model never writes a query** in
+   the first release; queries are templates in the agent's code.
+4. **One MCP route and one data-plane identity per source**, separate from the control-plane identities:
+   - Azure: a second instance of the vendor Azure MCP server with only its monitor log tools, as the Entra app
+     `wardens-mcp-azure-logs` with Log Analytics Reader on the listed workspaces;
+   - AWS: our own `mcp-aws-logs` (Logs Insights), as the IAM role `wardens-mcp-aws-logs`;
+   - GCP: our own `mcp-gcp-logs` (entries list), as the service account `wardens-mcp-gcp-logs` with
+     `roles/logging.viewer`;
+   - GitHub: the existing `github` server, its run and job-log tools granted by exact name.
+5. **Bounds at the guard:** targets (workspaces, log groups, projects, repositories), window, lookback, rows and
+   scanned bytes. Basic and Auxiliary Log Analytics tables are refused.
+6. **Every log tool is `plane: data` with `dataClasses: [internal, confidential, pii]`.** Lines are redacted before
+   they are stored or reach the model; a secret is reported by place, never by value; a PHI source is not a target
+   until the PHI check of decision 0052 is live.
+7. **It is the log half of the planned Evidence Investigator** (`docs/common-issues-by-team.md`, decision 0020,
+   `docs/planned-agents/review-2026-11-03.md`), which was never built. Metrics are a separate agent, and incident triage calls
+   both (decision 0056). References to the Evidence Investigator
+   for log patterns now mean this agent.
+8. **GitHub scope is split with CI/CD Triage:** CI/CD Triage explains one failed run; this agent searches across runs
+   and repositories.
+
+9. **The owner's answers (2026-12-03):** the explain stage runs on the local vLLM model on `gpu`, so log text never
+   leaves the homelab; the first targets are the test sources and the `rag-on-cloud` workspace; the test sources and
+   query scans together cost at most 3 USD a month; the agent is named `log-analysis`.
+
+#### Considered options
+
+1. **One agent with four source adapters (chosen):** one contract and one eval method for every caller; the tool
+   count stays within 13 per stage because the deterministic stages make the queries.
+2. **One agent per cloud:** four repositories, four eval sets and four contracts for the same job; goes against
+   "one agent per capability" in the project goal.
+3. **One MCP server for all four sources:** one place to bound queries, but one identity holding read rights on every
+   cloud's logs, against "one credential per server" (decision 0051) and identities per plane (decision 0052).
+4. **The model writes KQL, Logs Insights and Logging queries:** more flexible, but harder to bound (cost, scope, query
+   shapes) and to evaluate. Kept for later, on evidence from the eval set.
+5. **Vendor servers for AWS and GCP:** awslabs' servers run any AWS CLI command or only over stdio, and Google's gcloud
+   MCP server runs any gcloud command; the same reasons that led to `mcp-aws` and `mcp-gcp`.
+
+#### Consequences
+
+- Good: every agent gets log evidence the same way, and incident-triage can ask for it in any cloud.
+- Good: query cost and scope are bounded in code and again at the guard; the model sees only redacted evidence.
+- Bad: three new identities and two new servers to own and review; each widening of targets is a registry review.
+- Bad: no free-form questions in the first release; a question the templates don't cover ends as a `capabilityGap`.
+- Depends on phase 65 tasks 053 (planes and classes in the reviewed list) and 054 (identities per plane).
+
+#### Related
+
+- Log analysis agent: Azure Log Analytics, CloudWatch Logs, Cloud Logging and GitHub Actions logs
+- Decisions 0051 (MCP only), 0052 (data planes and classes), 0027 (CI/CD Triage scope)
+
+## ADR-0056: Logs and metrics are analysed by separate common agents, and incident triage calls both
+{: #adr-0056 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-04 · `platform-wardens`, `warden-log-analysis`, `warden-incident-triage`</span>
+
+#### Context
+
+The older docs plan one shared **Evidence Investigator** for logs *and* metrics (`docs/common-issues-by-team.md`,
+decision 0020, `docs/dba/agent-use-cases.md`, the 2026-11-03 planned-agents review). It was never built. Decision 0055
+planned the **Log analysis agent** (`log-analysis`) as its log half and left metrics open.
+
+The owner decided on 2026-12-04: metrics get a separate agent, and a triage agent calls the metrics and log agents to
+get the details it needs.
+
+#### Decision
+
+1. **Two common agents, one job each:**
+   - **Log analysis** (`log-analysis`, decision 0055, phase 75): error patterns, spikes and first occurrences in logs.
+   - **Metrics analysis** (`metrics-analysis`, backlog task 077): anomalies, saturation and change points in metrics
+     for a scope and a time window, with links to the evidence.
+2. **The Evidence Investigator is not built.** Its log part is the Log analysis agent, its metrics part the Metrics
+   analysis agent, and its "what changed?" part was already the Change Correlator (decision 0016). Where a doc says
+   "use the Evidence Investigator", read the agent for that kind of evidence.
+3. **Incident triage combines them.** `incident-triage` (project goal 5.4: "correlate alerts, call log
+   investigation and change correlation") calls Log analysis, Metrics analysis and the Change Correlator as child
+   tasks, and puts their findings together. Neither analysis agent calls the other. If a different triage agent is
+   chosen later, a new decision supersedes this point.
+4. **Both analysis agents share the same contract shape** (scope, window, optional baseline and symptom, correlation
+   id in; ranked findings with evidence links out), so incident triage asks both the same way and can line up a
+   metric's change point with a log pattern's first occurrence.
+
+#### Considered options
+
+1. **Separate log and metrics agents, combined by triage (chosen):** one job per agent (project goal 4.4), each with
+   its own tools under the 13-tool limit and its own eval set.
+2. **One Evidence Investigator for logs and metrics:** one call for the caller, but two sets of sources, query
+   languages and evals in one agent, and more than 13 tools.
+3. **Widen the Log analysis agent to metrics:** the same problem as option 2, and it changes an agent already
+   specified.
+
+#### Consequences
+
+- Good: each agent stays small and measurable; either can ship without the other.
+- Good: incident triage gets one consistent shape of evidence from every source.
+- Bad: an incident needs two or three child tasks instead of one; incident triage owns the correlation between them.
+- Metrics sources (Azure Monitor metrics, CloudWatch metrics, Cloud Monitoring, homelab Mimir) need their own MCP
+  routes and identities, planned with task 077.
+
+#### Related
+
+- Log analysis agent: Azure Log Analytics, CloudWatch Logs, Cloud Logging and GitHub Actions logs
+- Metrics analysis agent (backlog task 077)
+- Decisions 0016 (Change Correlator), 0020 (domain cells), 0055 (Log analysis agent)
+
+## ADR-0057: Agents keep SRE playbooks as skills in their repository, as reference until a stage uses them
+{: #adr-0057 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-04 · `platform-wardens`, `infra-github`, `warden-incident-triage`, `warden-cicd-triage`, `warden-terraform-drift`, `warden-change-correlator`, `warden-stack-author`, `warden-cluster-upgrade-readiness`, `warden-log-analysis`</span>
+
+#### Context
+
+The owner asked on 2026-12-04 to take the playbooks in
+google-sre-skills (57 Cursor skills turning Google's SRE books into
+workflows, MIT licence), add the missing ones to the agents we have built, and create repositories from the wardens
+template, holding only the skills, for the catalog agents not built yet.
+
+Wardens has no notion of a skill. An agent's behaviour lives in its code, its stage prompts and its configuration
+(CI/CD Triage's `config/packs/`), and every change to it is reviewed and evaluated (framework categories 17 and 20).
+
+#### Decision
+
+1. **An agent's skills live in `skills/` at the root of its repository**: one folder per skill (`SKILL.md`,
+   `reference.md`), the templates they refer to in `skills/templates/`, the upstream licence in
+   `skills/LICENSE-google-sre-skills`, and a `skills/README.md` that names the upstream commit and lists the skills.
+   Files are copied unchanged, so they can be refreshed from a newer commit.
+2. **Skills are reference, not behaviour.** No code loads them. Using a skill's workflow, decision guide or output
+   template in a stage prompt or a deterministic rule is a change to that stage, reviewed and evaluated like any other.
+   A skill never grants a tool, an action or a level.
+3. **Mapping, approved by the owner on 2026-12-04** (task 078 lists it in full): each built agent gets the skills of
+   its job; ten catalog agents not built yet (metrics-analysis, slo-reporter, alert-quality-reviewer,
+   postmortem-drafter, cost-capacity-analyst, k8s-troubleshooter, rollback-advisor, terraform-plan-reviewer,
+   backup-restore-assurance, security-posture) get a `warden-<agent>` repository rendered by `wardens new-agent` with
+   their skills; skills about organisation, culture, hiring and learning go to no agent.
+4. **A skills-only repository is the rendered template with no behaviour**: the template's placeholder workflow and
+   initial lifecycle stage, a README section saying it holds skills only, no registry entry, no deployment, no gitops
+   target. Building it starts with its own phase and specification, like
+   phase 75.
+5. **Third-party content is data.** The upstream text was scanned before the copy (no instructions to a model, links
+   only to Google, AWS and principlesofchaos.org pages). A refresh repeats the scan.
+
+#### Considered options
+
+1. **`skills/` folder per repository, reference only (chosen):** each agent carries what applies to it and a reviewer
+   finds it next to the code; nothing changes behaviour without review.
+2. **One shared copy in platform-wardens:** a single place to refresh, but an agent repository wouldn't show which
+   practices it follows.
+3. **Load skills into prompts automatically:** behaviour would change with every upstream refresh, without an eval.
+
+#### Consequences
+
+- Good: each agent's practices are written down beside it, and a future stage can cite the skill it follows.
+- Good: the ten placeholder repositories give the catalog agents a home before they are built.
+- Bad: copies drift from upstream until refreshed; skills shared by several agents are copied several times.
+- Bad: ten repositories with template code that does nothing yet; their CI builds an image no one deploys.
+
+#### Related
+
+- SRE skills from google-sre-skills in the agent repositories
+- Decisions 0055 (log analysis agent), 0056 (metrics analysis agent)
+
+## ADR-0058: The reviewed MCP server list lives in wardens-deploy, so a server change needs no wardens release
+{: #adr-0058 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-04 · `platform-wardens`, `wardens-deploy`, `homelab-gitops`</span>
+
+#### Context
+
+Decision 0051 makes MCP the only path to an external system and puts each tool's pin (`definitionSha256`), `kind`,
+`probe` and `sensitive` flag in the reviewed server list, `framework/src/wardens/config/defaults/mcp-servers.yaml`.
+That file is package data in the `wardens` wheel. It is read by:
+
+- the registry checks in wardens-deploy (`wardens registry check`, `diff`, `publish`): grants are expanded against it
+  and the allow lists in `mcp/` are generated from it, with the `wardens` version that `tools/` pins;
+- `wardens.mcp` and `wardens.llm.mcp` in every agent pod, which check each tool's pin when they load it;
+- `python -m wardens.runtime.mcp_check` and `python -m wardens.runtime.mcp_allowlist`.
+
+So adding a server, or re-pinning one tool, is a framework release: a platform-wardens PR, a `wardens` release, a
+`tools/` bump in wardens-deploy, then the allow list and the deploy. Building four servers in parallel on 2026-12-03
+and 2026-12-04 showed what that costs:
+
+- each server's allow list waited for a wardens release and a `tools/` bump before its deploy could go out;
+- two releases raced: 0.13.1 shipped with two other servers' CHANGELOG lines under its heading but without their
+  entries, and 0.13.2 had to move them;
+- the 0.13.0 manifest field `chatCommand` reached an agent before wardens-deploy's `tools/` knew it, so an approved
+  registry entry (terraform-drift 0.5.0) was refused until `tools/` caught up.
+
+The server code itself was not the problem. Where it lives (here, in `mcp-servers/`) only adds the framework's
+changelog and epic to every server change.
+
+The list has a second role: it is reviewed. Today a change to it is a platform-wardens PR, released in a signed wheel.
+Moving it must keep a reviewed, attributable path for every pin change.
+
+#### Decision
+
+1. **`mcp-servers.yaml` becomes a deploy file.** It moves to wardens-deploy `config/mcp-servers.yaml` and joins
+   `wardens.config.DEPLOY_FILES`, like `routing.yaml` and `entry-points.yaml`. The wheel keeps no copy: without
+   `WARDENS_MCP_SERVERS_CONFIG` or `WARDENS_CONFIG_DIR`, `config_path` raises `DeployConfigMissing`. Pods already
+   mount wardens-deploy `config/` as `WARDENS_CONFIG_DIR`, so agents, the router and the console read the same file
+   the registry checks used. The format, its schema and its loader (`wardens.runtime.mcp_servers`) stay in the
+   library, so the library still decides what a valid entry is.
+2. **One PR adds or re-pins a server.** A wardens-deploy PR changes `config/mcp-servers.yaml` and the generated
+   `mcp/` allow lists together; `wardens registry check` fails when they disagree, as it does for registry entries.
+   No wardens release and no `tools/` bump. The server's code and image stay where they are (step 4); its CI computes
+   the pins it proposes, as `mcp-servers/*/tests` do today.
+3. **A pin change that touches a granted tool needs an approval record.** When a changed entry alters the definition,
+   `kind`, `credential`, `delegation` or `sensitive` of a tool any registered agent is granted, `wardens registry
+   check` refuses it without a signed approval record from the console, the same record and flow as a registry entry
+   (decisions 0042 and 0048). A new server, or a tool nobody is granted, needs only review. This replaces the signed
+   wheel as the guarantee that a pin was reviewed.
+4. **The server code stays in platform-wardens for now.** One repository per server is rejected (below). A single
+   `mcp-servers` repository for our own servers and `mcp-guard` is the next step if the framework's changelog and epic
+   keep getting in the way, or a second team owns some servers; it needs no new decision beyond a note here.
+5. **Each server is its own task**, numbered in its phase's `PHASE.md` when the work starts, so parallel builders don't
+   take the same number.
+
+#### Considered options
+
+1. **Keep the list in the wheel.** Rejected: every server change stays a framework release, and the races above recur
+   whenever servers are built in parallel.
+2. **Move the list to wardens-deploy (chosen).** The list is deployment data: which servers we run and which tool
+   definitions we trust. wardens-deploy already holds the registry and the allow lists generated from this list, and
+   already has the approval-record machinery a pin change needs.
+3. **One repository per MCP server.** Rejected: the servers are small (one to three tools), share one template, one
+   test pattern and one guard, and have one owner. Repo-per-agent (decision 0040) was justified by different owners,
+   reviewers, eval sets, stages and cadences; servers have none of those. It would multiply Renovate, CI, template
+   updates and branch rules, and it would not remove the release coupling, because the pins would still be in the
+   wheel.
+4. **One `mcp-servers` repository for all our servers.** Deferred (Decision point 4): it decouples server releases
+   from the framework's changelog, but on its own, without option 2, it still needs a wardens release per pin.
+
+#### Consequences
+
+- Good: adding or re-pinning a server is one wardens-deploy PR (plus the image and the deploy); parallel server work
+  no longer races on framework versions or the framework changelog.
+- Good: the list the gateway's allow lists come from and the list the pods check pins against are the same file, at
+  the same commit, delivered by the same ConfigMap.
+- Good: pin changes to granted tools get the same signed approval as a widened agent grant.
+- Bad: the pins are no longer inside a signed artifact. A reviewer-approved wardens-deploy PR (and, for granted tools,
+  a signed approval record) takes that role; someone with merge rights in wardens-deploy and no approval could still
+  change an ungranted entry.
+- Bad: library tests need a fixture copy (`framework/tests/fixtures/config/mcp-servers.yaml`), kept in step with
+  wardens-deploy like the other deploy files.
+- Migration: a minor release adds `mcp-servers.yaml` to `DEPLOY_FILES` while keeping the packaged copy as a fallback
+  for one release; wardens-deploy adds `config/mcp-servers.yaml` (the packaged copy at that release) and the check for
+  point 3; the next release drops the packaged copy. The agents need no change: they already set `WARDENS_CONFIG_DIR`.
+
+#### Related
+
+- [0051](#adr-0051) (MCP only, grants and the reviewed list),
+  [0042](#adr-0042) (wardens-deploy holds the registry and its checks),
+  [0048](#adr-0048) (approval records)
+- epic/05-mcp-tool-platform, task 083
 
 {% endraw %}
 <!-- adr:end -->

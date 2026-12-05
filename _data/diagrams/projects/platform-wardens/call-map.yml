@@ -9,7 +9,8 @@
 # paths under wardens/ for framework/src/wardens/.
 # Gaps the code shows today are drawn as stated limits, not as working paths:
 # - guardrail point 1 (check_submission) runs only in Console.build, so schedule-started tasks skip it;
-# - no agent stage calls mcp_toolset yet (drift's manifest declares web search; the MCP plan's phase 5 is next).
+# - no traced stage calls mcp_toolset (drift's manifest declares web search). Since wardens 0.11.0 agent code reaches MCP
+#   through wardens.mcp instead (Stack Author, CI/CD triage, drift's rescan); not traced here (blog note 2026-12-05).
 title: wardens call map
 description: "Which agent function calls which wardens function, and the checks, guardrails and LLM practices that run on the way, replayed as eight use cases."
 level: 1
@@ -734,7 +735,7 @@ nodes:
             icon: search
             status: built
             facts:
-              summary: "Loads MCP tools through LiteLLM with pinned definition hashes. Built, but no agent stage calls it yet."
+              summary: "Loads MCP tools for a stage's model through LiteLLM, pinned by definition hash. The stages traced here don't use it; agent code calls MCP through `wardens.mcp`."
               how: "check_pins refuses a missing or changed definitionSha256; gateway headers carry x-wardens-run and traceparent."
               api: "`framework/src/wardens/llm/mcp.py:126`"
 

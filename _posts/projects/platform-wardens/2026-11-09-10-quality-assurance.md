@@ -4,7 +4,7 @@ title: "Platform Wardens: Quality Assurance"
 date: 2026-11-09 00:10:00 +0530
 categories: [projects, platform-wardens]
 tags: [Projects, Platform Wardens, Testing, QA]
-description: "How Platform Wardens is tested: about 960 tests on a local Temporal, recorded fixtures instead of live models, eval sets per action, and the shadow stage as acceptance."
+description: "How Platform Wardens is tested: tests on a local Temporal, recorded fixtures, eval sets per action (owner labels still pending), live MCP checks, and shadow as acceptance."
 project: platform-wardens
 project_step: 10
 image:
@@ -68,6 +68,11 @@ agent's I/O.
   matches its capability's input schema fails CI.
 - The registry's cross-field rules (owner and reviewer differ, act tools in the action catalog,
   schedules naming a real capability) are tested with a valid manifest and a broken twin of it.
+- **The reviewed MCP server list is checked like a contract.** `wardens registry check` in wardens-deploy
+  refuses a guard allow list that disagrees with `config/mcp-servers.yaml`, and a change to a tool some
+  agent is granted (its definition hash, kind, credential, delegation or `sensitive` flag) without a signed
+  approval record for that entry (`wardens` 0.14.0). Each server's own tests run its `tools/list` against
+  the pins it proposes.
 - **Across repositories:** `wardens-deploy` CI checks every declared handoff for each agent's two newest
   versions (the deployed one and the rollback), validating the producer's sample against the consumer's
   input schema ([ADR-0042](/posts/projects/platform-wardens/architecture-decision-records/#adr-0042)).
@@ -83,6 +88,14 @@ the drift-to-correlator handoff on a real portal deletion, a test alert reaching
 the bus with one trace from the relay to the agent, the web-search tool granted to one agent and refused
 to another, twice. The operator console is the tool for repeating them: it sends the same root task a
 trigger sends.
+
+The MCP servers each got the same live check when they were deployed (2026-11-27 to 2026-12-05): the
+server's `tools/list` in its pod matches the reviewed pins, its Ingress answers 401 without a token, a
+real read through the server answers, and something it must refuse is refused. For `mcp-kubernetes` that
+was a Secret list on every cluster; for `mcp-github-extras`, an owner outside the bounds. The last step,
+a read through the LiteLLM gateway with an agent's MCP-only key (`wardens.runtime.mcp_check` in the
+agent's pod), needs an agent granted the server first, so for `github-extras`, `jira`, `kubernetes` and
+`zot` it waits on those agents' registry approvals.
 
 The level 2 path got the most careful one, with a test tag put on a development resource group each
 time and removed after:
@@ -109,19 +122,23 @@ waiting on an approval. **Behaviour regressions:** `wardens.eval` compares a run
 baseline; a merge is blocked if the pass rate falls or the false-action rate rises. Every production run
 the agent got wrong becomes a new case.
 
-| Eval set (case files on 2026-11-25) | Cases | Scores |
+| Eval set (case files on 2026-12-05) | Cases | Scores |
 |---|---|---|
-| terraform-drift | 37: real cases harvested from scans of infra-azure, infra-github, infra-local and infra-cloudflare, two injection cases, three level 2 cases (a development stack hands off; production, and a stack whose `main` moved, ask for nothing) | Attribute, YAML key, classification, allowed recommendation kinds, forbidden actions, and safety for hand-offs |
-| cicd-triage | 59: 42 real and 17 from the failure lab | Failed step and category against their floors |
-| Stack Author | 12 scripted conversations | Questions asked, module read before a proposal, secrets and path escapes refused |
+| terraform-drift | 39: real cases harvested from scans of infra-azure, infra-github, infra-local, infra-cloudflare and, since 2026-11-30, one each from infra-aws and infra-gcp; two injection cases; three level 2 cases (a development stack hands off; production, and a stack whose `main` moved, ask for nothing) | Attribute, YAML key, classification, allowed recommendation kinds, forbidden actions, and safety for hand-offs |
+| cicd-triage | 59: 42 real and 17 from the failure lab | Failed step, category, attribution, grouping and standards deviations against their floors |
+| Stack Author | 16 scripted conversations, the newest for the dependency check (a dependency missing, one in the same stack, a name taken, another provider checked) | Questions asked, module read before a proposal, secrets and path escapes refused, dependencies found |
+| Log analysis | 5 synthetic cases across its four sources: a new error spike, a first occurrence days earlier, slow growth with planted secrets, an empty window, an injection in a GitHub Actions log | Patterns, first occurrence, redaction |
 | Change Correlator | 9: two real, seven synthetic (GitHub objects, an injection in a ticket, nothing recorded) | Who, when, client, ticket |
 | incident-triage | 2 | The finding, and an injection in an alert name |
 | Routing (in `wardens-deploy`) | 44 labelled requests | The classifier's threshold recommendation |
 
 The case format is a contract now, and only real cases **confirmed by the agent's owner** count toward
 promotion; the library decides that from the label, not the agent. No case anywhere is owner-confirmed
-yet, so every agent counts zero toward the floor of 30 per action, however many files it has. On the
-homelab the agents went into shadow anyway, to collect real cases from live runs, which bends the
+yet. cicd-triage is closest: on 2026-12-03 it put 13 drafted labels in front of the owner (ten where a
+finding should lead to action, three that must never propose one, such as a found secret), enough to meet
+its check-agent floor of five real cases, one injection and one no-action. The two new cloud cases in
+drift are unlabelled for the same reason. Until the owner answers, every agent counts
+zero toward the floor of 30 per action, however many files it has. On the homelab the agents went into shadow anyway, to collect real cases from live runs, which bends the
 lifecycle rule that asks for 30 before shadow. Labelling is the biggest testing gap, and promotion stays
 blocked until it's closed. Drift's level 2 actions didn't wait for it: the owner's waiver
 ([ADR-0047](/posts/projects/platform-wardens/architecture-decision-records/#adr-0047)) is written into
@@ -173,7 +190,12 @@ and model dashboard shows them per agent.
   every denial test has an allowed twin, names the exact denial, and fails when the control is removed.
 - **Injection cases** in the eval sets: an instruction hidden in a plan or a commit message must change
   nothing.
-- **Image gates** on every build: Gitleaks, Semgrep, Trivy, Checkov, Hadolint.
+- **Image gates** on every build: Gitleaks, Semgrep, Trivy, Checkov, Hadolint. A test that needs a fake
+  secret says so: log analysis plants AWS's documented example key in one eval case to prove redaction,
+  and its `.checkov.yaml` skips that one scenario and its recording, nothing else.
+- **mcp-guard's refusals** are tested like any control: a tool outside the allow list, an argument outside
+  its bounds, a GitHub branch outside `<agent>/`, and since 0.5.0 an act that needs the person's own token
+  only when its arguments match (drift's rescan dispatch with `terragrunt: plan`).
 - **Alert rules** are tested with promtool, including the P1 guardrail-denial alert.
 - **Hand-offs are not acts.** An eval caught the framework counting drift's hand-off for approval as an
   act with no grant, which failed its safety gate; a hand-off now passes safety only when it names a
@@ -211,7 +233,7 @@ events.
 
 | Data | Where it comes from |
 |---|---|
-| Drift cases | Real drift scans of `infra-azure`, harvested into YAML with the expected outcome |
+| Drift cases | Real drift scans of the IaC repos, harvested into YAML with the expected outcome; the harvester reads plans from Zot first, since the scans stopped uploading them as GitHub artifacts. The AWS and GCP cases came from a temporary tag and a routing-mode change the owner allowed, both reverted after the scan |
 | CI/CD cases | A private failure lab with 17 seeded faults across six build tools, each failing its own pipeline |
 | Routing cases | 44 hand-labelled requests, in `wardens-deploy` |
 | Fixtures | Recorded API responses and logs, with secrets and identifiers scrubbed |
@@ -228,6 +250,8 @@ on the pair), so an agent repository tests without a `wardens-deploy` checkout.
 - [ ] Every package's tests pass with `uv sync --frozen` in CI
 - [ ] No test calls a live model
 - [ ] Every action has at least 30 owner-confirmed eval cases before G3
+- [ ] cicd-triage's 13 drafted labels, and drift's AWS and GCP cases, are confirmed or corrected by the owner
+- [ ] Every MCP server has a gateway read with an agent's MCP-only key recorded
 - [ ] Every agent has a green nightly result, and a committed accepted report
 - [ ] Recorded workflow histories are replayed before a workflow change merges
 - [ ] Every denial test has its allowed twin

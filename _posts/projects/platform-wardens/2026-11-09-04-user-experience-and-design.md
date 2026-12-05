@@ -29,9 +29,9 @@ the agent's work faster than they could have done it?
 
 | Surface | For | Holds |
 |---|---|---|
-| Slack, one private channel per domain cell | The cell's members, linked to their Keycloak accounts | One thread per incident: findings, the next step, follow-up questions to the agent, and approval cards with Approve, Deny and a console link |
+| Slack, one private channel per domain cell | The cell's members, linked to their Keycloak accounts | One thread per incident: findings, the next step, follow-up questions to the agent (`/wardens ask`), acts a person asks for that run as that person (`/wardens run`), and approval cards with Approve, Deny and a console link |
 | GitHub | Infra owners | Draft PRs from drift and Stack Author; comments on the agent's own PRs; on a development stack, the agent's merge after an approval |
-| Operator console | Operators, builders, requesters, reviewers | **Home** (tiles for the last 24 hours, 7 or 30 days, then recent executions with waiting approvals first, and a table per agent linking to Grafana), **Agents** (pick an agent and a sample, preview the task, send it), **Chat** (Stack Author's conversations, **Auto** proposes an agent), **Incidents** (one incident as a flow or a timeline), **Approvals** (registry entries and level 2 actions, "Waiting for you" first); Memory, Feedback and Calibration for the roles that use them |
+| Operator console | Operators, builders, requesters, reviewers | **Home** (tiles for the last 24 hours, 7 or 30 days, then recent executions with waiting approvals first, and a table per agent linking to Grafana), **Agents** (pick an agent and a sample, preview the task, send it), **Chat** (Stack Author's conversations, **Auto** proposes an agent), **Incidents** (one incident as a flow or a timeline), **Approvals** (registry entries, changes to the reviewed MCP server list and level 2 actions, "Waiting for you" first, then the last 14 days under "Recently decided"; each request opens on its own page inside the console's layout); Memory, Feedback and Calibration for the roles that use them |
 | Temporal UI | Builders | Each workflow's history, with the `submittedBy` memo |
 | Grafana | Operators | Fleet, agent detail, model cost, Temporal and event bus dashboards |
 
@@ -134,6 +134,10 @@ without any Slack work.
 - **Preview before send.** The console shows the exact task envelope before it's sent.
 - **The person presses the button.** Stack Author never opens a PR without a click, chat's **Auto**
   only proposes an agent and doesn't start it, and a level 2 action never runs without **Approve**.
+- **Act as yourself.** `/wardens run` in an incident's thread, for example "re-run the drift scan for this
+  stack", starts the act with your own GitHub token rather than the agent's, so the agent can't do on your
+  behalf what you couldn't do yourself. Plain chat stays read-only; only `/wardens run` uses the acting
+  channel.
 - **Show the state of what you sent.** In the console's chat a message appears as soon as it's sent,
   with a spinner until the console has passed it on and a checkmark after. A conversation that ended
   while the tab slept shows as ended with **Start a new conversation**, and the text you typed stays in
@@ -157,7 +161,9 @@ that caches nothing, so roles, sign-out and a new image show at once), opens ful
 screen, and its Home tab and Approvals list work at phone width. An installed app has no address bar or
 back button, so two small things came with it: the Approvals page has a "← Console" link, and the profile
 menu shows "This app" and "Latest" versions, checks every five minutes and when the app comes back to
-the foreground, and offers **Update now** when they differ. Authoring a long Stack Author conversation is
+the foreground, and offers **Update now** when they differ. An approval request no longer opens as a bare
+page: since 2026-12-04 it sits inside the console with Approvals selected in the sidebar, lists render as
+chips, and the risk table stacks at phone width instead of scrolling sideways. Authoring a long Stack Author conversation is
 still a laptop job.
 
 ## Accessibility design

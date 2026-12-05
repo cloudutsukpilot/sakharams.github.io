@@ -12,6 +12,9 @@
   scripts/sync_adrs.py) and links to the post with `project: <project_key>` and `project_adrs: true`.
   The Lessons Learned tile appears only when _data/project_lessons/<project>.yml exists (written by hand,
   checked by scripts/lessons.py) and links to the post with `project_lessons: true`.
+  The Agents lane appears only when the data file has `agents:` (id, name, icon, status, repo, summary); each
+  card lists the posts with `project: <project_key>` and `project_agent: <id>`, in `agent_page` order.
+  Those posts stay out of "Other posts".
   Created and checked by the cloudutsuk-project skill (.claude/skills/cloudutsuk-project/).
 -->
 {% assign framework = site.data.project_framework %}
@@ -25,7 +28,9 @@
 {% assign adr_post = page.posts | where: 'project', project_key | where: 'project_adrs', true | first %}
 {% assign lessons_log = site.data.project_lessons[project_key] %}
 {% assign lessons_post = page.posts | where: 'project', project_key | where: 'project_lessons', true | first %}
-{% assign others = page.posts | where_exp: 'p', 'p.project != project_key or p.project_step == nil' | where_exp: 'p', 'p.project != project_key or p.project_interview != true' | where_exp: 'p', 'p.project != project_key or p.project_adrs != true' | where_exp: 'p', 'p.project != project_key or p.project_lessons != true' %}
+{% assign others = page.posts | where_exp: 'p', 'p.project != project_key or p.project_step == nil' | where_exp: 'p', 'p.project != project_key or p.project_interview != true' | where_exp: 'p', 'p.project != project_key or p.project_adrs != true' | where_exp: 'p', 'p.project != project_key or p.project_lessons != true' | where_exp: 'p', 'p.project != project_key or p.project_agent == nil' %}
+{% assign agents = project.agents %}
+{% assign agent_posts = project_posts | where_exp: 'p', 'p.project_agent' %}
 
 <div id="page-tag" class="project-index">
   <h1 class="ps-lg-2">
@@ -55,6 +60,7 @@
 
   <nav class="project-phases" aria-label="Project phases">
     {% if dlane %}<a href="#diagrams">{{ dlane.title }}</a>{% endif %}
+    {% if agents %}<a href="#agents">{{ project.agents_title | default: 'Agents' }}</a>{% endif %}
     {% for phase in framework.phases %}
       <a href="#phase-{{ phase.id }}">{{ phase.title }}</a>
     {% endfor %}
@@ -110,6 +116,40 @@
             </ul>
           </article>
         {% endif %}
+      </div>
+    </section>
+  {% endif %}
+
+  {% if agents %}
+    <section class="project-phase project-agents" id="agents">
+      <h2 class="project-phase-title">{{ project.agents_title | default: 'Agents' }}</h2>
+      {% if project.agents_intro %}<p class="project-card-summary">{{ project.agents_intro }}</p>{% endif %}
+      <div class="project-grid">
+        {% for agent in agents %}
+          {% assign pages = agent_posts | where: 'project_agent', agent.id | sort: 'agent_page' %}
+          {% assign first = pages | first %}
+          <article class="project-card{% if pages.size == 0 %} is-missing{% endif %}" id="agent-{{ agent.id }}">
+            <header class="project-card-head">
+              <i class="{{ agent.icon | default: 'fas fa-robot' }} fa-fw text-muted" aria-hidden="true"></i>
+              {% if first %}
+                <a class="project-card-title" href="{{ first.url | relative_url }}">{{ agent.name }}</a>
+              {% else %}
+                <span class="project-card-title">{{ agent.name }}</span>
+              {% endif %}
+            </header>
+            {% if agent.status %}<p class="project-agent-meta"><span class="project-chip project-chip-status">{{ agent.status }}</span>{% if agent.repo %} <code>{{ agent.repo }}</code>{% endif %}</p>{% endif %}
+            <p class="project-card-summary">{{ agent.summary }}</p>
+            {% if pages.size > 0 %}
+              <ul class="project-topics">
+                {% for p in pages %}
+                  <li><a href="{{ p.url | relative_url }}">{{ p.agent_page_title | default: p.title }}</a></li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="project-card-pending text-muted">Not written yet</p>
+            {% endif %}
+          </article>
+        {% endfor %}
       </div>
     </section>
   {% endif %}
