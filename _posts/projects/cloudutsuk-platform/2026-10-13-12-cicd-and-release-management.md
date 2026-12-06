@@ -61,6 +61,27 @@ Most of that is Argo CD's poll. A webhook would cut it to seconds, but it needs 
 GitHub, and nothing connects in here
 ([ADR 0008](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0008)). I'd rather wait.
 
+### Coding-agent runs in sandboxes
+{: #coding-agent-runs-in-sandboxes }
+
+Since [Phase 3 step 33](/posts/projects/cloudutsuk-platform/03-product-planning/#phase-3-steps) (December 2026, a pilot on one repo), a coding-agent task marked ready in the portfolio map
+can run somewhere other than a runner. The software factory, the agent pipeline that turns a task into a reviewed pull
+request, used to run as a GitHub Actions job: it held the model and GitHub tokens for its whole run, waited behind
+CI for a free runner, and ended the run whenever it had a question. In `substrate` mode, the portfolio map starts it
+as an [Agent Substrate](https://github.com/agent-substrate/substrate) actor in its own k3d cluster instead:
+
+- **A sandbox per run.** Each run is a gVisor sandbox started from a snapshot of an image that already has the tools
+  loaded, so it is running within two seconds of being created (in the lab); the Actions run it was compared with
+  waited 45 minutes for a runner.
+- **No credential inside.** The sandbox sends placeholder headers; the egress gateway swaps in the real model, GitHub
+  and package-index credentials for the hosts on the run's list, and every other name fails to resolve. A search of a
+  suspended run's whole memory snapshot found none of them.
+- **Questions don't cost the run.** When the factory's intake has a question, the sandbox is suspended to a snapshot,
+  the question goes to the task's card, and the answer resumes the same session where it stopped.
+- **Same rules as everything else.** Substrate is rendered into git and synced by Argo CD, its images come through
+  the registry pinned by digest, and Kyverno enforces on the cluster with three written exceptions for what a gVisor
+  node agent and its workers can't do without. Actions stays the fallback: one line per repo switches it back.
+
 ## Automated test execution
 {: #automated-test-execution }
 
