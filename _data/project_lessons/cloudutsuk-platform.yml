@@ -1090,3 +1090,14 @@ lessons:
     fix: "Each runner container has a liveness probe. It never fails while a job process exists. Without one, it fails when the runner's own log shows a job acknowledged and never started and hasn't changed for 10 minutes, or hasn't changed for 90 minutes at all (an idle runner logs a token renewal every 50). The kubelet stops the runner and the controller replaces it. Each failure is written to the container's log, Loki's ruler counts those lines, and an alert tells Slack. Tested by freezing an idle runner with a faked acknowledgement: replaced in about 3 minutes, and Slack got the alert. A second alert covers a runner over 30 minutes old with no job while jobs wait for its scale set."
     lesson: "A process that is alive is not a process that works: when a tool can block forever, give its pod a probe that checks for progress it can prove (a child process, a log that moves), and make sure the probe can't fire during real work. Look for the upstream issue before building a workaround: here it gave the exact cause and showed that no upgrade would fix it."
     adrs: ["0127"]
+
+  - id: L101
+    date: 2026-12-07
+    step: "Phase 0a, step 7"
+    title: "After a reboot the DGX Spark answered for platform, mon and ai itself, and every portal went dark"
+    tags: [networking, systemd, migration, dgx]
+    symptom: "After the DGX Spark rebooted, the portal, the start page, Argo CD and Grafana timed out from the Spark, while OpenBao and Keycloak on core still answered. On the homelab PC every cluster was up and its ingress answered."
+    cause: "The boot unit installed on the Spark as the model host still pulled in the unit that adds platform's, mon's, ai's and the labs gateway's addresses to the homelab bridge. The Spark's old bridge is still there, so at boot those addresses became local ones on the Spark, and local addresses win over the route to the PC. Core's address was never on that list, so only core kept working. The unit was disabled, but a dependency in another unit starts it anyway."
+    fix: "The addresses were removed from the Spark by hand. The model-host install of the boot unit now leaves the address unit out of its dependencies, disables it, and removes any of those addresses it finds."
+    lesson: "When a host hands a role to another, look for every unit that pulls the old role's units in, not just the units that are enabled: a disabled unit still runs when another one wants it. A reboot of the old host is part of testing a move."
+    adrs: ["0061"]
