@@ -1162,3 +1162,14 @@ lessons:
     cause: "Newer releases fixed gh, yq and npm's other bundled packages. gitleaks' newest release was built with an old Go and old modules. npm's tar was fixed only in tar 8, which changed its API: with tar 8 swapped in, every npm install failed with 'tar.c(...).on is not a function', and no npm release bundles it yet."
     fix: "Version bumps, and gitleaks built from its release tag with a current Go and fixed modules, cleared 38 of the findings. The 20 left are all npm's tar, so the image's gate runs in report mode as an approved, written exception that ends when an npm release bundles tar 8 (or npm leaves the image). The findings are listed in every build's summary."
     lesson: "When a gate's findings are in a tool's bundled dependencies, try rebuilding that tool from source with fixed modules before asking for an exception. When an exception is needed, write down its exact scope and its end condition, and keep a task open for it."
+
+  - id: L109
+    date: 2026-12-07
+    step: "Phase 0a, step 7"
+    title: "After a reboot the DGX Spark answered for platform, mon and ai itself, and every portal went dark"
+    tags: [networking, systemd, migration, dgx]
+    symptom: "After the DGX Spark rebooted, the portal, the start page, Argo CD and Grafana timed out from the Spark, while OpenBao and Keycloak on core still answered. On the homelab PC every cluster was up and its ingress answered."
+    cause: "The boot unit installed on the Spark as the model host still pulled in the unit that adds platform's, mon's, ai's and the labs gateway's addresses to the homelab bridge. The Spark's old bridge is still there, so at boot those addresses became local ones on the Spark, and local addresses win over the route to the PC. Core's address was never on that list, so only core kept working. The unit was disabled, but a dependency in another unit starts it anyway."
+    fix: "The addresses were removed from the Spark by hand. The model-host install of the boot unit now leaves the address unit out of its dependencies, disables it, and removes any of those addresses it finds."
+    lesson: "When a host hands a role to another, look for every unit that pulls the old role's units in, not just the units that are enabled: a disabled unit still runs when another one wants it. A reboot of the old host is part of testing a move."
+    adrs: ["0061"]
