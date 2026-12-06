@@ -1090,8 +1090,80 @@ lessons:
     fix: "Each runner container has a liveness probe. It never fails while a job process exists. Without one, it fails when the runner's own log shows a job acknowledged and never started and hasn't changed for 10 minutes, or hasn't changed for 90 minutes at all (an idle runner logs a token renewal every 50). The kubelet stops the runner and the controller replaces it. Each failure is written to the container's log, Loki's ruler counts those lines, and an alert tells Slack. Tested by freezing an idle runner with a faked acknowledgement: replaced in about 3 minutes, and Slack got the alert. A second alert covers a runner over 30 minutes old with no job while jobs wait for its scale set."
     lesson: "A process that is alive is not a process that works: when a tool can block forever, give its pod a probe that checks for progress it can prove (a child process, a log that moves), and make sure the probe can't fire during real work. Look for the upstream issue before building a workaround: here it gave the exact cause and showed that no upgrade would fix it."
     adrs: ["0127"]
-
   - id: L101
+    date: 2026-12-05
+    step: "Phase 3, step 33: coding-agent runs in sandboxes"
+    title: "gVisor's snapshots worked inside k3d only once the node's actor folder sat on a real filesystem"
+    tags: [agent-substrate, gvisor, k3d, storage]
+    symptom: "Agent Substrate installed cleanly in a k3d lab cluster, but no actor started: its node agent couldn't mount the actor's root filesystem, and the error came from the kernel's overlay driver refusing the upper directory."
+    cause: "The node agent builds an overlay filesystem per actor under its own folder on the node. A k3d node is a Docker container whose root is itself an overlay filesystem, and the kernel refuses an overlay whose upper directory is on another overlay. Substrate's own kind setup avoids it because kind gives each node a volume for that path."
+    fix: "In the lab, each node got its own Docker volume on that folder. The long-lived cluster mounts a folder on the host's ext4 disk there instead, created with the cluster. After that, a suspend and resume took 0.1 to 0.5 seconds, on the same node and on another one."
+    lesson: "Before running anything that mounts filesystems inside a container-based node (k3d, kind), check what filesystem each of its working folders sits on, and give those folders a volume or a host folder from the start. Changing a k3d cluster's mounts later recreates it."
+  - id: L102
+    date: 2026-12-05
+    step: "Phase 3, step 33: coding-agent runs in sandboxes"
+    title: "Agent Substrate supports only the two newest Kubernetes minors, so it got a cluster of its own on a newer k3s"
+    tags: [agent-substrate, kubernetes, k3s, upgrades]
+    symptom: "Every cluster here ran Kubernetes 1.35. Substrate's docs support only the newest Kubernetes release and the one before it, which were 1.37 and 1.36, and it also needs certificate feature gates and a beta API turned on in the API server."
+    cause: "A young project that builds on new Kubernetes features (cluster trust bundles, pod certificates) moves its support window with every Kubernetes release. Turning on feature gates, or moving k3s, recreates a k3d cluster, which isn't an option for the cluster that runs Argo CD and most apps."
+    fix: "A new substrate cluster on k3s 1.37, created with the gates from the start, with its own memory cap and blast radius. The add-ons it shares with the other clusters (cert-manager, Argo CD's agent side, External Secrets) don't list 1.37 as tested yet; all of them run fine on it, and that is written down so the next upgrade checks them again."
+    lesson: "Check a dependency's Kubernetes version window before choosing where it runs, not after. Something that tracks the newest Kubernetes belongs on a cluster you can move quickly without taking the rest of the platform with it."
+  - id: L103
+    date: 2026-12-06
+    step: "Phase 3, step 33: coding-agent runs in sandboxes"
+    title: "The egress gateway only replaces a credential header the request already sends, so every client needs a placeholder"
+    tags: [agent-substrate, credentials, egress, security]
+    symptom: "A test sandbox with the credential rules in place got 401 and 403 from GitHub and the package index, while the gateway's logs showed nothing wrong."
+    cause: "Substrate's gateway swaps the value of a header that is present and leaves a request without it unchanged, as its API reference says. Tools send an auth header only when they think they have a credential: uv adds Basic auth only when its index has a user name and password, and an empty token makes gh and git send nothing. One client was worse: an API key variable makes the model client send a different header that the policy doesn't replace."
+    fix: "The image sends a placeholder for every credential: an OAuth-token variable for the model client (an Authorization header, which the policy replaces), a placeholder token for gh, an extra Authorization header in git's config, placeholder index credentials for uv, and a placeholder for the portfolio map's own header. With those, every listed host answered 200 and the sandbox still held no real secret."
+    lesson: "With header injection at a proxy, test each client with no credential at all and read which header it actually sends (or doesn't). Design the placeholders as part of the image, one per client, and keep a test that fails when a listed host answers 401."
+  - id: L104
+    date: 2026-12-06
+    step: "Phase 3, step 33: coding-agent runs in sandboxes"
+    title: "oauth2-proxy still overwrites Authorization on routes it lets through without a sign-in"
+    tags: [oauth2-proxy, agent-substrate, authentication, headers]
+    symptom: "The sandbox's calls to the portfolio map's job API carried a signed per-run token, but the app answered 401 'token required' every time. The route was on the sign-in proxy's skip-auth list, so the proxy wasn't asking for a login."
+    cause: "The proxy is set to inject the signed-in user's ID token as Authorization on every route, and with that it drops the client's own Authorization header, skipped routes included. Keeping the client's header would have let a signed-in user replace the ID token the app's terminal checks for a fresh sign-in. A flag meant to stop the stripping on skipped routes isn't accepted with the proxy's newer config format: adding it crash-looped the sign-in container for about three minutes."
+    fix: "The run's token moves to its own header, X-Ate-Actor-Token. The gateway fills that header for the portfolio map's host, the app reads it, and the proxy passes it through untouched. The proxy config didn't change."
+    lesson: "Don't share Authorization between a sign-in proxy and a machine caller on the same host. Give the machine credential its own header, and test a skipped route end to end with the real proxy in front, not only the app."
+  - id: L105
+    date: 2026-12-05
+    step: "Phase 3, step 33: coding-agent runs in sandboxes"
+    title: "A sandbox whose process had exited still said RUNNING, and suspending it crashed it"
+    tags: [agent-substrate, gvisor, lifecycle]
+    symptom: "After a factory run finished in the lab, its actor still showed RUNNING. A suspend of it, meant to keep a snapshot of a failed run, failed in the snapshot step (exit 128) and left the actor CRASHED."
+    cause: "In the Substrate release we run, an actor's state doesn't follow its main process: when the process exits, nothing moves the actor out of RUNNING, and a snapshot of a sandbox with no process fails."
+    fix: "The portfolio map deletes the actor when it gets the run's done event, and never suspends an actor that may have exited. A failed run is suspended and tagged only inside the done event's handler, while the run's script is still blocked waiting on that request, so the process is alive. A run silent for six hours is deleted and its card says why. The runbook lists a RUNNING actor whose card says done as one to delete by hand."
+    lesson: "Don't trust a sandbox platform's state field to tell you the workload has finished. Let the workload report its own end, and act on that while it is still alive."
+  - id: L106
+    date: 2026-12-05
+    step: "Phase 3, step 33: coding-agent runs in sandboxes"
+    title: "A lab on its own Docker network couldn't reach the platform's services, and the workarounds were relays"
+    tags: [docker, networking, k3d, openbao, agent-substrate]
+    symptom: "The throwaway lab cluster for the sandbox spike couldn't reach the secrets store, the package proxy or the portfolio map, and the secrets store couldn't reach the lab's API to check its service-account tokens."
+    cause: "The lab had its own Docker bridge, and Docker isolates bridges from each other. A lab pod could reach only the host's address on its own bridge, and the lab's API listened on the host's loopback."
+    fix: "For the lab: socat relays as user services on the host's address on the lab bridge (two hops for the package proxy on port 443, which a user can't bind on the host), DNS overrides in the lab's CoreDNS, and a throwaway secrets-store role that checked tokens offline against the lab's public key. The long-lived cluster sits on the shared homelab bridge instead, so Kubernetes auth and every service work without relays, and the lab and its relays were removed."
+    lesson: "Put a cluster that has to talk to the platform on the platform's network from the start, even for a spike; a separate network is only worth it for something that must not reach anything. If you do isolate one, plan how the secrets store will verify its tokens."
+  - id: L107
+    date: 2026-12-06
+    step: "Phase 3, step 33: coding-agent runs in sandboxes"
+    title: "A cached apt layer kept an old openssl, and every image build failed its gate for days"
+    tags: [docker, buildkit, trivy, ci, security]
+    symptom: "Every build of the portfolio map's image after the change that added the sandbox mode failed the Trivy gate on a HIGH openssl CVE, so the cluster kept running the old image without the new API routes."
+    cause: "The Dockerfile upgrades the OS packages in one layer, and BuildKit reused that cached layer. The fixed openssl was already in the distribution's security repository and in the package proxy, but a cached layer never asks for it."
+    fix: "The build argument that dates the apt layer moved forward, so the layer ran again and took the fixed openssl. No scanner exception; the next build passed and was promoted."
+    lesson: "A cached package-upgrade layer makes builds reproducible and also freezes security fixes. Bump its cache key on purpose (a dated build argument) when a gate fails on a fixed CVE, and consider refreshing it on a schedule."
+  - id: L108
+    date: 2026-12-06
+    step: "Phase 3, step 33: coding-agent runs in sandboxes"
+    title: "npm's own bundled tar kept the sandbox image's gate in report mode"
+    tags: [npm, trivy, image-gate, supply-chain, ci]
+    symptom: "The sandbox image's build failed the image gate on 58 HIGH and CRITICAL findings, none in our code: npm's bundled tar, and the Go modules inside the pinned gh, yq and gitleaks binaries."
+    cause: "Newer releases fixed gh, yq and npm's other bundled packages. gitleaks' newest release was built with an old Go and old modules. npm's tar was fixed only in tar 8, which changed its API: with tar 8 swapped in, every npm install failed with 'tar.c(...).on is not a function', and no npm release bundles it yet."
+    fix: "Version bumps, and gitleaks built from its release tag with a current Go and fixed modules, cleared 38 of the findings. The 20 left are all npm's tar, so the image's gate runs in report mode as an approved, written exception that ends when an npm release bundles tar 8 (or npm leaves the image). The findings are listed in every build's summary."
+    lesson: "When a gate's findings are in a tool's bundled dependencies, try rebuilding that tool from source with fixed modules before asking for an exception. When an exception is needed, write down its exact scope and its end condition, and keep a task open for it."
+
+  - id: L109
     date: 2026-12-07
     step: "Phase 0a, step 7"
     title: "After a reboot the DGX Spark answered for platform, mon and ai itself, and every portal went dark"
