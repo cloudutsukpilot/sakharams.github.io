@@ -116,8 +116,8 @@ lessons:
     tags: [terragrunt, argocd, nfs, git-worktree]
     symptom: "The first apply of the apps repo's Argo CD stack (the AppProject and the root app) failed three times in a row: Terraform looked for a `hashicorp/argocd` provider that doesn't exist, then the Kubernetes provider said `cannot create REST client: no client config`, then Terragrunt's `get_repo_root()` failed. After the first failed run, Terragrunt also skipped init and reported an inconsistent lock file."
     cause: "Three separate gaps. The stack's common vars listed only the kubernetes provider, so the Argo CD provider had no source and Terraform guessed the hashicorp namespace. The modules defaulted to a kubeconfig path that this host doesn't have. And the run was in a git worktree created on the other machine: a worktree records an absolute path to its git directory, which the second machine, mounting the same folder over NFS at a different path, can't resolve. The lock file error came from Terragrunt's cache of the failed run."
-    fix: "Both providers in the stack's common vars, the kubeconfig set explicitly, and the run from the main checkout on the machine that owns the path. `.terragrunt-cache` deleted after the failed first run. The apps repo's README and the shared library's guide now say all of it. To prove the boundary, a temporary Application aimed at a namespace outside the project was refused by Argo CD with `InvalidSpecError`, as it should be."
-    lesson: "Dry-run a new kind of stack on the machine it will run on, from a plain checkout, and clear the Terragrunt cache after any failed first run. Then test the guard you built (here the AppProject) with something it must refuse."
+    fix: "Both providers in the stack's common vars, the kubeconfig set explicitly, and the run from the main checkout on the machine that owns the path. Later the same day a lasting fix for the worktree: the newer git on one machine writes an absolute `gitdir:` path into the worktree's `.git` file, so the file now holds a relative `gitdir:` path, which resolves on both mounts. `.terragrunt-cache` deleted after the failed first run. The apps repo's README and the shared library's guide now say all of it. To prove the boundary, a temporary Application aimed at a namespace outside the project was refused by Argo CD with `InvalidSpecError`, as it should be."
+    lesson: "Dry-run a new kind of stack on the machine it will run on, from a plain checkout, and clear the Terragrunt cache after any failed first run. Then test the guard you built (here the AppProject) with something it must refuse. A git worktree on a share mounted at different paths needs a relative `gitdir:` in its `.git` file."
 
   - id: L012
     date: 2026-12-11
@@ -128,3 +128,54 @@ lessons:
     cause: "A realm's flows and identity providers are hard to inspect by eye, and the first real run is also the first time Google's redirect and the passkey prompt meet."
     fix: "The script was first run against a trial realm with a throwaway name, and a real Google sign-in and a passkey step-up were tested there. Only then was the real realm created by the same script. Both passed all 21 of the script's checks on the first run."
     lesson: "When a script builds identity config, give it a realm name parameter and run it once on a disposable realm with a real sign-in, before the run that counts."
+
+  - id: L013
+    date: 2026-12-11
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "A k3d cluster recreated to add a host folder is applied from the host on the branch, after a backup, before the merge"
+    tags: [k3d, terragrunt, velero, ci, runbook]
+    symptom: "Giving the personal database a folder on the host (step 8 of the hub's first-deploy runbook) meant adding a volume to the `ai` cluster's k3d config, and any change to that config recreates the cluster. The usual path, merge and let CI apply, couldn't do it: the cluster carries a memory cap that only a run on the host can set when it creates the node."
+    cause: "The CI runner reaches the host's Docker through a narrow proxy and can't create a container with that limit, so a recreation started from CI would fail half-way, with the cluster already gone."
+    fix: "A fixed order: a Velero backup of the cluster first, then the apply from the host on the pull request's branch (the cluster recreated with the new folder), then the checks that every app came back, and only then the merge. CI's plan on `main` afterwards showed no changes, which proves the branch and the live cluster agree."
+    lesson: "For a change that recreates a cluster, back up first and apply from the host on the branch; merge only once the checks pass, and read CI's 'no changes' plan as the confirmation. Put every host folder the next months need into the same change, so the cluster is recreated once (ADR 0014 kept the personal Qdrant off a host folder for that reason)."
+    adrs: ["0014"]
+
+  - id: L014
+    date: 2026-12-11
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "The Terragrunt entrypoint picks its state from the folder name, so an IaC worktree must be named after its repo"
+    tags: [terragrunt, git-worktree, state]
+    symptom: "Running a plan from a git worktree of the infra-local repo stopped with 'Backend Configuration Missing'."
+    cause: "The entrypoint builds the state key from the name of the folder it runs in and finds the shared module as a sibling folder. A worktree with a different folder name (a branch-style name) matched no backend, and its sibling wasn't the shared module either."
+    fix: "The worktree was created again in a folder named exactly after the repo and placed next to the shared module, so both lookups resolve as they do from the main checkout."
+    lesson: "Before running an IaC repo from anywhere but its main checkout, check what the entrypoint derives from the path. Name worktrees after the repo and keep the shared module beside them, or use the main checkout."
+
+  - id: L015
+    date: 2026-12-11
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "Helm releases whose charts live in the private registry need the secrets-store address and token in the environment"
+    tags: [helm, oci, zot, openbao, terragrunt]
+    symptom: "Planning a Helm release from the host failed to fetch its chart with 'pull access denied'."
+    cause: "The chart comes from the homelab's private OCI registry, whose credentials the run takes from OpenBao. The shell had neither the OpenBao address nor a token, so the registry was asked with no credentials."
+    fix: "With the OpenBao address and a token exported in the shell, the same run pulled the chart."
+    lesson: "'pull access denied' from a private registry usually means no credentials were sent, not wrong ones. Check the secrets-store environment before suspecting the registry or the chart."
+
+  - id: L016
+    date: 2026-12-11
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "'Provider produced inconsistent result after apply' on the DNS glue release is a known flake"
+    tags: [terraform, helm, dns, flaky]
+    symptom: "An apply that included the small release that glues the cluster into the internal DNS ended with 'Provider produced inconsistent result after apply'. A re-run a moment later succeeded with nothing else changed."
+    cause: "Not tracked down. The error means the provider read back a value different from the one it planned; since a plain re-run converged with no change, the write itself had landed."
+    fix: "Nothing in the code. Recorded here as a known flake."
+    lesson: "When this error hits that release, first check the live object is as intended (and the plan shows no surprise), then re-run once. If it fails again, or on another release, treat it as a real bug."
+
+  - id: L017
+    date: 2026-12-11
+    step: "Phase 30, step 012: CI, images and signing for personal-hub"
+    title: "The first image build meets the security gates: fix the finding, and skip only with a reason"
+    tags: [ci, semgrep, checkov, security, sql]
+    symptom: "The hub's first image build stopped at the security gates: Semgrep flagged SQL built with a table name from a variable, and Checkov flagged a file downloaded in the Dockerfile."
+    cause: "The table name was formatted into the query as plain text, which a scanner can't tell apart from injection, and the download was broader than the build needed."
+    fix: "The SQL now composes the table name as an identifier with the database driver's own SQL composition, so it's quoted safely whatever it holds. The download was narrowed to the one file the build needs. Where a rule still fires on safe code, the inline skip names the rule and carries a one-line reason."
+    lesson: "Run the gates locally before the first build of a new image. Prefer a change that makes the code safe by construction; an inline skip is the last step, and only with its reason next to it."
