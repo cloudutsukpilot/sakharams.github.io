@@ -76,7 +76,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 1 | `vllm-rerank` in `gpu`: Qwen3-Reranker-0.6B, scaled to zero by KEDA, named in LiteLLM, admitted by the model arbiter (task 093) | homelab-gitops, infra-local | A rerank call through LiteLLM answers from zero | Done (2026-12-11: first call from zero 73 s); left: the arbiter's size from a measured drop |
-| 2 | `hybrid_rerank` as the `ops` default and its gate (task 094) | homelab-gitops | MRR@10 at least hybrid's and warm p95 under 1.5 s | Done (2026-12-11: 0.933 against 0.848, p95 0.17 s); left: the cold fallback (L006) |
+| 2 | `hybrid_rerank` as the `ops` default and its gate (task 094) | homelab-gitops | MRR@10 at least hybrid's and warm p95 under 1.5 s | Done (2026-12-11: 0.933 against 0.848, p95 0.17 s); left: the cold fallback's live check (L006; fix built) |
 
 ### Phase 4 steps
 {: #phase-4-steps }
