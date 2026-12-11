@@ -1,0 +1,66 @@
+# RAG Platform: Security and Privacy, "Authentication and authorization"
+# (_posts/projects/rag-platform/2026-12-11-06-security-and-privacy.md). The personal space as built (off in the deployment).
+title: The personal space, written by the hub's collector and read for one verified user
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 580]
+
+lanes:
+  - {label: "Personal hub (hub realm)", x: 10, y: 10, w: 230, h: 560}
+  - {label: "RAG engine, personal space", x: 260, y: 10, w: 730, h: 560}
+
+nodes:
+  - {id: COL, label: "Collector", sub: "outbox", x: 125, y: 90, w: 170, h: 56, icon: gear, color: violet}
+  - {id: U, label: "Family member", sub: "signed in", x: 125, y: 250, w: 170, h: 56, shape: terminal, icon: user, color: blue}
+  - {id: HAPI, label: "Hub API", sub: "computes scope", x: 125, y: 400, w: 170, h: 56, icon: api, color: violet}
+  - {id: ING, label: "rag-ingest", sub: "push API", x: 410, y: 90, w: 160, h: 56, icon: gear, color: violet}
+  - {id: LL, label: "LiteLLM", sub: "own keys", x: 410, y: 250, w: 160, h: 56, icon: router, color: teal}
+  - {id: API, label: "rag-api", sub: "builds filter", x: 410, y: 400, w: 160, h: 56, icon: api, color: violet}
+  - {id: QP, label: "Qdrant", sub: "personal only", x: 700, y: 250, w: 160, h: 60, shape: cylinder, icon: database, color: amber}
+  - {id: PC, label: "Platform token", sub: "agent, portal", x: 700, y: 520, w: 170, h: 50, icon: key, color: rose}
+
+edges:
+  - {id: CI, from: COL, to: ING, proto: HTTPS, port: 443}
+  - {id: IL, from: ING, to: LL, kind: request}
+  - {id: IQ, from: ING, to: QP, kind: data}
+  - {id: UH, from: U, to: HAPI, kind: request}
+  - {id: HA, from: HAPI, to: API, proto: HTTPS, port: 443}
+  - {id: AL, from: API, to: LL, kind: request}
+  - {id: AQ, from: API, to: QP, kind: data}
+  - {id: PA, from: API, to: PC, exit: bottom, enter: left, tone: fail, label: "401"}
+
+modes:
+  - {id: ok, label: "A user's query"}
+  - {id: refused, label: "Simulate a platform token at the personal space"}
+
+steps:
+  - lights: [COL, U]
+    title: Two hub callers
+    text: The hub's collector holds changed and deleted record keys in its outbox; a family member is signed in to the hub.
+  - edges: [CI]
+    title: Push, idempotent
+    text: It sends key, owner, visibility, privacy class and text with a hub-realm token from a client named in rag-ingest's settings.
+  - edges: [IL]
+    title: Embed with its own key
+    text: The text is embedded through a gateway key of its own, with message logging off at the gateway. Local models only.
+  - edges: [IQ]
+    title: A Qdrant of its own
+    text: Other URL, key, volume and network policy than ops. One HNSW graph per workspace, none across. No sparse vector.
+  - edges: [UH]
+    title: A user asks
+    text: A signed-in family member asks the assistant. The hub computes their scope inside its row-level-security session.
+  - edges: [HA]
+    title: Three things travel
+    text: The hub's service token, the user's own access token, and the scope; rag-api verifies the user token itself.
+  - edges: [AL]
+    when: ok
+    title: Embed the question
+    text: The question is embedded through the personal key. Nothing of it is logged, cached or traced.
+  - edges: [AQ]
+    when: ok
+    title: Filtered search
+    text: rag-api builds the filter from the token's subject and the scope, searches one workspace, checks every point again, returns passages only.
+  - edges: [PA]
+    when: refused
+    title: Refused
+    text: Had the call carried a platform token, rag-api would answer 401, because that realm's key is unknown here, whatever roles the token holds.

@@ -1,0 +1,234 @@
+---
+layout: post
+title: "RAG Platform: Product Planning"
+date: 2026-12-11 00:03:00 +0530
+categories: [projects, rag-platform]
+tags: [Projects, RAG Platform, Planning, Roadmap]
+description: "The RAG engine's roadmap as measured stages: first version, hybrid and cache, golden set, reranker, debug output, engine choice, console, evals and consumers."
+project: rag-platform
+project_step: 3
+image:
+  path: /assets/img/projects/rag-platform/03-product-planning.webp
+  alt: "RAG Platform: Product Planning - Projects hero image"
+---
+
+The plan for this engine came out of a review on 2026-12-10 with one blunt conclusion: keep the two small services,
+adopt no RAG framework or all-in-one platform yet, and add one stage at a time, each kept only if the golden set
+says it helps. Then the owner (me) added a twist: measure Haystack against the custom engine before building
+anything on top of it. This post is the roadmap that came out of that, and it's the source of truth for every
+step's status.
+
+<!-- more -->
+
+{% include project-nav.html %}
+
+## Product roadmap
+{: #product-roadmap }
+
+Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-api`), which became this project on
+2026-12-10. The rest are the phases of the engine's own plan.
+
+| Phase | Delivers | Needs | Status |
+|---|---|---|---|
+| 0. First version | `rag-ingest` and `rag-api` with two spaces, dense retrieval with citations, `ops` live in `ai` | Qdrant, LiteLLM, Keycloak | Done (2026-12-10) |
+| 1. Hybrid and cache | BM25 sparse vectors added in place, RRF, hybrid as default; the `ops` answer cache in Redis | 0 | Done (2026-12-11) |
+| 2. Golden set and baseline | About 50 `ops` questions tagged and scored per tag; the live baseline; platform docs as sources | 1 | In progress |
+| 3. Reranker | `vllm-rerank` in `gpu` behind LiteLLM; `hybrid_rerank` the `ops` default past its gate | 2 | Done (default since 2026-12-11; two follow-ups open) |
+| 4. Debug output and spans | `"debug": true` for `ops`; OpenInference spans to Phoenix, `ops` only | 1 | In progress (built, deploys with the app move) |
+| 5. Engine choice | Haystack rebuilt on the same Qdrant, models and set; one engine kept (ADR 0146) | 2, 3 | Not started |
+| 6. Own project and moves | Three repositories; code, plan, workloads and secrets moved | none | In progress |
+| 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | Not started |
+| 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | Not started |
+| 9. Consumers | `mcp-rag` for the wardens agents, the portal chat, Hermes, wardens RCAs as a source; Keycloak in front of the Qdrant dashboard | 5 | Not started |
+
+### Phase 0 steps
+{: #phase-0-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | `rag-ingest` first version: source plugins (`git-markdown` with the blog first), incremental runs by commit, document and chunk hash, the `personal` push API | homelab-services (now rag-platform) | Re-index now picks up a new post | Done (2026-12-10) |
+| 2 | `rag-api` first version: dense retrieval with citations and an optional answer for `ops`, the server-built `personal` filter | homelab-services (now rag-platform) | A blog question is answered with citations | Done (2026-12-10) |
+| 3 | Gateway keys: one LiteLLM key per service, limited to its models, stored in OpenBao by a re-runnable script | infra-local | `configure.sh --check` passes | Done (2026-12-10) |
+| 4 | Keycloak callers: audiences `rag-ingest` and `rag-api`, roles `rag-reindex` and `rag-ops-query`, one service-account caller each, and a smoke test | infra-local | `smoke.sh` passes: 200 with the right token, 401 with the wrong audience or none | Done (2026-12-10) |
+| 5 | Deploy in `ai`, namespace `rag`, `ops` only; the six-hour CronJob | homelab-gitops | The first run indexes the blog and a query answers | Done (2026-12-10: 1,173 documents, 11,160 chunks, 694 s) |
+
+### Phase 1 steps
+{: #phase-1-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | BM25 sparse vectors computed in the services, IDF left to Qdrant, the `sparse` slot added to the live collection | rag-platform | The first run writes every chunk's sparse vector without one embedding call | Done (2026-12-11: 11,159 sparse vectors in 37 s, 0 embeddings, in a test run) |
+| 2 | Hybrid retrieval: 20 dense and 20 sparse candidates fused by RRF, the default for `ops` | rag-platform, homelab-gitops | Golden set: hybrid at least dense's | Done (2026-12-11) |
+| 3 | The `ops` answer cache in Redis 8: exact, then similar at 0.92, 24 h, scoped by the index version | rag-platform, homelab-gitops | The same question asked twice hits the cache | Done (2026-12-11, checked live); its Phoenix traces come with phase 4 |
+
+### Phase 2 steps
+{: #phase-2-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | The golden set grown from 28 to 52 questions, tagged `keyword` or `semantic` plus topics, scored per tag (task 089) | rag-platform | `evaluate()` reports every tag | Done (2026-12-10) |
+| 2 | The live baseline: the set through the gateway against the live index, per mode, the report committed | rag-platform | `golden/baseline.yaml` committed | In progress (2026-12-11: measured, see [the metrics](/posts/projects/rag-platform/10-quality-assurance/#metrics-before-and-after)) |
+| 3 | Platform ADRs, runbooks and READMEs as `ops` sources (task 090) | homelab-gitops | Runbook questions join the golden set and score | Not started (waits on the owner: the read path for a private repository) |
+
+### Phase 3 steps
+{: #phase-3-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | `vllm-rerank` in `gpu`: Qwen3-Reranker-0.6B, scaled to zero by KEDA, named in LiteLLM, admitted by the model arbiter (task 093) | homelab-gitops, infra-local | A rerank call through LiteLLM answers from zero | Done (2026-12-11: first call from zero 73 s); left: the arbiter's size from a measured drop |
+| 2 | `hybrid_rerank` as the `ops` default and its gate (task 094) | homelab-gitops | MRR@10 at least hybrid's and warm p95 under 1.5 s | Done (2026-12-11: 0.933 against 0.848, p95 0.17 s); left: the cold fallback (L006) |
+
+### Phase 4 steps
+{: #phase-4-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | `"debug": true` for `ops`: dense, sparse, fused and reranked candidates with ranks, scores and timings; refused for `personal` (task 091) | rag-platform | A debug query shows every stage; a `personal` one is a 400 | In progress (built 2026-12-10, deploys with phase 6 step 3) |
+| 2 | OpenInference spans for `ops` to Phoenix through the OTLP gateway | rag-platform | One `ops` query visible in Phoenix | In progress (built, deploys with phase 6 step 3) |
+| 3 | ADR 0145 accepted with the measured numbers (task 092) | homelab-gitops | The ADR's status is accepted | In progress (proposed; accepted after ADR 0146) |
+
+### Phase 5 steps
+{: #phase-5-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | The `ops` path in Haystack on a spike branch: a scratch collection, same models, same reranker, telemetry off (task 107) | rag-platform | The prototype answers the golden set | Not started |
+| 2 | Both engines scored on quality, latency, ingest, code owned, dependencies, upgrade effort, operations, two-space rules and privacy | rag-platform | The table is in ADR 0146 | Not started |
+| 3 | One engine kept; it must keep the `personal` push API, the server-built tenant filter and the two-Qdrant split with the same tests (a hard requirement, not a criterion) | homelab-gitops | ADR 0146 accepted | Not started |
+
+### Phase 6 steps
+{: #phase-6-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | Register the project and create its three repositories (code, Argo CD apps, infrastructure) with CI identities (task 106) | platform-as-code, infra-github, infra-openbao | The repositories exist with their identities | Done (2026-12-10) |
+| 2 | The code and its CI moved with their history; the plan moved | rag-platform | The workflows run there; nothing promotes yet | Done (2026-12-10) |
+| 3 | The workloads adopted by the new Argo CD root without a restart, stateless first; builds promote digests to the new apps repository | apps-rag-platform, homelab-gitops | Argo CD history shows no sync that changed a workload | Not started |
+| 4 | Its infrastructure pipeline green with its own identity and runner | infra-rag-platform | An empty pipeline run passes | Not started |
+
+### Phase 7 steps
+{: #phase-7-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | Read-only `rag-ingest` endpoints: sources with their state, documents and chunks (task 095) | rag-platform | The console can list a source's documents | Not started |
+| 2 | `rag-console`, a backend-for-frontend with its own Keycloak client and a `rag-operator` role (task 096) | rag-platform | No token reaches the browser | Not started |
+| 3 | The console app, its client, a portal link and a Homarr tile (task 097) | apps-rag-platform, infra-local | An operator follows one query and starts a re-index | Not started |
+| 4 | Live traffic: sources into `ops`, cache, rerank and fallbacks in real time (task 108) | rag-platform | The view moves while queries run | Not started |
+
+### Phase 8 steps
+{: #phase-8-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | Nightly eval job: the golden set against the live index and Ragas faithfulness, judged by the local chat model, to Mimir (task 099) | rag-platform, apps-rag-platform | Scores appear in Grafana every morning | Not started |
+| 2 | Alerts: a score below the accepted baseline, a source not indexed for too long (task 100) | homelab-gitops | A forced regression fires the alert | Not started |
+
+### Phase 9 steps
+{: #phase-9-steps }
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | `mcp-rag`: the wardens agents' read tool over `ops`, behind `mcp-guard` (task 101) | platform-wardens, wardens-deploy | An agent eval case cites a runbook through it | Not started |
+| 2 | The portal chat answers from `rag-api` with citations (task 102) | self-service-portal | A portal question shows an answer with links | Not started |
+| 3 | Hermes answers platform questions from `rag-api` (task 109) | homelab-gitops | A WhatsApp question gets a cited answer | Not started |
+| 4 | Keycloak sign-in in front of the Qdrant dashboard, admins only, the proxy adds the API key (task 110) | apps-rag-platform | Nobody handles the Qdrant key to open the dashboard | Not started |
+| 5 | Wardens RCAs as an `ops` source (task 103) | rag-platform | An RCA is found by a question about its incident | Not started |
+
+Later, each on its trigger (backlog): a Docling parse job when the first PDF or Office source appears (task 104),
+and an `access` field with a caller-role filter before any restricted source enters `ops` (task 105).
+
+## MVP definition
+{: #mvp-definition }
+
+The MVP was Phase 0, and I'd defend how small it was: dense retrieval with citations over one source, for one
+space, behind real tokens. It skipped hybrid search, the reranker and the cache on purpose, because without a
+golden set there was no way to tell whether they helped. What the MVP did *not* skip was the boundary: the
+`personal` space, its push API and its server-built filter were built and tested in the first version, even though
+the deployment switches it off. Retrofitting isolation into a working engine is much harder than shipping it dark.
+
+## Release milestones
+{: #release-milestones }
+
+| Milestone | Date | What it proved |
+|---|---|---|
+| `ops` live in `ai` | 2026-12-10 | The pipeline runs end to end on local models: 1,173 documents, 11,160 chunks |
+| Hybrid and cache live | 2026-12-11 | Keyword questions stop failing; a repeat costs no search |
+| Reranker default | 2026-12-11 | MRR@10 0.848 to 0.933 on 52 live questions, p95 still 0.17 s |
+| Engine choice | Planned | Custom or Haystack, measured side by side |
+| First consumer | Planned | An agent or the portal cites `ops` in real use |
+
+> **TODO:** Target dates for the engine choice and the first consumer. The plan's own estimate is weeks 3 and 4 for
+> the choice and week 8 on for consumers, for one person.
+{: .prompt-warning }
+
+## Backlog structure
+{: #backlog-structure }
+
+The plan lives in the engine's repository as an epic: one phase folder, one file per task (089 to 110), each with
+a "Done when" checklist and dated comments, and a backlog folder for work waiting on a trigger. Task ids were kept
+when the plan moved from the platform's GitOps repository, so older references still resolve. Each task names one
+component of the project (ingest, retrieval API, console, models, quality, observability, deploy, docs). This post
+mirrors the epic at the level of phases and steps.
+
+## Prioritization approach
+{: #prioritization-approach }
+
+Three rules, in this order:
+
+1. **Measure before adding.** A stage without a number doesn't ship (that's why the golden set came before the
+   reranker, and the reranker only stayed after its gate).
+2. **Decide the engine before building on it.** The console and the consumers wait for ADR 0146, so nothing is
+   built twice if Haystack wins.
+3. **Isolation is not negotiable.** Any change that touches `personal` keeps the push API, the tenant filter and the
+   two-Qdrant split, whichever engine wins.
+
+Within a phase, I take whatever unblocks the next measurement first.
+
+## Budget and resource planning
+{: #budget-and-resource-planning }
+
+There's no cash budget: everything runs on hardware I already own, and the models are local. The real budget is
+memory on the DGX Spark and my time.
+
+| Resource | Budget | Used by this project |
+|---|---|---|
+| DGX Spark unified memory | Shared by every model | Reranker slice 0.06 (about 7 GB), scaled to zero; the embedding model is shared |
+| `ai` cluster | Shared | rag-api 128 MiB request, rag-ingest 128 MiB, Qdrant up to 2 GiB, Redis up to 1.5 GiB |
+| Time | One person | Weeks, not sprints |
+
+> **TODO:** What does a month of the Spark's power cost, and how much of it is this engine's share? Without that,
+> "cheap" is a claim, not a number.
+{: .prompt-warning }
+
+## Risk and dependency management
+{: #risk-and-dependency-management }
+
+| Risk | Likelihood | Mitigation |
+|---|---|---|
+| A bug in the shared engine leaks `personal` data | Low, high impact | Separate store, key and realm; server-built filter checked twice; tests that read logs, spans and Redis |
+| Haystack wins and the console is rebuilt | Medium | Console and consumers wait for ADR 0146 |
+| The reranker competes for GPU memory | Medium | 0.06 slice, scale to zero, the model arbiter admits it |
+| Cache serves a wrong answer to a near-duplicate question | Medium | Threshold 0.92 between 0.88 (different) and 0.94 (paraphrase); raise it if it shows up |
+| Workload move restarts Qdrant and costs a full re-index | Low | Stateless first, stateful last, adopt without touching |
+
+## Change-control process
+{: #change-control-process }
+
+A new step goes into its phase's table here before any code is written, with a checkable "Done when". A change of
+direction (a new model, a new store, a different engine) is an ADR in the platform's log first, then a row here. A
+retrieval change also carries its golden-set numbers in the same pull request. When the notes, the epic and this
+post disagree about a step, this post is fixed.
+
+## Checklist
+{: #checklist }
+
+- [x] Every phase has a steps table with a checkable "Done when"
+- [x] Statuses match the epic on 2026-12-11
+- [x] The engine choice gates the console and consumers
+- [ ] Target dates for the engine choice and the first consumer
+- [ ] Power cost known
+- [ ] Phase 2 step 2's report committed
+- [ ] Phase 3 follow-ups closed (arbiter size, cold fallback)
+
+{% include project-nav.html %}

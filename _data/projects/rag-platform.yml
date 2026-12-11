@@ -1,0 +1,90 @@
+# Project playbook card for /tags/rag-platform/ (see _includes/project-index.html).
+# Created by the cloudutsuk-project skill. `facts` are shown as chips on the index;
+# `brief` is the author's own description and is the source of truth for the posts.
+# Built in phases and kept current: every phase, measurement and lesson updates the posts in the same change.
+name: RAG Platform
+tag: RAG Platform
+summary: 'The Cloudutsuk Platform''s one RAG engine: rag-ingest and rag-api on local models, with an ops
+  space for platform docs and a personal space that never meets it, each retrieval change measured on
+  a golden set before it ships.'
+status: In progress
+created: '2026-12-11'
+category: ai-automation
+clouds: [agnostic]
+facts:
+- label: Type
+  value: Shared retrieval engine (RAG) for the homelab platform
+- label: Stack
+  value: Python 3.12, FastAPI, Qdrant 1.19, Redis 8, vLLM behind LiteLLM
+- label: Models
+  value: qwen3-embedding-0.6b, qwen3-reranker-0.6b, qwen3.6-35b-a3b (all local)
+- label: Hosting
+  value: k3d `ai` cluster (engine and stores), `gpu` cluster on the DGX Spark (models)
+- label: Retrieval
+  value: Hybrid (dense plus BM25, RRF), then a reranker
+- label: Architecture
+  value: System diagram
+  url: /posts/projects/rag-platform/05-technical-architecture/#system-context-and-component-architecture
+diagrams:
+- {type: user-journey, title: "An ops query through rag-api, with the answer cache, hybrid search and the reranker", url: /posts/projects/rag-platform/04-user-experience-and-design/#user-flows, diagram: projects/rag-platform/ops-query-flow, format: animated}
+- {type: system-context, title: "System architecture, the ops space as deployed", url: /posts/projects/rag-platform/05-technical-architecture/#system-context-and-component-architecture, diagram: projects/rag-platform/system-architecture, format: animated}
+- {type: identity, title: "The personal space, written by the hub's collector and read for one verified user", url: /posts/projects/rag-platform/06-security-and-privacy/#authentication-and-authorization, diagram: projects/rag-platform/personal-space-auth, format: animated}
+- {type: data-flow, title: "An incremental rag-ingest run, decided by commit, then document hash, then chunk\
+  \ hash", url: /posts/projects/rag-platform/07-data-and-integration/#data-validation-and-quality, diagram: projects/rag-platform/indexing-run, format: animated}
+- {type: cicd, title: "From a pull request to a running rag-api pod", url: /posts/projects/rag-platform/12-cicd-and-release-management/#build-automation, diagram: projects/rag-platform/image-pipeline, format: animated}
+- {type: data-model, title: "Sources, documents, chunk points and the state point", url: /posts/projects/rag-platform/05-technical-architecture/#data-architecture-and-data-models, format: mermaid}
+brief: >-
+  Owner request 2026-12-11: "create a project about rag implement and also document the ADR, learnings, before
+  and after metrics, etc. whatever we find/learn during the implementation, so keep creating/updating it".
+  Name and tag RAG Platform, slug rag-platform, status In progress, category ai-automation, clouds agnostic.
+  No personal-experience section. All 18 areas, the interview post, a Lessons Learned post and an ADR section.
+  The older project RAG on Cloud (an Azure experiment) is the predecessor: link to it, don't change it.
+
+  Sources read for the brief (private repositories, never linked from the blog): the rag-platform repository
+  (docs/rag-engine.md, services/rag-ingest, services/rag-api, the READMEs, epic/ with phase 10 tasks 089 to
+  110, docs/project.yaml); homelab-gitops apps/rag-api, apps/rag-ingest, apps/qdrant, apps/redis-cache,
+  apps/vllm-rerank, apps/vllm-embeddings, apps/litellm and ADRs 0010, 0011, 0143, 0144, 0145 (0146 not written
+  yet); infra-local host/rag (configure.sh, configure-realm.sh, smoke.sh); the personal hub's epic phase 10
+  (shared RAG engine) and its architecture document; the Cloudutsuk Platform roadmap, Phase 5 steps 3 and 4.
+
+  Facts (verified 2026-12-11): One engine, two spaces (ADR 0143/0144): ops (platform docs, the blog) and personal
+  (the Personal Assistant's data, a separate Qdrant, a server-built tenant filter, no cache, rerank, traces or
+  debug output). Live in the ai k3d cluster, namespace rag, ops only, since 2026-12-10. Keycloak realm audiences
+  rag-ingest and rag-api, roles rag-reindex and rag-ops-query; service-account callers; secrets only in OpenBao;
+  models only local (vLLM on the DGX Spark behind LiteLLM): qwen3-embedding-0.6b (1024 dimensions), chat
+  qwen3.6-35b-a3b, reranker qwen3-reranker-0.6b. First index run: 1,173 documents, 11,160 chunks, 694 s.
+  Hybrid (2026-12-11): BM25 sparse vectors computed in the services, IDF left to Qdrant, added in place to the
+  live collection with 0 re-embedding (11,159 sparse vectors in 37 s in a test), RRF over 20+20 candidates. Ops
+  answer cache in Redis 8 (exact hash, then similar at cosine 0.92, 24 h TTL, scoped by index version, no
+  question text stored).
+
+  Metrics: 28 golden blog questions offline (local weights): dense recall@5 0.893 / MRR@10 0.768; hybrid 1.000 /
+  0.896; hybrid + bge-reranker-v2-m3 1.000 / 0.982; + Qwen3-Reranker-0.6B 1.000 / 0.982; + MiniLM-L6 on CPU
+  1.000 / 0.938. 52 golden questions through the live gateway, 2026-12-11: hybrid recall@5 0.942 MRR@10 0.848;
+  hybrid_rerank 0.981 / 0.933 (per tag: semantic MRR 0.717 to 0.875, projects 0.778 to 0.944, ai 0.786 to
+  0.964). Warm p95 of POST /query without an answer, 40 queries: hybrid 0.07 s, hybrid_rerank 0.17 s (gate under
+  1.5 s). Reranker first start from zero 73 s, weights 1.12 GiB, KV cache 5.17 GiB. Cache: paraphrases scored
+  0.94 to 0.96 similarity and hit; the nearest different questions 0.88 and missed (a thin margin).
+
+  Lessons: the ai cluster refused the CronJob timeZone Etc/UTC ("unknown time zone"), removed; OpenBao answered
+  403 when writing the gateway keys and a one-liner left orphaned LiteLLM keys, so configure.sh reads OpenBao
+  before changing anything (--check, --rotate, --models), and the admin token had expired; the smoke test looked
+  hung while the embedding model started from zero (about a minute); bge-reranker-v2-m3 not served because
+  XLM-RoBERTa runs on the BERT code path that crashed bge-small in the pinned vLLM build (ADR 0010), Qwen3-Reranker
+  runs on the embedding model's path with the same MRR; a cold reranker makes a query wait the full 10 s timeout
+  and the response then says fallback null although the log records the fallback (open, task 094); sparse IDF is
+  left to Qdrant so adding a post doesn't make every other point stale, and the personal space gets no sparse
+  vectors because Qdrant counts IDF over the whole collection; ARC image builds lost their runner twice
+  (image-gen, rag-api), no failed step, a rerun passed; Nexus refused the homelab PC's uv downloads (401), so the
+  golden run ran on the Spark.
+
+  ADRs live in homelab-gitops and are published in the Cloudutsuk Platform ADR post: 0010 models, 0011 Qdrant and
+  the Redis cache, 0143 one engine two spaces, 0144 first version, tokens and the personal filter, 0145 reranker,
+  debug output and console (proposed); 0146 (Haystack or the custom engine) to be written by task 107.
+
+  Roadmap phases from the rag-platform epic: hybrid and cache (done), reranker (done: default since 2026-12-11),
+  golden set of about 50 and a baseline, debug output and spans, Haystack against the custom engine (task 107;
+  owner's hard requirement: any engine kept must keep the personal push API, the tenant filter and the two-Qdrant
+  split), its own project and the moves (task 106), rag-console (095 to 097, 108 live traffic), evals and alerts
+  (099, 100), consumers (101 mcp-rag for the wardens agents, 102 portal chat, 109 Hermes, 110 Keycloak in front of
+  the Qdrant dashboard).
