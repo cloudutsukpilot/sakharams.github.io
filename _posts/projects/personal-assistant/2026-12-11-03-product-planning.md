@@ -25,7 +25,7 @@ assistant's quality) while that dependency lands.
 {: #product-roadmap }
 
 The phases are numbered like the plan's folders (00, 10, 15 …), so a step number here is the same as a task number
-in the project's repo. Status is the plan's own on 2026-12-11.
+in the project's repo. Status is the plan's own on 2026-12-12.
 
 | Phase | Delivers | Status |
 |---|---|---|
@@ -33,7 +33,7 @@ in the project's repo. Status is the plan's own on 2026-12-11.
 | 10 | The shared RAG engine with `ops` and `personal` spaces | In progress: live for `ops`; the `personal` space comes with the hub |
 | 15 | RAG explorer and its consumers | Folded into the RAG Platform plan on 2026-12-11 |
 | 20 | Accounts, family workspaces and consent | In progress |
-| 30 | Personal store and collector | In progress: image built and the `ai` cluster ready for it, nothing of the hub running yet |
+| 30 | Personal store and collector | In progress: the hub deployed on the `ai` cluster (2026-12-12); the sign-in check, the personal Qdrant, backups and monitoring left |
 | 35 | Every source app serves every family | Not started |
 | 40 | Connectors for the apps | In progress: every export merged, all off until their secrets exist |
 | 45 | Knowledge graph from app data | Done |
@@ -107,13 +107,13 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 30 steps
 {: #phase-30-steps }
 
-*Personal store and collector* · In progress. Left: Deployment (011: wiring, secrets, the image and personal-db's host folder are ready, the hub's apps aren't synced yet), embeddings into the personal space, backups to the Spark (058), the retention and sync CronJobs, monitoring
+*Personal store and collector* · In progress. Left: Deployment (011: deployed 2026-12-12; the sign-in check end to end and the personal Qdrant left), embeddings into the personal space, backups to the Spark (058), the retention and sync CronJobs, monitoring
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 009 | personal-db with row-level security per workspace and visibility | personal-hub | A query as one user never returns another workspace's rows (tested) (+1 more) | Done (2026-12-09) |
 | 010 | The collector with embeddings into the personal space | personal-hub | Running a sync twice changes nothing (+1 more) | In progress |
-| 011 | Deploy the hub on the ai cluster | personal-hub, apps-personal-hub, homelab-gitops, infra-local, platform-as-code | Argo CD shows the apps Synced and Healthy (+1 more) | In progress: Argo CD wiring and the hub's secrets done; personal-db's host folder added and the `ai` cluster recreated with it (2026-12-11); deploying the hub's apps is next |
+| 011 | Deploy the hub on the ai cluster | personal-hub, apps-personal-hub, homelab-gitops, infra-local, platform-as-code | Argo CD shows the apps Synced and Healthy (+1 more) | In progress: deployed 2026-12-12 (the database and the hub Synced and Healthy, every pod admitted by the policies, two first-start fixes); the sign-in check end to end and the personal Qdrant left |
 | 012 | CI, images and signing for personal-hub | personal-hub, apps-personal-hub, job-hunter-agent, homelab-gitops, platform-wardens | A PR runs lint, tests and the validator (+1 more) | Done (2026-12-11) |
 | 013 | Forget across rows, vectors and graph | personal-hub, homelab-gitops | After a forget no row, point, graph item or token for it remains (+1 more) | In progress |
 | 014 | Sync, ingest and assistant metrics with alerts | personal-hub, homelab-gitops | The dashboard shows each source's last sync (+2 more) | Not started |
@@ -284,13 +284,13 @@ day one, with only the owner signed in. Built as a thin line first:
 
 | Slice | Steps | State |
 |---|---|---|
-| One source end to end | 002 contract, 009 store, 055 demo family, 010 collector, 015 first export, 023 and 024 tools and assistant, 026 to 028 sign-in, tunnel and Ask, 031 and 033 masking and the eye | Code merged except the tunnel (027); nothing deployed |
-| Text and safety | 004 and 005 minimal RAG, 011 and 012 deploy and CI, 052 hidden-instruction guard, 032 and 034 masked answers and leak check, 025 golden set, 014 metrics | RAG live for `ops`; image built, cluster ready, nothing deployed yet; guard and leak check over the screens not started |
+| One source end to end | 002 contract, 009 store, 055 demo family, 010 collector, 015 first export, 023 and 024 tools and assistant, 026 to 028 sign-in, tunnel and Ask, 031 and 033 masking and the eye | Code merged except the tunnel (027); the hub API and personal-db deployed (2026-12-12), no source connected yet |
+| Text and safety | 004 and 005 minimal RAG, 011 and 012 deploy and CI, 052 hidden-instruction guard, 032 and 034 masked answers and leak check, 025 golden set, 014 metrics | RAG live for `ops`; the hub deployed 2026-12-12 (sign-in check and personal Qdrant left); guard and leak check over the screens not started |
 | Widen | 006 and 007 realm and workspaces, 053 tokens in OpenBao, 016 calendars, 013 forget, 057 expense-tracker tenancy | Schema, forget and 057 done; realm live with one user; calendars wait on owner decisions |
 
 I like this shape because the MVP isn't a feature list, it's a vertical path: if one question can go from an app's
-export to a masked, cited answer on the phone, everything after it is widening. The catch is that the path's last
-metre (the cluster) is the part that's blocked.
+export to a masked, cited answer on the phone, everything after it is widening. The path's last metre (the cluster) was the
+part that waited longest; it's in place since 2026-12-12.
 
 ## Release milestones
 {: #release-milestones }

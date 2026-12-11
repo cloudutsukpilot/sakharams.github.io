@@ -142,7 +142,8 @@ survive a restart of either process.
 Planned in task 058 and not running yet: a nightly `pg_dump` of personal-db copied to the DGX Spark, 14 copies, a
 folder readable only by the backup user, a restore test, and personal-db excluded from the Velero backups that go to
 Azure (ADR 0008). Until task 058 there is **no backup of personal-db at all**, which is acceptable only because it
-isn't deployed and holds no real data.
+holds no real data yet: it runs since 2026-12-12 with no source
+connected.
 
 > **TODO:** Is the restore test a monthly manual check, or an automated job that restores into a throwaway
 > database and recomputes some of the demo answers?

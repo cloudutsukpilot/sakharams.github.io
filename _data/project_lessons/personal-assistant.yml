@@ -179,3 +179,33 @@ lessons:
     cause: "The table name was formatted into the query as plain text, which a scanner can't tell apart from injection, and the download was broader than the build needed."
     fix: "The SQL now composes the table name as an identifier with the database driver's own SQL composition, so it's quoted safely whatever it holds. The download was narrowed to the one file the build needs. Where a rule still fires on safe code, the inline skip names the rule and carries a one-line reason."
     lesson: "Run the gates locally before the first build of a new image. Prefer a change that makes the code safe by construction; an inline skip is the last step, and only with its reason next to it."
+
+  - id: L018
+    date: 2026-12-12
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "A rule in code that allows only https met a design that reaches the gateway by its in-cluster address: load the deployed config through the real settings loader before the first deploy"
+    tags: [kubernetes, config, validation, litellm]
+    symptom: "On its first start the hub API crash-looped. The log ended in the model gateway's settings: the gateway URL was refused."
+    cause: "The settings check accepted plain http only for loopback addresses and required https for everything else. The design reaches the model gateway by its cluster-internal Service name over plain http, which never leaves the cluster. Unit tests used a loopback URL, so the two rules never met until the pod started."
+    fix: "Plain http is now also accepted for exactly a `<service>.<namespace>.svc.cluster.local` host; every other host still needs https. Tests cover both sides, and before the rebuild the deployed configuration was loaded through the same loader, with dummy secrets, and the app built from it."
+    lesson: "Before a first deploy, feed the manifests' real configuration (with dummy secrets) to the app's own settings loader and start the app factory. A validation rule and a deployment written on different days disagree quietly until the pod starts."
+
+  - id: L019
+    date: 2026-12-12
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "Argo CD's automated sync with retry keeps waiting for health on the revision it started with: end the operation to move on"
+    tags: [argocd, gitops, deployment]
+    symptom: "The fixed image was committed, but the app stayed on the crash-looping one. Argo CD showed its operation still running, waiting for the healthy state of the API's Deployment, at the old revision."
+    cause: "An automated sync waits for the resources of its own revision to become healthy, and retries with that revision; no new sync starts while the operation runs. A pod that never gets healthy holds the app on the broken commit until the operation ends. The platform playbook met the retry half of this before (its lesson L049)."
+    fix: "The stuck operation was ended by setting the Application's operation state to Terminating; the next sync took the newest commit and the app went Synced and Healthy within minutes."
+    lesson: "After pushing a fix for a pod that never got healthy, check which revision the running operation is on. If it is the old one, end the operation rather than wait; the runbook carries the one command that does it."
+
+  - id: L020
+    date: 2026-12-12
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "The homelab's k3s API servers refuse a CronJob's timeZone: write schedules in UTC"
+    tags: [kubernetes, cronjob, k3s, time-zone]
+    symptom: "Argo CD couldn't apply the collector's CronJobs: the API server refused their time zone with an unknown-time-zone error."
+    cause: "The API server checks `spec.timeZone` against the time zone database it has, and the k3s servers here have none. The same refusal had already hit the RAG Platform's index CronJob (RAG Platform lesson L001) and a platform CronJob; it recurred because the manifests were written from a general Kubernetes habit."
+    fix: "The field was removed and the schedules written in UTC: the sync runs at 47 minutes past every sixth hour UTC, the same four runs as 17 past every six hours in India time."
+    lesson: "On this platform a CronJob has no timeZone. Write the schedule in UTC, and put the local time it means in a comment next to it."

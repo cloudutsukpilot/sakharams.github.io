@@ -13,9 +13,10 @@ image:
 ---
 
 Personal Assistant runs where the models are: on the homelab's `ai` cluster, beside the model gateway and Qdrant,
-in a namespace of its own with its own database server. The infrastructure is written and merged. It isn't running,
-and the reason is a good one: the owner chose to wait for the platform's proper way of deploying project repos
-rather than hand-wire one, and to recreate the `ai` cluster once, on purpose, for the database's folder.
+in a namespace of its own with its own database server. The infrastructure is written, merged and, since 2026-12-12,
+running. It took a while, and the reason is a good one: the owner chose to wait for the platform's proper way of
+deploying project repos rather than hand-wire one, and to recreate the `ai` cluster once, on purpose, for the
+database's folder.
 
 <!-- more -->
 
