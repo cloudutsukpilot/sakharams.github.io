@@ -713,7 +713,8 @@ measured timings are in
 GitHub hosts the code and runs the workflows, but **every job executes on the DGX** and nothing
 connects in:
 - **Runners.** Actions Runner Controller in the platform cluster registers arm64 runners with the
-  GitHub org through a GitHub App. Each runner pod polls GitHub over outbound HTTPS, takes one job and
+  GitHub org through a GitHub App. (Since December 2026 the controller, the runners and BuildKit run in a
+  `ci` cluster of their own on the homelab PC, ADR 0146.) Each runner pod polls GitHub over outbound HTTPS, takes one job and
   is deleted.
 - **CI stops at git.** No cluster credentials ever go to GitHub. A `main` build ends by committing the
   new image digest to `homelab-gitops`.
