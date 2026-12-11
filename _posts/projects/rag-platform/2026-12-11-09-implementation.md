@@ -94,7 +94,7 @@ minutes. The CronJob first carried a `timeZone` the cluster refused
 | Debt | Why it exists | Paid by |
 |---|---|---|
 | Four modules duplicated in both services | No internal package to version | A shared package if they grow |
-| A cold reranker holds a query for 10 s and reports `fallback: null` | The timeout covers cold starts too | Task 094 ([L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006)) |
+| A cold reranker holds a query for 10 s and reports `fallback: null` | The timeout covers cold starts too | Task 094: fixed in code (a cooldown after a failure, and `fallback: fused` in the response), live with the app move ([L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006)) |
 | The model arbiter's size for the reranker is an estimate (10 GB) | Not measured from a real memory drop yet | Task 093 |
 | Golden-set baseline report not committed | The run needs the cluster | Phase 2 step 2 |
 | Workloads still deployed from the platform's GitOps repository | Waiting for build-image to promote to a project's apps repository | Phase 6 step 3 |

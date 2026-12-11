@@ -175,7 +175,7 @@ Every dependency has a degraded mode rather than a failure:
 | Fails | What happens |
 |---|---|
 | Redis | A miss, counted as `error`; the query still answers |
-| Reranker (cold or down) | The fused order answers; counted as fallback `fused` (today after a 10 s wait, [L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006)) |
+| Reranker (cold or down) | The fused order answers; counted as fallback `fused` and named in the response; after a failure the reranker is skipped for a cooldown, so only one query waits the timeout ([L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006)) |
 | Hybrid refused by Qdrant | Done again dense; fallback `dense` |
 | Chat model | Passages come back with `answer_error: model_unavailable` |
 | Qdrant | 503 `store_unavailable` |

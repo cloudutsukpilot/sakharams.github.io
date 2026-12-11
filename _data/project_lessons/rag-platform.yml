@@ -68,8 +68,8 @@ lessons:
     tags: [reranker, fallback, latency, observability]
     symptom: "With the reranker scaled to zero, a hybrid_rerank query waited the full 10 s rerank timeout before answering in the fused order. The response then said `fallback: null`, although the log recorded the fallback."
     cause: "The 10 s timeout was sized for a slow warm reranker, but a cold start takes over a minute, so every query that meets a cold reranker pays the whole timeout. The fallback was counted and logged but not carried into what the response reports."
-    fix: "Open (task 094). The query does answer, and the waiting request wakes the reranker for the next one. Next: fail fast when the reranker is known to be cold, and report the fallback in the response."
-    lesson: "When designing a fallback for a scale-to-zero dependency, test it with the dependency at zero, not only with it failing fast. Check both the latency of the fallback and what the caller is told about it."
+    fix: "rag-api now remembers a failed rerank: for a cooldown (30 s by default) the next queries skip the reranker and keep the fused order at once, so a cold model costs one query the timeout instead of every query. After the cooldown, the next query starts one small probe in the background and doesn't wait for it; the probe's answer brings the reranker back, and the probe is also what wakes a model that scaled to zero. The response now carries `fallback: fused`, and the query log line names it. Tests cover a reranker error, a timeout and a normal rerank. It goes live when the apps move to the project's own repositories; a shorter timeout (2 to 3 s, against a 0.17 s warm p95) would make even that first cold query quick."
+    lesson: "When designing a fallback for a scale-to-zero dependency, test it with the dependency at zero, not only with it failing fast. Check both the latency of the fallback and what the caller is told about it. Once a call to it has failed, skip it for a while and probe it in the background instead of making every request rediscover the failure."
     adrs: ["0145"]
 
   - id: L007
