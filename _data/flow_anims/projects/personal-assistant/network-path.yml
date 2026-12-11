@@ -1,0 +1,38 @@
+# Personal Assistant: the network path, as designed (the public hostname is task 027, not built yet).
+# Belongs to the Infrastructure and Environments post of the "Personal Assistant" project playbook
+# (_posts/projects/personal-assistant/2026-12-11-11-infrastructure-and-environments.md). Made with the cloudutsuk-flow-anim skill.
+title: Personal Assistant network path, from the phone to personal-db, as designed
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 420]
+lanes:
+  - {label: "Internet and Cloudflare", x: 8, y: 8, w: 330, h: 404}
+  - {label: "Homelab (hub pods: namespace personal-hub, default deny)", x: 350, y: 8, w: 642, h: 404}
+nodes:
+  - {id: phone, label: "flashy", sub: "phone", x: 95, y: 110, w: 130, h: 56, shape: terminal, color: blue, icon: phone, icon_pos: corner}
+  - {id: edge, label: "Cloudflare", sub: "Access", x: 250, y: 110, w: 130, h: 56, color: teal, icon: shield, icon_pos: corner}
+  - {id: tunnel, label: "Tunnel", sub: "outbound only", x: 450, y: 110, w: 140, h: 56, color: teal, icon: router, icon_pos: corner}
+  - {id: api, label: "Hub API", sub: "hub-api pod", x: 650, y: 110, w: 140, h: 56, color: violet, icon: api, icon_pos: corner}
+  - {id: db, label: "personal-db", sub: "own Postgres", x: 870, y: 110, w: 150, h: 66, shape: cylinder, color: amber, icon: database, icon_pos: corner}
+  - {id: llm, label: "Model\ngateway", sub: "local only", x: 650, y: 290, w: 150, h: 66, color: green, icon: cpu, icon_pos: corner}
+  - {id: coll, label: "Collector", sub: "CronJob", x: 870, y: 290, w: 150, h: 56, color: violet, icon: clock, icon_pos: corner}
+  - {id: d1app, label: "D1 apps", sub: "behind Access", x: 250, y: 290, w: 130, h: 56, color: slate, icon: cloud, icon_pos: corner}
+  - {id: lanapp, label: "Homelab\napps", sub: "tailnet", x: 450, y: 290, w: 140, h: 66, color: slate, icon: server, icon_pos: corner}
+edges:
+  - {id: p_e, from: phone, to: edge, kind: request}
+  - {id: e_t, from: edge, to: tunnel, kind: request}
+  - {id: t_a, from: tunnel, to: api, kind: request}
+  - {id: a_d, from: api, to: db, kind: data}
+  - {id: a_l, from: api, to: llm, kind: request}
+  - {id: c_d, from: coll, to: db, kind: data}
+  - {id: c_x, from: coll, to: lanapp, points: [[795, 318], [760, 318], [760, 380], [450, 380], [450, 323]], kind: request}
+  - {id: c_y, from: coll, to: d1app, points: [[795, 302], [780, 302], [780, 395], [250, 395], [250, 318]], kind: request}
+steps:
+  - {title: "Two callers", text: "The person's phone asks questions; the collector pulls the apps on a schedule. flashy is a public web app whose only gate is the Keycloak sign-in (ADR 0007).", lights: [phone, coll]}
+  - {title: "Cloudflare Access", text: "The hub API's public hostname keeps Cloudflare Access, with a service token held by flashy's server-side functions. Planned in task 027.", edges: [p_e]}
+  - {title: "Through the tunnel", text: "Cloudflare reaches the homelab through the outbound tunnel, so no port is open on the home network.", edges: [e_t]}
+  - {title: "To the API pod", text: "Inside the namespace every policy starts from deny; only the tunnel's path reaches the API, which checks the bearer token again.", edges: [t_a]}
+  - {title: "Only the hub reaches the store", text: "personal-db is its own Postgres, and only the hub's three processes may connect to it, each with its own database role.", edges: [a_d]}
+  - {title: "Out to local models", text: "The API's only other way out is the homelab's model gateway, with a key that only reaches local models.", edges: [a_l]}
+  - {title: "The collector writes", text: "The collector runs on a schedule in the same namespace and writes to personal-db as its own role.", edges: [c_d]}
+  - {title: "Out to the apps", text: "It reads apps on the homelab by their tailnet names, and the two D1 apps through Cloudflare Access with a service token plus the app's own bearer token.", edges: [c_x, c_y]}

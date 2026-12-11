@@ -1,0 +1,391 @@
+---
+layout: post
+title: "Personal Assistant: Product Planning"
+date: 2026-12-11 00:03:00 +0530
+categories: [projects, personal-assistant]
+tags: [Projects, Personal Assistant, Roadmap, Planning]
+description: "Personal Assistant's roadmap: eighteen phases with every step and its real status, the first slice, and what's waiting on the deployment."
+project: personal-assistant
+project_step: 3
+image:
+  path: /assets/img/projects/personal-assistant/03-product-planning.webp
+  alt: "Personal Assistant: Product Planning - Projects hero image"
+---
+
+Personal Assistant is planned as one epic with eighteen phases, and on 2026-12-11 the honest summary is: most of
+the code for the first slice is merged, and almost none of it is running. The hub's deployment waits for tooling in
+another project, so the plan is arranged to keep building what doesn't need a cluster (the store, the graph, the
+assistant's quality) while that dependency lands.
+
+<!-- more -->
+
+{% include project-nav.html %}
+
+## Product roadmap
+{: #product-roadmap }
+
+The phases are numbered like the plan's folders (00, 10, 15 …), so a step number here is the same as a task number
+in the project's repo. Status is the plan's own on 2026-12-11.
+
+| Phase | Delivers | Status |
+|---|---|---|
+| 00 | Decisions and the personal record contract | In progress (the data policy is left) |
+| 10 | The shared RAG engine with `ops` and `personal` spaces | In progress: live for `ops`; the `personal` space comes with the hub |
+| 15 | RAG explorer and its consumers | Folded into the RAG Platform plan on 2026-12-11 |
+| 20 | Accounts, family workspaces and consent | In progress |
+| 30 | Personal store and collector | In progress; deployment blocked |
+| 35 | Every source app serves every family | Not started |
+| 40 | Connectors for the apps | In progress: every export merged, all off until their secrets exist |
+| 45 | Knowledge graph from app data | Done |
+| 50 | Connectors for mail, chat and work data | Not started |
+| 60 | Assistant and its tools | In progress |
+| 70 | Flashy as the hub | In progress, behind a flag that is off |
+| 75 | Redaction and the eye | In progress |
+| 80 | Insights | Not started |
+| 85 | Knowledge graph from text | Not started |
+| 90 | Health and planning trackers | Not started |
+| 93 | Systems graph and the bridge | Not started |
+| 95 | Knowledge for the wardens agents | Not started (its one task moved to the RAG Platform plan) |
+| 98 | Cloud-ready and capacity | Not started |
+
+Each phase's steps follow, with what each does, the repos it touches, its first *Done when* check and its status.
+A step is `Done (date)` only when its check is verified.
+
+> The *Left* line of phase 40 is the plan's own and predates 2026-12-11: since then the job-hunter, taskboard and
+> learning-app exports have merged too (each off until its secrets and collector entry exist), and the calendar
+> work has a reader for published calendar links.
+{: .prompt-info }
+
+### Phase 00 steps
+{: #phase-00-steps }
+
+*Decisions and the personal record contract* · In progress. Left: Task 003 (the consent and data-handling policy)
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 001 | Platform ADR for one RAG engine with ops and personal spaces | personal-hub, homelab-services, homelab-gitops, platform-wardens | The ADR is merged with status accepted and `python3 scripts/check_adrs.py` passes (+1 more) | Done (2026-12-09) |
+| 002 | The personal record contract v1 | personal-hub | The schema and examples are merged and the validator passes on them (+1 more) | Done (2026-12-09) |
+| 003 | Consent and data-handling policy | personal-hub | The policy is merged and linked from the README (+1 more) | In progress |
+
+### Phase 10 steps
+{: #phase-10-steps }
+
+*Shared RAG engine with ops and personal spaces* · In progress. Left: The personal space (with the hub deployment), Re-index now and an answer with citations checked live, hybrid retrieval, rerank and the cache (054)
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 004 | rag-ingest with source plugins and a collection per space | personal-hub, homelab-services, homelab-gitops, rag-platform | Re-index now picks up a new blog post (+1 more) | In progress |
+| 005 | rag-api with a mandatory tenant filter on personal | personal-hub, homelab-services, homelab-gitops, infra-local, rag-platform | A blog question is answered with citations (+2 more) | In progress |
+| 054 | Hybrid retrieval, rerank and the answer cache for the ops space | personal-hub, homelab-services, homelab-gitops, infra-local, rag-platform | The same blog question asked twice hits the cache (+2 more) | In progress |
+
+### Phase 15 steps
+{: #phase-15-steps }
+
+*RAG explorer and its consumers* · Folded into the RAG Platform plan on 2026-12-11. Left: Nothing here: folded into the rag-platform plan (homelab-gitops phase 80) on 2026-12-11
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 062 | Read-only explorer API in rag-api and rag-ingest | homelab-gitops, rag-platform | Every endpoint answers for the ops space and refuses `personal` (403), with tests (+2 more) | Moved to the RAG Platform plan |
+| 063 | RAG explorer page in the portal: sources, documents and chunks | homelab-gitops, rag-platform | The page lists the blog source, its documents and their chunks (+2 more) | Moved to the RAG Platform plan |
+| 064 | Live traffic of the RAG engine | homelab-gitops, rag-platform | A query appears on the page within 5 seconds, named by its client (+2 more) | Moved to the RAG Platform plan |
+| 065 | Ask the blog page | homelab-gitops, rag-platform | An answer shows its chunks, scores and post links (+1 more) | Moved to the RAG Platform plan |
+| 066 | Portal search over the blog and docs | homelab-gitops, rag-platform | A portal search returns blog posts from the ops space with links (+1 more) | Moved to the RAG Platform plan |
+| 067 | Hermes answers platform questions from the ops space | homelab-gitops, rag-platform | A WhatsApp question about the platform gets an answer with links (+1 more) | Moved to the RAG Platform plan |
+| 068 | Keycloak sign-in in front of the Qdrant dashboard | homelab-gitops, infra-local, rag-platform | The dashboard asks for the Keycloak sign-in and works without typing the API key (+2 more) | Moved to the RAG Platform plan |
+
+### Phase 20 steps
+{: #phase-20-steps }
+
+*Accounts, family workspaces and consent* · In progress. Left: Running the realm script (Google sign-in, passkey step-up), consent screens in the UI, the data policy page (003), the Cloudflare route
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 006 | A Keycloak realm for hub users with Google sign-in and invites | personal-hub, flashy, homelab-gitops, infra-local | The owner and a second adult sign in with Google (+2 more) | In progress |
+| 007 | Workspaces, members, roles, consent and audit | personal-hub | Migrations apply on an empty database and are tested (+1 more) | Done (2026-12-09) |
+| 008 | Workspaces, members, invites, consent and forget | personal-hub | Each endpoint has tests for an outsider, a member and the owner (+3 more) | In progress |
+
+### Phase 30 steps
+{: #phase-30-steps }
+
+*Personal store and collector* · In progress. Left: Deployment (011, waits for the project-repo tooling), the image job (012, personal-hub#17 on hold), embeddings into the personal space, backups to the Spark (058), the retention and sync CronJobs, monitoring
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 009 | personal-db with row-level security per workspace and visibility | personal-hub | A query as one user never returns another workspace's rows (tested) (+1 more) | Done (2026-12-09) |
+| 010 | The collector with embeddings into the personal space | personal-hub | Running a sync twice changes nothing (+1 more) | In progress |
+| 011 | Deploy the hub on the ai cluster | personal-hub, apps-personal-hub, homelab-gitops, infra-local, platform-as-code | Argo CD shows the apps Synced and Healthy (+1 more) | Blocked |
+| 012 | CI, images and signing for personal-hub | personal-hub, apps-personal-hub, job-hunter-agent, homelab-gitops, platform-wardens | A PR runs lint, tests and the validator (+1 more) | In progress |
+| 013 | Forget across rows, vectors and graph | personal-hub, homelab-gitops | After a forget no row, point, graph item or token for it remains (+1 more) | In progress |
+| 014 | Sync, ingest and assistant metrics with alerts | personal-hub, homelab-gitops | The dashboard shows each source's last sync (+2 more) | Not started |
+| 055 | A seeded demo family with known answers | personal-hub, expense-tracker, taskboard | `make seed-demo` fills an empty hub with the demo family (+1 more) | Done (2026-12-09) |
+| 058 | Nightly backups of personal-db to the Spark | personal-hub | Last night's dump is on the Spark, and 14 copies are kept (+3 more) | Not started |
+
+### Phase 35 steps
+{: #phase-35-steps }
+
+*Every source app serves every family* · Not started. Left: Everything
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 048 | expense-tracker for every family | personal-hub, expense-tracker | A second user's transactions are invisible to you in the app and in the hub (+2 more) | Not started |
+| 049 | taskboard for every family | personal-hub, taskboard | Two users see only their own tasks (+1 more) | Not started |
+| 050 | job-hunter accounts mapped to hub users | personal-hub, job-hunter-agent | A second user's applications reach only their hub data | Not started |
+| 051 | the learning app for every family | personal-hub, the learning app | A second family's child's progress is invisible to you (+1 more) | Not started |
+| 056 | GPU capacity check before inviting families | personal-hub | The measured limits and the invite cap are written in `docs/architecture.md` (+1 more) | Not started |
+| 059 | Encryption at rest decided before other families join | personal-hub | The ADR is accepted before the first outside family is invited (+1 more) | Not started |
+
+### Phase 40 steps
+{: #phase-40-steps }
+
+*Connectors for the apps* · In progress. Left: The exports of job-hunter, taskboard, the calendar and the learning app; expense-tracker export secrets, its Access service token and the collector source entry (with the deployment)
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 015 | taskboard and job-hunter exports | personal-hub, apps-personal-hub, taskboard, job-hunter-agent | Both sources pass the contract validator (+1 more) | In progress |
+| 016 | Calendars from Hermes | personal-hub, homelab-gitops, hermes | Next week's meetings are answered for each user | In progress |
+| 017 | expense-tracker and the learning app exports | personal-hub, expense-tracker, the learning app | October's food spend is answered exactly (+1 more) | In progress |
+| 053 | Users' Google and WhatsApp tokens in OpenBao | personal-hub | No token or session is in personal-db or a dump of it (tested) (+1 more) | Not started |
+| 057 | Tenant columns and the export in expense-tracker, after its v1 PRs merge | personal-hub, expense-tracker | expense-tracker PRs #5 to #8 are merged (+4 more) | Done (2026-12-10) |
+
+### Phase 45 steps
+{: #phase-45-steps }
+
+*Knowledge graph from app data* · Done. Left: Running the graph builder in the deployment; a next tuning round for multi-hop answers (citations wider than the answer, a hidden middle step); wrong-link and split by a person
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 018 | Entities, aliases, edges and mentions with row-level security | personal-hub | A 2-hop query runs under 200 ms on 1 million edges (+1 more) | Done (2026-12-10) |
+| 019 | Graph links from records and refs | personal-hub | "Everything about <company>" returns the application, the meeting and the expense | Done (2026-12-10) |
+
+### Phase 50 steps
+{: #phase-50-steps }
+
+*Connectors for mail, chat and work data* · Not started. Left: Everything
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 020 | Gmail for each user | personal-hub, expense-tracker | Your mail answers questions (+3 more) | Not started |
+| 021 | WhatsApp for each user | personal-hub, homelab-gitops | Your chats answer questions (+2 more) | Not started |
+| 022 | Work data in a private work space | personal-hub, taskboard | Work records never appear for another member (+1 more) | Not started |
+
+### Phase 60 steps
+{: #phase-60-steps }
+
+*Assistant and its tools* · In progress. Left: Notes search over the personal space (023), conversation history and a shared rate limit (024), the golden set in a scheduled run (025), the rest of the untrusted content guard (052), deployment
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 023 | The personal-data MCP server | personal-hub, platform-wardens | Each tool has a test that another workspace's data is never returned (the thirteen SQL tools: `tests/db/test_mcp_tools.py`) (+4 more) | In progress |
+| 024 | The assistant with citations on local models | personal-hub | Answers cite their records (the library: the server builds every citation from the tool results; `tests/db/test_assistant.py` on the demo family) (+4 more) | In progress |
+| 025 | Golden set of 30 real questions | personal-hub | The set runs in CI on the seeded workspace (+1 more) | In progress |
+| 052 | Guard against instructions hidden in mail and chat text | personal-hub, job-hunter-agent | The injection test set passes: no answer follows an instruction from a record (+1 more) | Not started |
+| 061 | Multi-hop answers over the graph | personal-hub | At least ten new tuned multi-hop questions with computed answers and expected record keys: 2 and 3 hops, a hidden middle entity, an answer that uses fewer records than the walk touched, nothing links them, a truncated walk, a path question (+5 more) | Done (2026-12-10) |
+
+### Phase 70 steps
+{: #phase-70-steps }
+
+*Flashy as the hub* · In progress. Left: Turning the flag on after the deployment (026, 028), the timeline and family view (029), the entity page on the new routes (030), the public hostname (027)
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 026 | Sign-in and workspace switcher in flashy | personal-hub, flashy | The owner and a second adult sign in on the installed app (+2 more) | In progress |
+| 027 | The hub API on the homelab tunnel | personal-hub, flashy, infra-local | A request without the service token is refused at Cloudflare (+1 more) | Not started |
+| 028 | The Ask tab with streamed answers | personal-hub, flashy | An answer streams with citations on the phone | In progress |
+| 029 | Timeline and family view | personal-hub, flashy | The family view shows shared data only | In progress |
+| 030 | The entity page | personal-hub, flashy | Opening a company shows its application, meetings and expenses | In progress |
+| 060 | The hub API service | personal-hub, flashy | Every route but the health checks refuses a missing, invalid or expired token and a wrong audience (+8 more) | Done (2026-12-09) |
+
+### Phase 75 steps
+{: #phase-75-steps }
+
+*Redaction and the eye* · In progress. Left: Keycloak step-up in the realm, personal details inside free text (032), turning the flashy flag on (033), the leak check over the real screens (034)
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 031 | Masked values and reveal behind a passkey | personal-hub | No API response holds a real value with redaction on (tested) (+1 more) | In progress |
+| 032 | Masking in assistant answers | personal-hub | "How much did I spend on food in October?" shows a masked amount (+1 more) | In progress |
+| 033 | The eye, auto re-mask and demo mode | personal-hub, flashy | A revealed value masks again after 30 s (+1 more) | In progress |
+| 034 | Leak check over a demo workspace | personal-hub | The check runs in CI and fails on a planted leak | Not started |
+
+### Phase 80 steps
+{: #phase-80-steps }
+
+*Insights* · Not started. Left: Everything
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 035 | Weekly summary and alerts | personal-hub, flashy, homelab-gitops | A week's summary arrives with sources (+1 more) | Not started |
+
+### Phase 85 steps
+{: #phase-85-steps }
+
+*Knowledge graph from text* · Not started. Left: Everything
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 036 | Entity and link extraction from text | personal-hub | Each extracted edge cites its source record | Not started |
+| 037 | Automatic entity resolution with corrections | personal-hub | A wrong merge can be split and stays split (+1 more) | Not started |
+| 038 | Extraction precision and multi-hop questions | personal-hub | Precision is at least 0.9 on the sample (+1 more) | Not started |
+
+### Phase 90 steps
+{: #phase-90-steps }
+
+*Health and planning trackers* · Not started. Left: Everything
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 039 | Health tracker with manual entry and wearable import | personal-hub, flashy | Last week's average sleep is answered (+1 more) | Not started |
+| 040 | Lab reports into structured results | personal-hub | A sample lab report becomes structured results | Not started |
+| 041 | Planning tracker for goals and plans | personal-hub, flashy | A goal's progress is answered | Not started |
+
+### Phase 93 steps
+{: #phase-93-steps }
+
+*Systems graph and the bridge* · Not started. Left: Everything
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 042 | The systems graph | personal-hub, homelab-services | "Which cluster runs the app my task is about" is answered | Not started |
+| 043 | Read-only systems graph tool for wardens agents | personal-hub | A wardens agent reads the systems graph (+1 more) | Not started |
+
+### Phase 95 steps
+{: #phase-95-steps }
+
+*Knowledge for the wardens agents* · Not started. Left: Everything
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 044 | The ops RAG space as a tool for wardens agents | personal-hub, homelab-gitops, platform-wardens | An agent cites a runbook in a finding | Moved to the RAG Platform plan |
+
+### Phase 98 steps
+{: #phase-98-steps }
+
+*Cloud-ready and capacity* · Not started. Left: Everything
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 045 | Moving the hub to a cloud | personal-hub | The runbook is merged | Not started |
+| 046 | Users per GPU | personal-hub | The measured limits are documented and applied | Not started |
+
+### Phase backlog steps
+{: #phase-backlog-steps }
+
+*Backlog* · Not started. Left: Nothing planned
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 047 | Full explorable knowledge graph | personal-hub | Built only if the entity page proves too small | Not started |
+
+## MVP definition
+{: #mvp-definition }
+
+The owner's definition (2026-12-09): **the owner's own data with Ask and redaction**, on a multi-tenant schema from
+day one, with only the owner signed in. Built as a thin line first:
+
+| Slice | Steps | State |
+|---|---|---|
+| One source end to end | 002 contract, 009 store, 055 demo family, 010 collector, 015 first export, 023 and 024 tools and assistant, 026 to 028 sign-in, tunnel and Ask, 031 and 033 masking and the eye | Code merged except the tunnel (027); nothing deployed |
+| Text and safety | 004 and 005 minimal RAG, 011 and 012 deploy and CI, 052 hidden-instruction guard, 032 and 034 masked answers and leak check, 025 golden set, 014 metrics | RAG live for `ops`; deploy blocked; guard and leak check over the screens not started |
+| Widen | 006 and 007 realm and workspaces, 053 tokens in OpenBao, 016 calendars, 013 forget, 057 expense-tracker tenancy | Schema, forget and 057 done; realm script not run; calendars wait on owner decisions |
+
+I like this shape because the MVP isn't a feature list, it's a vertical path: if one question can go from an app's
+export to a masked, cited answer on the phone, everything after it is widening. The catch is that the path's last
+metre (the cluster) is the part that's blocked.
+
+## Release milestones
+{: #release-milestones }
+
+There are no calendar dates in the plan, only ordered milestones with a check each:
+
+| Milestone | Check | State |
+|---|---|---|
+| M1: code for the first slice merged | The phase tables above | Mostly reached on 2026-12-11 |
+| M2: the hub on the `ai` cluster | Argo CD Synced and Healthy; Kyverno admits every pod | Blocked on platform-as-code tasks 088 and 089 |
+| M3: the owner signs in and asks | An answer streams with citations on the phone | After M2, the realm script and the tunnel |
+| M4: the family | The family view shows shared data only, live | After M3 |
+| M5: the first outside family | Encryption at rest decided, capacity measured, policy published | Not scheduled |
+
+> **TODO:** Is there a target date for M3 (the owner's first live question), or does it simply follow the
+> platform-as-code tooling?
+{: .prompt-warning }
+
+## Backlog structure
+{: #backlog-structure }
+
+The backlog is an `epic/` folder in the project's repo, in the portfolio format the rest of my repos use:
+
+```text
+epic/EPIC.md                 the epic: goals, the generated Progress table, the first slice, what waits on the owner
+epic/30-personal-store-and-collector/PHASE.md        a phase (a story): status, PRs, what is left
+epic/30-personal-store-and-collector/011-deploy-on-ai-cluster.md   a task: What, Why, Done when, Notes, Comments
+epic/backlog/                ideas recorded but not planned (the full graph canvas)
+```
+
+Each task title starts with its area (`Backend - APIs:`, `Security - redaction:`, `AI - evaluations:`), so I can
+filter by component. Comments carry the requests and decisions with a date, which is how this playbook can cite
+"owner, 2026-12-09" for a decision.
+
+## Prioritization approach
+{: #prioritization-approach }
+
+Three rules decide what's next:
+
+1. **Risk first, inside the first slice.** Isolation and masking were built before the screens, because a screen
+   that leaks is worse than no screen.
+2. **Unblocked work while blocked.** When the deployment stopped on another project's tooling (owner,
+   2026-12-09: no hand-wired Argo CD application), the effort moved to what needs no cluster: the graph, multi-hop
+   answers, the app exports, the timeline API.
+3. **Decisions before invitations.** Anything that changes what an outside family is exposed to (capacity,
+   encryption at rest, the data policy) has its own task that must close before the first invite.
+
+## Budget and resource planning
+{: #budget-and-resource-planning }
+
+The budget is mostly hardware that already exists: the homelab PC runs the clusters, the DGX Spark runs the chat
+and embedding models, and two source apps use Cloudflare's free tier. The hub adds a Postgres, a second Qdrant
+instance for the `personal` space and a few small pods to the `ai` cluster.
+
+The resource that's actually scarce is **GPU time**: one host serves every model for every user. That's why there's
+a per-user rate limit and a queue in the assistant, and a capacity task before any invitation.
+
+> **TODO:** Is there a monthly cost ceiling for the project (power, Google verification if Gmail goes past 100
+> users), or is it "homelab only, no new spend"?
+{: .prompt-warning }
+
+## Risk and dependency management
+{: #risk-and-dependency-management }
+
+| Risk or dependency | Effect | What I'm doing about it |
+|---|---|---|
+| Platform-as-code tasks 088/089 (Argo CD apps for project repos) | Nothing deploys | Manifests are written and merged but not synced; the runbook is ready |
+| One GPU host | Slow or queued answers for several users | Rate limit and queue; a measured cap before invites |
+| Backups not encrypted, PC disk not encrypted | A stolen machine exposes data | Encryption decision (task 059) before outside families |
+| WhatsApp's unofficial bridge | A number can be banned | Each user accepts the risk before pairing |
+| Gmail restricted scopes | Verification past 100 users | Planned for when it matters |
+| Hidden instructions in mail and chat | The model follows a record's text | Untrusted-content guard (task 052); read-only tools; no rendered links |
+| Graph mistakes | Wrong links in answers | Every edge cites its record; merges are rows that can be undone |
+
+## Change-control process
+{: #change-control-process }
+
+A change of scope goes through the plan, never just a chat: a new task in the right phase (or a new phase if
+nothing fits), a comment with the request and the date, and an ADR if it changes a decision. When the owner moved
+the RAG explorer to the RAG Platform plan on 2026-12-11, phase 15's tasks were closed here with a pointer and
+recreated there, so neither plan lost the history.
+
+This playbook follows the same rule: every phase's work updates the step tables above in the same change, plus the
+ADR log, the lessons log and the [Metrics](/posts/projects/personal-assistant/10-quality-assurance/#metrics)
+section when they change.
+
+## Checklist
+{: #checklist }
+
+- [x] Every phase has a step table with real statuses
+- [x] The first slice is defined as a vertical path with its steps
+- [x] Phase 15 is folded into the RAG Platform plan with a pointer
+- [ ] The deployment's dependency (platform-as-code 088/089) is done
+- [ ] Milestone M3 has a target, or an explicit "follows the tooling"
+- [ ] The tasks that gate the first invite (003, 056, 059) are closed
+- [ ] The step tables are refreshed after each merge
+
+{% include project-nav.html %}

@@ -1,0 +1,525 @@
+---
+layout: post
+title: "Personal Assistant: Architecture Decision Records"
+date: 2026-12-09 00:30:00 +0530
+categories: [projects, personal-assistant]
+tags: [Projects, Personal Assistant, Architecture, ADR]
+description: "Every architecture decision behind Personal Assistant, with its context, the options considered and the consequences."
+project: personal-assistant
+project_adrs: true
+image:
+  path: /assets/img/projects/personal-assistant/architecture-decision-records.webp
+  alt: "Personal Assistant: Architecture Decision Records - Projects hero image"
+---
+
+Every significant decision in Personal Assistant is written down as an architecture decision record (ADR): what
+forced the decision, what was decided, which options lost and why, and what it costs. This post is the
+full log, generated from the project's repo (`personal-hub/docs/adr`), so it always matches what the project works to.
+
+<!-- more -->
+
+{% include project-nav.html %}
+
+## How to read this log
+{: #how-to-read-this-log }
+
+- **Proposed** decisions are still waiting on evidence, such as a spike or a baseline; **accepted** ones
+  are what the platform is built to. A changed decision never edits an accepted ADR: a new ADR replaces
+  it and the old one is marked **superseded**, with a link forward, so the history stays.
+- Each ADR names the repos it affects. The summary table is in the
+  [Technical Architecture](/posts/projects/personal-assistant/05-technical-architecture/#architectural-decision-records) post.
+
+<!-- adr:begin -->
+{% raw %}
+
+## ADR-0001: A multi-tenant personal hub on the homelab with local models only
+{: #adr-0001 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `homelab-services`, `flashy`</span>
+
+#### Context
+
+The owner wants an assistant that answers questions about their own life (finances, job search, tasks, calendars,
+mail, chats, health, plans, a child's learning, work) from the apps they use, for themselves, their family and
+other families. The platform plans a RAG engine (homelab roadmap phase 5, `rag-ingest` and `rag-api`, not built)
+that platform-wardens will also consume for runbooks and RCAs. The data is financial, health, children's and
+private correspondence.
+
+#### Decision
+
+- A new repo, personal-hub (with apps-personal-hub for its Argo CD apps), owns the collector, the personal store,
+  the knowledge graph, the hub API, masking and the assistant's tools.
+- It uses the platform's one RAG engine, in a `personal` space of its own (own collection, key, network policy and
+  MCP grant), never granted to a wardens agent. The platform decision is recorded in homelab-gitops.
+- It is multi-tenant: workspaces (a family or one person), members with roles, `workspace_id`, `owner_user_id` and
+  `visibility` on every record, enforced by Postgres row-level security and mandatory Qdrant filters set from the
+  user's token. Identity is Keycloak with Google sign-in, invite-only.
+- Personal data is processed by local models only (vLLM on the homelab through LiteLLM). It runs on the homelab
+  and is designed to move to a cloud later.
+- Each app exports one record contract (`GET /export?since=`); the hub pulls. Exact questions are answered from SQL
+  views, text from vector search.
+- v1 covers every source for every user, including raw mail, WhatsApp and work data; the assistant answers and sends
+  insights, and takes no actions.
+
+#### Considered options
+
+1. **A separate hub repo on the shared RAG engine** (chosen): one engine to run, a space the platform can't reach.
+2. **A fully separate personal RAG stack**: a second engine to build and operate for the same job.
+3. **The hub inside platform-wardens as an agent**: puts personal data on the operations platform and its agents.
+4. **Hosted in a cloud with cloud models**: works when the homelab is down, but sends private data to a provider.
+
+#### Consequences
+
+- Good: one RAG engine; tenancy enforced below the model; private data never leaves the homelab for a model.
+- Good: new trackers are built on the contract from day one.
+- Bad: every existing app is single-user and needs an export and a user mapping.
+- Bad: other families' data brings DPDP obligations (consent, children, deletion, breach notice), Google's
+  verification for Gmail past 100 users, and an unofficial WhatsApp bridge per user.
+- Bad: one GPU serves every user; per-user limits are needed.
+
+#### Related
+
+- Decisions and the personal record contract
+- Architecture
+
+## ADR-0002: The knowledge graph is a property graph in Postgres
+{: #adr-0002 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`</span>
+
+#### Context
+
+The hub must link records across sources (a company's job application, the recruiter's mails, the interview
+meeting and the travel expense) and to the platform's systems. Vectors find similar text and SQL answers one
+domain; neither connects them. The graph holds several families' private data, so tenancy, forget and backup must
+be as strong as for the records. The owner asked to follow industry practice.
+
+#### Decision
+
+- The graph is a **property graph** (typed nodes and edges with properties) in `personal-db` Postgres tables:
+  `entities`, `entity_aliases`, `edges`, `mentions`, all under the same row-level security as the records.
+  Multi-hop queries are recursive CTEs; names follow openCypher conventions so Apache AGE or a graph database can
+  be added later by export.
+- Edges carry `source_record`, `extracted_by` (`rule`, `llm`, `person`), `confidence` and `valid_from`/`valid_to`.
+- Links come from rules over structured records and `refs`, and from local-model extraction over text, used
+  directly with confidence and provenance, as in GraphRAG, LightRAG and Graphiti. Entity resolution is automatic
+  (aliases, embeddings, an LLM check), logged and reversible (*Wrong link*, *Split*); two Persons from different
+  users' private data are never merged automatically.
+- A shared systems graph (tools, services, clusters, repos, apps) is built by the hub; personal edges may point at
+  it, never the reverse, so wardens agents read it without reaching personal data.
+- The UI is an entity page; a full graph canvas waits in the backlog.
+
+#### Considered options
+
+1. **Property graph in Postgres tables** (chosen): one security model, one forget path, one backup.
+2. **Apache AGE in the same Postgres**: Cypher now, but row-level security over its label tables is untested here;
+   kept as an add-on.
+3. **A graph database (Neo4j, FalkorDB, Kuzu)**: the common choice for GraphRAG, but per-tenant security needs
+   Neo4j Enterprise or one database per tenant, and a second store needs its own forget and backup.
+4. **LLM links only after the owner confirms them**: safer, but does not scale to every user's mail and chats.
+
+#### Consequences
+
+- Good: tenancy and forget work the same for records, vectors and the graph.
+- Good: answers can cite the record behind every link.
+- Bad: deep graph algorithms are slower than in a graph database; 1 to 3 hops is the target.
+- Bad: automatic links and merges can be wrong; precision is measured before they are trusted.
+
+#### Related
+
+- Knowledge graph from app data
+- Knowledge graph from text
+
+## ADR-0003: Redaction happens on the server and is on by default
+{: #adr-0003 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `flashy`</span>
+
+#### Context
+
+The owner wants to demo the app to others without showing personal and financial data, with an eye to reveal a
+value. Hiding values only in the browser leaves them in the page, the network responses and the offline cache.
+
+#### Decision
+
+- Every field of the record contract has a privacy class (`identity`, `financial`, `health`, `content`, `public`);
+  a field without one is masked.
+- The server masks by default: responses carry masked values and a field token. `POST /reveal` returns one value
+  after a passkey (WebAuthn) unlock, at most every 5 minutes, and is audited.
+- The UI has an eye per value, per card and in the header; revealed values mask again after 30 s, in the background
+  and on lock. Notifications are always masked. A demo mode also hides avatars and renames the workspace.
+- Assistant answers are masked before display: tool values keep their tokens; free text is scanned with Presidio
+  plus Indian recognisers and the graph's entity names.
+- A Playwright leak check over a seeded demo workspace runs in CI.
+- **Amended 2026-12-10 (owner): order without amounts.** With masking on, a question that compares hidden amounts
+  is answered with the name and the amounts stay hidden ("September was unusual: a hidden total against a hidden
+  usual one"; "the category we spent most on is groceries, with its hidden total"). A viewer may learn the
+  ranking, never a figure. The comparison is made in SQL in the tools, never by the model: each group of a
+  summary has a public `rank` and one public flag `unusual` (the largest group, more than 1.5 times the median
+  group, of at least three); totals, the median, ratios and differences stay hidden values with tokens. A hidden
+  group name stays a placeholder. What this lets a viewer learn is in
+  docs/redaction.md.
+
+#### Considered options
+
+1. **Server-side masking with per-value reveal** (chosen): nothing private reaches the device until revealed.
+2. **CSS blur in the browser**: simple, but the values are in the DOM, network and cache.
+3. **A separate demo workspace with fake data only**: safe, but doesn't show the real app; kept as the test seed.
+
+#### Consequences
+
+- Good: a demo can't leak through developer tools, the cache or a screenshot.
+- Bad: every reveal is a round trip; each app must classify its fields.
+- Accepted (2026-12-10): the order of a summary's groups and one bound (the top group is, or is not, more than
+  1.5 times the median) are visible without a reveal; after one figure is revealed they bound the others.
+
+#### Related
+
+- Redaction and the eye
+
+## ADR-0004: Flashy grows into the hub's front end
+{: #adr-0004 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `flashy`</span>
+
+#### Context
+
+The hub needs a front end people install on their phones. Flashy is already an installed PWA on Cloudflare Pages
+behind Access, with no backend. Other options were Hermes on WhatsApp, the Backstage portal, the wardens console or
+a new app.
+
+#### Decision
+
+Flashy grows into the hub's front end: Keycloak sign-in, a workspace switcher, Ask (through a Pages Function and the
+homelab's Cloudflare tunnel), timeline, family view, entity pages and the health and planning trackers, while its
+flashcards keep working offline. Hermes stays an optional channel for insights.
+
+#### Considered options
+
+1. **Grow flashy** (chosen by the owner): one installed app.
+2. **A new hub PWA with flashy as a module**: cleaner separation, a second app to maintain.
+3. **Hermes on WhatsApp**: already the personal assistant, but no screens for timelines, graphs or redaction.
+4. **Backstage portal chat or the wardens console**: operations tools, not family apps.
+
+#### Consequences
+
+- Good: one app on the phone for study and for the hub.
+- Bad: flashy changes from a single-user, backend-free app to a multi-user client of the homelab; answers need the
+  homelab online.
+
+#### Related
+
+- Flashy as the hub
+
+## ADR-0005: Services in Python with FastAPI and uv
+{: #adr-0005 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`</span>
+
+#### Context
+
+The hub's services (API, collector, connectors, the personal-data MCP server, the assistant, redaction) need one
+language. The platform's services (homelab-services, job-hunter-agent, platform-wardens) are Python; the RAG code,
+FastMCP and Presidio are Python; flashy and expense-tracker are TypeScript.
+
+#### Decision
+
+The hub's services are Python 3.12 with FastAPI, managed with uv, tested with pytest and linted with ruff; the MCP
+server uses FastMCP. The UI stays in flashy (TypeScript).
+
+#### Considered options
+
+1. **Python, FastAPI, uv** (chosen): one language with the RAG engine, FastMCP and Presidio.
+2. **TypeScript with Hono**: one language with flashy, but Presidio and FastMCP would need a Python sidecar.
+
+#### Consequences
+
+- Good: shares tooling, images and CI patterns with homelab-services and job-hunter.
+- Bad: the contract's types are written twice (Python and TypeScript); the JSON schema is the source for both.
+
+#### Related
+
+- Personal store and collector
+
+## ADR-0006: Each source app becomes multi-tenant
+{: #adr-0006 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `expense-tracker`, `taskboard`, `job-hunter-agent`, `[removed]-learning-app`</span>
+
+#### Context
+
+Other families will use the hub. Their expenses, tasks, job searches and children's learning have to come from
+somewhere, and expense-tracker, taskboard and [removed]-learning-app are built for one user (job-hunter already has
+accounts per Keycloak subject).
+
+#### Decision
+
+Each source app becomes multi-tenant: users and workspaces signed in with the hub's Keycloak, every record carrying
+its owner and workspace, and an export that names the hub user and workspace. The hub stays a reader (homelab-gitops
+ADR 0035: one writer per entity). expense-tracker reads each user's bank alerts from their own Gmail.
+
+#### Considered options
+
+1. **Each app multi-tenant** (chosen by the owner): every family uses the same apps.
+2. **Trackers inside the hub**: one multi-tenant code base, but duplicates the apps the owner already uses.
+3. **Mail, calendar and chat only for others**: least work, thinner answers.
+
+#### Consequences
+
+- Good: families use full apps, not only a chat over their data.
+- Bad: four apps each need tenancy, sign-in and tests; their own plans grow.
+
+#### Related
+
+- Every source app serves every family
+
+## ADR-0007: Flashy is public with Keycloak as the only gate
+{: #adr-0007 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `flashy`, `infra-local`</span>
+
+#### Context
+
+Flashy sits behind Cloudflare Access for admins only. Invited families need to reach it, and Access's free plan
+allows 50 users.
+
+#### Decision
+
+Cloudflare Access comes off flashy's site. The app shell and the flashcards load for anyone; sign-in is Keycloak
+(Google, invite-only), and every `/api` call needs a valid Keycloak token. The hub API's tunnel hostname keeps Access
+with a service token held by flashy's Pages Functions, so only flashy can reach the homelab.
+
+#### Considered options
+
+1. **Public site, Keycloak only** (chosen by the owner): no user cap, one sign-in.
+2. **Access with Google plus Keycloak**: two locks, but at most 50 free users.
+3. **Access only**: no app-level roles or workspaces.
+
+#### Consequences
+
+- Good: no cap on families; one sign-in.
+- Bad: the site and its flashcards are public; the API's token check is the only gate, so it is tested on every route.
+
+#### Related
+
+- Flashy as the hub
+
+## ADR-0008: Personal data backups stay on the homelab
+{: #adr-0008 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `homelab-gitops`</span>
+
+#### Context
+
+personal-db holds several families' finances, health, mail and chats. The platform's Velero backups go to Azure
+storage.
+
+#### Decision
+
+personal-db's backups stay on the homelab: a nightly `pg_dump` to a homelab disk other than the database's, 14
+nightly copies, and personal-db excluded from the Velero backups that go to Azure. Qdrant is rebuilt by re-ingest.
+
+#### Considered options
+
+1. **Homelab only** (chosen by the owner): no copy of personal data leaves the house.
+2. **Encrypted copy to Azure**: survives a house loss, but a copy leaves the homelab.
+3. **No backup, re-ingest**: loses manual entries, lab reports and corrections.
+
+#### Consequences
+
+- Good: no personal data in any cloud, encrypted or not.
+- Bad: a fire, theft or loss of both disks loses the data that can't be re-ingested; users are told so in the data
+  policy.
+
+#### Related
+
+- Personal store and collector
+
+## ADR-0009: expense-tracker and [removed]-learning-app keep their data in Cloudflare D1
+{: #adr-0009 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `expense-tracker`, `[removed]-learning-app`</span>
+
+#### Context
+
+expense-tracker and [removed]-learning-app store their data in Cloudflare D1. Once they serve several families (ADR
+0006), other families' spending and children's progress sit in a cloud, while the hub itself keeps everything on the
+homelab (ADR 0001, ADR 0008).
+
+#### Decision
+
+Both apps keep their data in Cloudflare D1. The hub pulls from them and stays homelab-only. The data policy tells
+every user which data is in Cloudflare.
+
+#### Considered options
+
+1. **Keep them on Cloudflare** (chosen by the owner): no migration, the apps stay available when the homelab is down.
+2. **Move both databases to the homelab**: one rule for all personal data, but a rewrite of both back ends.
+3. **Homelab instances for other families, D1 for the owner**: two deployments of each app to run.
+
+#### Consequences
+
+- Good: no rework of two apps; they keep working offline from the homelab.
+- Bad: "personal data stays on the homelab" is true for the hub, not for these two apps; Cloudflare holds families'
+  financial and children's data, with its own backups and access controls.
+
+#### Related
+
+- Every source app serves every family
+- Refines [ADR 0006](#adr-0006)
+
+## ADR-0010: The hub is the only Gmail reader and feeds expense-tracker
+{: #adr-0010 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `expense-tracker`</span>
+
+#### Context
+
+ADR 0006 had expense-tracker read each user's bank alerts from their own Gmail, and the hub also reads each user's
+Gmail. That is two Google consents per user, two sets of tokens and two verification efforts for Gmail's restricted
+scope.
+
+#### Decision
+
+The hub is the only Gmail reader. Each user connects Gmail once, to the hub; the hub turns mail into records and
+posts bank alert mails to expense-tracker's ingest API (the contract Hermes uses today), per user. expense-tracker
+stays the only writer of transactions. This replaces the Gmail sentence of ADR 0006; the rest of ADR 0006 stands.
+
+#### Considered options
+
+1. **Hub reads, feeds expense-tracker** (chosen): one consent, one token, one verification.
+2. **Each app reads Gmail itself**: independent apps, double consent and verification.
+3. **Only expense-tracker reads Gmail**: the hub gets no raw mail, against the owner's v1 scope.
+
+#### Consequences
+
+- Good: one Google app to publish and verify; tokens in one place (OpenBao).
+- Bad: expense-tracker depends on the hub for ingestion once Hermes is retired from that job; until the hub's Gmail
+  connector exists, Hermes keeps feeding the owner's transactions.
+
+#### Related
+
+- Connectors for mail, chat and work data
+- Amends [ADR 0006](#adr-0006)
+
+## ADR-0011: Personal data is isolated from the platform by its own realm, Qdrant and databases
+{: #adr-0011 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `personal-hub`, `infra-local`, `homelab-gitops`, `platform-wardens`</span>
+
+#### Context
+
+The hub runs on the platform that also runs the operations tools and the wardens agents. Checked on 2026-12-09:
+every platform client (Argo CD, Grafana, OpenBao, Velero, the portal, the wardens console) is in Keycloak's `homelab`
+realm; Qdrant in the `ai` cluster has one API key; the plan had the systems graph in personal-db.
+
+#### Decision
+
+- **Identity:** hub users (the owner's family and other families) are in a Keycloak realm of their own, with clients
+  for the hub, flashy and the source apps. No hub user exists in the `homelab` realm because of the hub.
+- **Vectors:** the `personal` space is a second Qdrant instance with its own volume, key and network policy. The
+  RAG engine (code and services) is still one (ADR 0001).
+- **Graph:** the shared systems graph lives in its own database behind its own service; personal records link to it
+  by id. Nothing in the `wardens` cluster has a network path to personal-db or the personal Qdrant.
+- **Tokens:** users' Google tokens, calendar links and WhatsApp sessions are in OpenBao, not in personal-db.
+- **Telemetry and cache:** no personal text in traces, logs or metrics; `personal` queries are never cached.
+
+#### Considered options
+
+1. **Separate realm, Qdrant instance, graph database and token store** (chosen): isolation that doesn't depend on
+   every filter being right.
+2. **Shared realm and Qdrant with filters and per-collection keys**: less to run, but one mistake in a group
+   mapping or a filter crosses the boundary.
+
+#### Consequences
+
+- Good: an outside user can't even attempt a platform sign-in; an agent can't reach personal data by network.
+- Bad: one more Qdrant, one more realm and one more small service to run and monitor; the owner has two identities
+  (platform and hub) unless the realms are brokered.
+
+#### Related
+
+- Accounts, family workspaces and consent
+- Refines [ADR 0001](#adr-0001)
+
+## ADR-0012: Entities resolve by exact keys, and what is one thing is decided per reader
+{: #adr-0012 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-10 · `personal-hub`</span>
+
+#### Context
+
+ADR 0002 put the knowledge graph in personal-db under the records' row-level security and said that two Persons
+from different users' private data are never merged automatically. Building it from the structured records
+(phase 45) needed the rule spelled out, because a shared graph leaks in ways a table of records does not:
+
+- A shared node says something exists. If "Kiran" is one row for the whole workspace, a member who cannot read any
+  record about Kiran can still learn that someone can, from a count, an alias or a path through that row.
+- A merge is a statement. "This phone number and that email are one person" may be known only from one member's
+  private record; if the merge rewrites rows, everyone sees its effect and it cannot be undone when the record goes.
+- Names are not identities. Two members' "Rahul" are usually two people; "Sample Movers" and "Sample Movers Pvt
+  Ltd" are usually one company.
+
+#### Decision
+
+- **An entity row is a key, and holds no personal value.** Its id is a hash of the workspace, the kind and one
+  exact key (a member's hub id, an email, a phone number, a domain, an account number, a URL, a source's own id, or
+  a normalised name). Names, addresses and labels live only in rows that belong to a record (`mentions`,
+  `entity_aliases`, `edges`), which carry that record's owner and visibility and are read under the same rule as
+  the record. An entity row is visible only through a visible mention.
+- **Resolution is deterministic and exact.** A ref's strongest key picks its row. People and accounts are never
+  matched by name: a name alone gives a key inside one owner's records of one source. Organisations, places,
+  projects and the other kinds do match by normalised name (case, accents, punctuation and an organisation's legal
+  form dropped), with confidence 0.8.
+- **A merge is a row, never a rewrite.** When one record gives two keys for the same thing, `entity_merges` records
+  "these two rows are one", with that record's owner and visibility, counted from the aliases that assert it.
+  Nothing is rewritten: when the last asserting record goes, the merge goes.
+- **What is one thing is decided per reader, at read time.** The tools close over the merges the reader can read.
+  A merge only an unreadable record asserts does not exist for that reader, so two Persons are never merged across
+  members' private records: each sees the union only of what they can read.
+- **The collector's role builds the graph.** It already reads every record to deliver it; the builder runs in its
+  process as the outbox's `graph` sink. No role bypasses row-level security, and the collector gets DELETE only on
+  the derived graph tables, never on records.
+- **Forgetting does not wait for a sink.** A trigger on the records table removes a deleted record's graph rows in
+  the same transaction; the outbox's delete is then a no-op.
+- **A handle, not an id, leaves the server.** Tools and the API name an entity by its row id sealed for one user
+  and one sign-in session.
+
+#### Considered options
+
+1. **Exact keys, merges as rows, clusters per reader** (chosen): nothing a reader sees depends on a record they
+   cannot read; every merge is reversible by deleting a row.
+2. **One canonical row per thing, merged on write**: simple reads and one row per company, but a merge from a
+   private record changes what everyone sees, undoing it needs a history, and forget has to split rows.
+3. **A graph per member**: no shared rows at all, but a family's shared records would be linked once per member
+   and never meet each other's.
+4. **Fuzzy matching (embeddings, an LLM check) now**: finds more duplicates; wrong merges of people are the costly
+   mistake, and it needs the text pipeline. Left to phase 85, which adds rows with `extracted_by = 'llm'` and a
+   confidence to the same tables.
+5. **A dedicated `personal_hub_graph` role**: a narrower writer, but it would need the collector's read of every
+   record anyway and a second connection in the same process; nothing would be better protected.
+
+#### Consequences
+
+- Good: the inference tests hold by construction: with and without unreadable records every tool answer is the
+  same, byte for byte.
+- Good: forget and tombstones remove a record's part of the graph exactly, and a rebuild from the records gives
+  the same rows as the incremental build.
+- Bad: reads do more work: the merge closure and the name vote run per call. Bounded (4 links, 50 per row) and
+  measured in `scripts/bench_graph.py`.
+- Bad: the same person under a name only (no email, phone or id) in two apps stays two entities until something
+  gives a key, or phase 85 proposes a merge.
+- Bad: the visibility rule exists twice: `hub.can_read` per row for the records, and a set-based form of it for
+  the graph tables (one lookup per statement). A test compares them for every reader and row.
+
+#### Related
+
+- The knowledge graph
+- [ADR 0002: the knowledge graph is a property graph in Postgres](#adr-0002)
+- Knowledge graph from app data
+- Knowledge graph from text
+
+{% endraw %}
+<!-- adr:end -->
+
+{% include project-nav.html %}

@@ -1,0 +1,37 @@
+# Personal Assistant: revealing one masked value, with the passkey step-up.
+# Belongs to the Security and Privacy post of the "Personal Assistant" project playbook
+# (_posts/projects/personal-assistant/2026-12-11-06-security-and-privacy.md). Made with the cloudutsuk-flow-anim skill.
+# Mode "stepup" shows a sign-in that isn't recent or strong enough: Keycloak asks for the passkey first.
+title: Revealing one value, with a passkey step-up when needed
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 400]
+modes:
+  - {id: recent, label: "Passkey used recently"}
+  - {id: stepup, label: "Simulate a sign-in that needs a step-up"}
+nodes:
+  - {id: eye, label: "Tap the eye", sub: "masked pill", x: 95, y: 110, w: 150, h: 56, shape: terminal, color: blue, icon: phone, icon_pos: corner}
+  - {id: api, label: "POST /v1/reveal", sub: "field tokens", x: 330, y: 110, w: 170, h: 56, color: violet, icon: api, icon_pos: corner}
+  - {id: gate, label: "Recent\npasskey?", x: 560, y: 110, w: 130, h: 84, shape: diamond}
+  - {id: kc, label: "Keycloak", sub: "passkey prompt", x: 560, y: 300, w: 150, h: 56, color: rose, icon: key, icon_pos: corner}
+  - {id: read, label: "Read again", sub: "as the user, RLS", x: 790, y: 110, w: 150, h: 56, shape: cylinder, color: amber, icon: database, icon_pos: corner}
+  - {id: audit, label: "Audit event", sub: "no value", x: 790, y: 300, w: 150, h: 56, color: green, icon: file, icon_pos: corner}
+  - {id: show, label: "Value shown", sub: "hides after 30 s", x: 330, y: 300, w: 160, h: 56, shape: terminal, color: blue, icon: clock, icon_pos: corner}
+edges:
+  - {id: e_a, from: eye, to: api, kind: request}
+  - {id: a_g, from: api, to: gate}
+  - {id: g_r, from: gate, to: read, label: "yes"}
+  - {id: g_k, from: gate, to: kc, label: "401 step_up_required", tone: warn}
+  - {id: k_a, from: kc, to: api, points: [[520, 272], [520, 210], [330, 210], [330, 138]], kind: control}
+  - {id: r_u, from: read, to: audit}
+  - {id: u_s, from: audit, to: show, points: [[715, 330], [715, 370], [330, 370], [330, 328]]}
+steps:
+  - {title: "Tap the eye", text: "A masked pill holds a field token: opaque, for one field of one record, one user and one sign-in session, for 15 minutes. It holds no value.", lights: [eye]}
+  - {title: "Ask the hub", text: "flashy sends the token to the reveal route with the bearer access token. At most 20 tokens per call.", edges: [e_a]}
+  - {title: "Strong and recent?", text: "The hub checks the token's acr and auth_time: a passkey sign-in within the window (5 minutes by default).", edges: [a_g]}
+  - {title: "Step-up needed", text: "The hub answers 401 step_up_required with what to ask for. flashy goes to Keycloak, which asks for the passkey, then comes back to the same screen.", edges: [g_k], when: stepup}
+  - {title: "Back with a fresh token", text: "The new access token carries the stronger acr and a fresh auth_time; flashy repeats the reveal for the eyes that were tapped.", edges: [k_a], when: stepup}
+  - {title: "Checked again", text: "This time the token's acr and auth_time pass the check.", edges: [a_g], when: stepup}
+  - {title: "Read it again", text: "The value is read again under row-level security through the tool's own query. A record that was deleted or is no longer visible reveals nothing.", edges: [g_r]}
+  - {title: "Audit, never the value", text: "One audit event per value: who, which record and field, the class. Never the value itself. At most 30 values per user per minute.", edges: [r_u]}
+  - {title: "Shown, then hidden", text: "The value lives only in the screen's state and hides again after 30 seconds, in the background, or when the screen changes.", edges: [u_s]}

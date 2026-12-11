@@ -1,0 +1,43 @@
+# Personal Assistant: one run of one source in the collector.
+# Belongs to the Data and Integration post of the "Personal Assistant" project playbook
+# (_posts/projects/personal-assistant/2026-12-11-07-data-and-integration.md). Made with the cloudutsuk-flow-anim skill.
+# Mode "fail" shows a page that fails the contract: the source stops and the cursor stays at the last good page.
+title: One collector run of one source, from consent to the outbox
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 430]
+lanes:
+  - {label: "Ask the app", x: 8, y: 8, w: 984, h: 196}
+  - {label: "Write and hand on", x: 8, y: 220, w: 984, h: 202}
+modes:
+  - {id: ok, label: "A good page"}
+  - {id: fail, label: "Simulate a page that fails the contract"}
+nodes:
+  - {id: run, label: "Sync run", sub: "one source", x: 95, y: 110, w: 150, h: 56, shape: terminal, color: blue, icon: clock, icon_pos: corner}
+  - {id: consent, label: "Consent?", x: 280, y: 110, w: 120, h: 80, shape: diamond}
+  - {id: fetch, label: "Fetch a page", sub: "since=cursor", x: 470, y: 110, w: 150, h: 56, color: violet, icon: api, icon_pos: corner}
+  - {id: check, label: "Contract\nvalid?", x: 680, y: 110, w: 130, h: 84, shape: diamond}
+  - {id: stop, label: "Source stops", sub: "cursor stays", x: 880, y: 110, w: 150, h: 56, color: red, tone: fail, icon: cross, icon_pos: corner}
+  - {id: owner, label: "Own\nrecords?", x: 680, y: 320, w: 130, h: 84, shape: diamond}
+  - {id: write, label: "One transaction", sub: "rows + cursor", x: 470, y: 320, w: 170, h: 56, shape: cylinder, color: amber, icon: database, icon_pos: corner}
+  - {id: sinks, label: "Sinks", sub: "graph, vectors", x: 270, y: 320, w: 150, h: 56, color: violet, icon: gear, icon_pos: corner}
+  - {id: done, label: "Result", sub: "counts only", x: 95, y: 320, w: 130, h: 56, shape: terminal, color: green, icon: check, icon_pos: corner}
+edges:
+  - {id: r_c, from: run, to: consent}
+  - {id: c_f, from: consent, to: fetch, label: "yes"}
+  - {id: f_k, from: fetch, to: check}
+  - {id: k_s, from: check, to: stop, label: "no", tone: fail}
+  - {id: k_o, from: check, to: owner, label: "yes"}
+  - {id: o_w, from: owner, to: write, label: "yes", exit: left, enter: right}
+  - {id: w_s, from: write, to: sinks, exit: left, enter: right}
+  - {id: s_d, from: sinks, to: done, exit: left, enter: right}
+steps:
+  - {title: "A run starts", text: "Every six hours, or from a person's sync-now request, the collector takes one source: one member's connection to one app.", lights: [run]}
+  - {title: "Consent first", text: "Without the member's active collect consent for this app, the source is skipped and the app is never called.", edges: [r_c]}
+  - {title: "Fetch from the cursor", text: "It asks for the page after its cursor, with a timeout; 5xx and 429 are retried with a doubling wait, and redirects are never followed.", edges: [c_f]}
+  - {title: "Check the contract", text: "Every page goes through the contract's validator. Warnings are counted; one error rejects the whole page.", edges: [f_k]}
+  - {title: "Page rejected", text: "The source stops with the reason contract-errors. The cursor stays at the last good page, so the next run asks again and nothing is skipped.", edges: [k_s], when: fail}
+  - {title: "Whose records", text: "Every record must name this source's workspace, member and app. One that doesn't rejects the page, so a tombstone can't delete someone else's row.", edges: [k_o], when: ok}
+  - {title: "Write once", text: "Rows, outbox entries and the cursor are one transaction. An older version never replaces a newer one; a repeat run writes nothing.", edges: [o_w], when: ok}
+  - {title: "Hand on", text: "After the commit, the graph and embedding sinks get the changed keys. A sink that fails keeps them in the outbox for the next run.", edges: [w_s], when: ok}
+  - {title: "Counts, not values", text: "The run ends as one audit event and one log line: counts per entity, a status and a reason code. No record value, workspace or member name.", edges: [s_d], when: ok}

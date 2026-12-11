@@ -1,0 +1,80 @@
+# Lessons learned while building Personal Assistant: one entry per problem that cost real time or would bite again.
+# Written as each problem is solved; rendered by _includes/project-lessons-log.html on the Lessons Learned post.
+# Public: no IDs, tokens, emails, private repo links or real family names; only the demo family appears
+# (check with .claude/skills/cloudutsuk-project/scripts/lessons.py personal-assistant).
+#
+# Fields: id (L + 3 digits, never reused), date, step (where in the build), title (the lesson as one
+# sentence), tags, symptom (what was seen), cause (why), fix (what changed), lesson (what to do next
+# time), adrs (optional, related ADR ids).
+lessons:
+  - id: L001
+    date: 2026-12-10
+    step: "Phase 75, step 032: masking in the assistant's answers"
+    title: "When the model only sees placeholders, the prompt has to say the placeholder is the value, or answers turn into 'the amount is hidden'"
+    tags: [redaction, llm, prompt, evaluation]
+    symptom: "With masking on, the tuned golden set scored 37 of 46 right after the reveal, and 17 answers read poorly: a hidden merchant or person was written around with a public field ('a task due 15 November', 'at a hidden company'), or the answer just said the value was hidden."
+    cause: "The first prompt rule only said to copy a placeholder whole. The model treated a placeholder as a gap to explain rather than as the value itself, and some tools returned rows where the only unmasked field was a date, so that's what it described."
+    fix: "The rule was rewritten: a placeholder is the value, with two examples; never describe it, stand in for it, compare it or add it up. A hidden amount comes back under the name the prompt tells the model to copy, an answer that says a value is 'hidden' is sent back once, placeholders work as filters, and `find` names each record. Two rounds took it to 43 of 46 right with 3 reading poorly."
+    lesson: "Score masked runs on two things: right after the reveal, and whether the answer still reads well to the person on the screen. The second one catches regressions the first one never sees."
+    adrs: ["0003"]
+
+  - id: L002
+    date: 2026-12-10
+    step: "Phase 60, step 061: multi-hop answers over the graph"
+    title: "Questions that go through one thing to reach another need tools shaped like the hop, not a better prompt"
+    tags: [knowledge-graph, mcp, evaluation, llm]
+    symptom: "The nine new held-out multi-hop questions, asked once, scored 5 of 9 with masking off and 2 of 9 with masking on, while the original held-out set stayed at 12 of 12. In the tuned transcripts the model searched a meeting's title as an entity until it ran out of rounds, counted distinct people from rows of `neighbors`, and gave up when the thing in the middle of a walk was a placeholder."
+    cause: "There was no way from a meeting to its tasks or from a job title to its company, `neighbors` returns links and not distinct things, and with masking on a hidden middle step got a different placeholder in each result, so the model couldn't carry it to the next call."
+    fix: "New tools and filters shaped like the hops: `tasks(from_meeting=)`, `saved_jobs(title=)` and `mentioned_with` with totals per kind; an empty `neighbors` lists the relations it has; one placeholder per graph thing within a question, accepted as a filter. Eleven tuned questions were added and worked on from their transcripts only. Held-out multi-hop went to 7 of 9 (masking off) and 8 of 9 (masking on); the tuned set to 57 of 57 and 55 of 57."
+    lesson: "When a class of question fails, read the tuned transcripts for the missing hop and build the tool that takes it. Keep a held-out set that nobody tunes on and report only its counts, so the improvement is real and not overfitting."
+    adrs: ["0002", "0012"]
+
+  - id: L003
+    date: 2026-12-10
+    step: "Phase 40, steps 015 and 017: the app exports"
+    title: "A test that uses a real entity name as its 'entity without a schema' breaks the day that schema arrives"
+    tags: [testing, contract, postgres]
+    symptom: "Adding the `note`, `contact` and `lesson` schemas to the record contract made two collector database tests fail: they expected `unknown-entity` warnings that no longer came."
+    cause: "The database tests' made-up records used `note` as the example of an entity with no schema, because none existed yet. Once the taskboard export needed notes, the contract gained a `note` schema and the assumption in the fixtures stopped being true."
+    fix: "The fixtures now say what they are (a `note`, with its title) and the database assertions expect no warning. The 'entity without a schema' case is still tested in the contract's and the collector's unit tests, with `goal`: an entity the planning tracker will give a schema later, so the same trap is waiting there."
+    lesson: "When a test needs 'something that doesn't exist yet', name it so it never will. Using a real but unbuilt entity plants a failure in the future."
+
+  - id: L004
+    date: 2026-12-10
+    step: "Phase 40, step 017: the learning app's export"
+    title: "A SQL splitter that cuts on every semicolon breaks the first trigger you add"
+    tags: [cloudflare-d1, sqlite, deploy]
+    symptom: "The learning app's deploy applies its schema to Cloudflare D1 one statement per API call. The new `hub_changes` triggers, which the export needs to send tombstones, would have been cut into pieces at the semicolons inside their `BEGIN … END` bodies."
+    cause: "The deploy script split the schema on every `;` after dropping comments. That was fine for tables and indexes, but a trigger's body holds statements of its own."
+    fix: "The splitter moved into its own module, keeps a `CREATE TRIGGER` together until the `;` after its `END`, and fails on a trigger without one. A test applies the split schema twice on SQLite, so the idempotent setup is checked with the triggers in it."
+    lesson: "If a deploy feeds a database one statement at a time, test the splitter with every statement kind the schema will grow into, and run the whole schema twice in CI."
+
+  - id: L005
+    date: 2026-12-11
+    step: "Phase 40, step 015: the job-hunter export"
+    title: "Two branches that each add a migration on the same day can pick the same timestamp prefix"
+    tags: [supabase, migrations, git]
+    symptom: "Merging main into the export branch brought in another change's migration with exactly the same timestamp prefix as the export's `hub_deletions` migration."
+    cause: "Both migrations were named by hand with the day at midnight. Supabase takes the timestamp prefix of the file name as the migration's version, so two files with one prefix are one version to it."
+    fix: "The export's migration was renamed to a later timestamp in the merge, before the pull request was merged, so the two apply in a fixed order."
+    lesson: "Name migrations with the real time (or the tool's own `migration new`), and after merging main into a branch, list the migrations folder for duplicate prefixes before pushing."
+
+  - id: L006
+    date: 2026-12-11
+    step: "Phase 70, step 029: timeline and family view"
+    title: "Cursor paging is only stable if the sort order is total"
+    tags: [api, testing, postgres, pagination]
+    symptom: "The API test that pages the timeline seven items at a time and compares it with one 200-item request failed once in CI with the same items in a different order, then passed on the re-run."
+    cause: "Records that share the same time can come back in either order unless the query breaks the tie on something unique. The demo family has such ties, and which order Postgres picked could differ between the two requests."
+    fix: "Not fixed yet (2026-12-11): it's recorded as a follow-up. The fix is to order both the page query and the full query by time and then the record key, the same pair the cursor already encodes, and to keep the test strict."
+    lesson: "Whenever a cursor encodes `(time, key)`, the ORDER BY must be exactly that pair. A flaky ordering test is a real bug in the API, not in the test."
+
+  - id: L007
+    date: 2026-12-11
+    step: "Plan upkeep in epic/, every phase"
+    title: "A plan helper that writes front matter must quote values, or a colon turns a sentence into a mapping"
+    tags: [tooling, yaml, planning]
+    symptom: "Setting a phase's 'what is left' through the plan helper with a value such as `Deploy: then test #2` wrote back `{'Deploy': 'then test'}`: the text after `#` was gone and the rest had become a dictionary."
+    cause: "The helper reads each `key=value` as YAML before writing it, so `: ` starts a mapping and ` #` starts a comment."
+    fix: "Until the helper is fixed, values with a colon or a hash are written by editing the front matter directly and checked with the helper's own `check`. Recorded as a follow-up for the helper."
+    lesson: "Anything that writes YAML from free text should quote it as a string. When a status line looks oddly short, read the file, not the tool's success message."
