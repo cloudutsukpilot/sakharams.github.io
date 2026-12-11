@@ -15,3 +15,4 @@ adrs:
   - {id: "0011", title: "Personal data is isolated from the platform by its own realm, Qdrant and databases", status: accepted, date: 2026-12-09, anchor: adr-0011, repos: [personal-hub, infra-local, homelab-gitops, platform-wardens]}
   - {id: "0012", title: "Entities resolve by exact keys, and what is one thing is decided per reader", status: accepted, date: 2026-12-10, anchor: adr-0012, repos: [personal-hub]}
   - {id: "0013", title: "Calendars come through the hub's own Google app and a copy of the Outlook link", status: accepted, date: 2026-12-11, anchor: adr-0013, repos: [personal-hub, infra-local, infra-openbao, homelab-gitops]}
+  - {id: "0014", title: "The personal Qdrant keeps its index on a volume inside the ai node, rebuilt by re-ingest", status: accepted, date: 2026-12-11, anchor: adr-0014, repos: [personal-hub, apps-personal-hub, infra-local]}

@@ -575,6 +575,57 @@ of 100 users.
 - Calendars from Hermes (task 016)
 - [ADR 0011: personal data is isolated from the platform](#adr-0011)
 
+## ADR-0014: The personal Qdrant keeps its index on a volume inside the ai node, rebuilt by re-ingest
+{: #adr-0014 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-11 · `personal-hub`, `apps-personal-hub`, `infra-local`</span>
+
+#### Context
+
+ADR 0011 gives the `personal` space a Qdrant instance of its own (own volume, key and network policy). The
+first-deploy runbook (decision D2, option A) planned a host folder for it, mounted into the `ai` cluster's node in
+the same change as personal-db's folder. Adding a host mount changes the cluster's k3d config, which recreates `ai`
+(LiteLLM, ai-db, Qdrant, Phoenix, redis and the RAG services go down until Argo CD brings them back).
+
+On 2026-12-11 personal-db's folder was ready (infra-local #288), but the personal Qdrant had no manifest and no host
+path yet. Leaving it out means a second recreation of `ai` later, if its data needs a host folder.
+
+ADR 0008 already says Qdrant is not backed up: it is rebuilt by re-ingest from personal-db, the source of truth.
+
+#### Decision
+
+The personal Qdrant stays a separate instance, as ADR 0011 decided. Its storage is a `local-path` volume inside the
+`ai` node, not a host folder:
+
+- No mount in the `ai` cluster's k3d config for it, so no recreation of `ai` is needed when it is added.
+- When `ai` is recreated, the personal index is empty; a full re-index of the `personal` space from personal-db
+  rebuilds it. Until that run, personal questions find nothing.
+- personal-db keeps its host folder (`/srv/homelab/pg/personal-db`): its data can't be collected again.
+
+#### Considered options
+
+1. **Own Qdrant on a volume inside the node** (chosen): keeps ADR 0011's isolation, needs no host folder and no
+   second recreation; costs a re-index after each recreation of `ai`.
+2. **Own Qdrant on a host folder, mounted in the same change as personal-db**: survives a recreation, but the
+   instance isn't defined yet, so it would delay personal-db or cost a second recreation.
+3. **The platform's Qdrant, with a collection and a collection-scoped key for `personal`**: nothing new to run, but
+   it reverses ADR 0011 (which rejected shared Qdrant with keys): one misconfigured key or filter mixes personal
+   vectors with the platform's, and the network policy can't separate them.
+
+#### Consequences
+
+- Good: one planned outage of `ai` (for personal-db only); ADR 0011 holds unchanged.
+- Good: the index holds nothing that isn't in personal-db, so losing it loses no data.
+- Bad: after any recreation of `ai`, personal answers stop until a full re-index runs; the runbook's checks after a
+  recreation include starting it.
+- Bad: re-index time grows with the data; if it gets long, revisit option 2 at the next planned recreation of `ai`.
+
+#### Related
+
+- [0008](#adr-0008): Qdrant is rebuilt by re-ingest.
+- [0011](#adr-0011): the separate personal Qdrant.
+- Runbook first-deploy.md, decision D2.
+
 {% endraw %}
 <!-- adr:end -->
 
