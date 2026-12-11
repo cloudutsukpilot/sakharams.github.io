@@ -1,0 +1,70 @@
+# RAG Platform: CI/CD and Release Management, "Build automation"
+# (_posts/projects/rag-platform/2026-12-11-12-cicd-and-release-management.md). A service's workflow, today and after the app move.
+title: From a pull request to a running rag-api pod
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 330]
+
+nodes:
+  - {id: PR, label: "Pull request", x: 90, y: 80, w: 160, h: 50, shape: terminal, icon: git, color: slate}
+  - {id: DEP, label: "uv cache", sub: "via Nexus", x: 280, y: 80, w: 150, h: 56, icon: package, color: orange}
+  - {id: TST, label: "Test", sub: "Ruff, pytest", x: 470, y: 80, w: 150, h: 56, icon: check, color: green}
+  - {id: BLD, label: "Build image", sub: "BuildKit amd64", x: 665, y: 80, w: 160, h: 56, icon: container, color: violet}
+  - {id: GATE, label: "Image gate", sub: "SAST, Trivy", x: 880, y: 80, w: 160, h: 56, icon: shield, color: rose}
+  - {id: STOP, label: "Nothing pushed", x: 880, y: 250, w: 160, h: 44, shape: terminal, tone: ok}
+  - {id: ZOT, label: "Zot", sub: "push, sign", x: 665, y: 250, w: 150, h: 60, shape: cylinder, icon: package, color: amber}
+  - {id: GIT, label: "Apps repo", sub: "digest", x: 470, y: 250, w: 150, h: 56, icon: git, color: slate}
+  - {id: ARGO, label: "Argo CD", sub: "sync", x: 280, y: 250, w: 150, h: 56, icon: rocket, color: orange}
+  - {id: AI, label: "ai cluster", sub: "Kyverno", x: 90, y: 250, w: 150, h: 56, icon: cluster, color: violet}
+
+edges:
+  - {id: E1, from: PR, to: DEP}
+  - {id: E2, from: DEP, to: TST}
+  - {id: E3, from: TST, to: BLD}
+  - {id: E4, from: BLD, to: GATE}
+  - {id: E5, from: GATE, to: STOP}
+  - {id: E6, from: GATE, to: ZOT, points: [[830, 108], [830, 165], [665, 165], [665, 220]]}
+  - {id: E7, from: ZOT, to: GIT, exit: left, enter: right}
+  - {id: E8, from: GIT, to: ARGO, exit: left, enter: right}
+  - {id: E9, from: ARGO, to: AI, exit: left, enter: right}
+
+modes:
+  - {id: pr, label: "A pull request (today)"}
+  - {id: main, label: "Simulate a main build after the app move"}
+
+steps:
+  - lights: [PR]
+    title: A change
+    text: A pull request touches a service, the shared pyproject, uv.lock or the workflow. rag-api also runs on rag-ingest changes.
+  - edges: [E1]
+    title: Packages through Nexus
+    text: A signed-in job fills the uv cache from uv.lock through the Nexus proxy; nothing reaches PyPI directly.
+  - edges: [E2]
+    title: Lint and tests offline
+    text: On the homelab runners, Ruff and pytest run from the cache with no network and no id-token.
+  - edges: [E3]
+    title: Build the image
+    text: The shared build workflow builds on the homelab PC's amd64 BuildKit, with the Nexus account as BuildKit secrets.
+  - edges: [E4]
+    title: Gate the image
+    text: SAST and dependency scans on the service's path, and Trivy on the image; a fixed HIGH or CRITICAL blocks.
+  - edges: [E5]
+    when: pr
+    title: Nothing pushed
+    text: A pull request builds and gates only. Until the app move, a manual run from main may push a tag but commits nowhere.
+  - edges: [E6]
+    when: main
+    title: Push and sign
+    text: platform/rag-api goes to Zot under its commit and is signed with Cosign.
+  - edges: [E7]
+    when: main
+    title: Promote the digest
+    text: The digest is committed to the project's apps repository. CI never deploys to the homelab itself.
+  - edges: [E8]
+    when: main
+    title: Argo CD pulls
+    text: Argo CD in the platform cluster sees the commit and syncs the app.
+  - edges: [E9]
+    when: main
+    title: Admitted by digest
+    text: Kyverno admits the pod only with a pinned digest, a restricted security context and a memory limit.

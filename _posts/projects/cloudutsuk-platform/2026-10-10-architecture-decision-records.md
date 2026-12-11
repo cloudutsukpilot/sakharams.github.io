@@ -502,6 +502,18 @@ a cache that returns earlier answers to semantically equal questions.
 - Redis with RedisVL `SemanticCache`: a hit needs cosine similarity of at least 0.92; TTL 24 hours;
   the key includes the index version, so a re-index invalidates stale answers.
 - Both run in the `ai` cluster and are rebuildable (re-ingest, cold cache), so neither is backed up.
+- Amended (2026-12-09, [ADR 0143](#adr-0143)): one
+  collection per space; the `personal` space is in a Qdrant instance of its own and is never cached, so the
+  semantic cache serves the `ops` space only.
+- Amended (2026-12-11, [ADR 0144](#adr-0144)
+  amendment): `rag-api` implements the cache itself with redis-py on Redis 8's Query Engine instead of RedisVL's
+  `SemanticCache`: an exact lookup on a hash of the normalised question first, which needs no embedding call, then
+  a vector search with the embedding the retrieval computes anyway (RedisVL would embed again or need a custom
+  vectorizer, and brings numpy and more into the image). Similarity 0.92 and TTL 24 hours as decided. The "index
+  version" is a hash of the source state points in the `ops` collection (commit, models, versions, when the last
+  run finished), read by `rag-api` at most every 30 seconds; with the other parameters of the query (`top_k`,
+  sources, retrieval mode, whether an answer was asked for) it scopes every lookup. Redis never holds a question's
+  text.
 
 #### Considered options
 
@@ -538,6 +550,8 @@ charges $0.01 per call) and cost data lags up to 24 hours anyway.
 - The inventory CronJob and the rag-ingest CronJob run every 6 hours.
 - "Sync now" and "Re-index now" in the portal (and `task sync:inventory`, `task rag:ingest`) create a
   one-off Job from the CronJob.
+- Amended (2026-12-10, [ADR 0144](#adr-0144)): "Re-index now" is an authenticated endpoint of `rag-ingest` (and a CLI), not a
+  Job created from the CronJob; the six-hour CronJob stays.
 - AWS Cost Explorer's scheduled pull runs once a day; the manual button can force it.
 - Every view shows "last synced" and the provider's cost lag.
 
@@ -1715,6 +1729,8 @@ schema changes and bugs couple them, and backups and privacy are hard to reason 
 - Each entity has exactly one writing service; others read through that service's API.
 - Stores: `platform-db` (databases `backstage`, `inventory`, `labs`, `agent`, each with its own owner
   role), `ai-db` in the `ai` cluster (schemas `rag` and `phoenix`), `core-db` (Keycloak).
+- Amended (2026-12-10, [ADR 0144](#adr-0144)): `rag-ingest` keeps its ingestion state in the Qdrant collection it fills, not in
+  `ai-db`; the `rag` schema is for chat history, when `rag-api` stores any.
 - References across stores are soft (IDs checked by the owning service); no cross-database foreign keys.
 - Only Keycloak stores email addresses; everything else keeps an opaque user ID. Deleting a user is a
   Keycloak change plus deleting their chat history.
@@ -2451,6 +2467,17 @@ ephemeral, so nothing carries over between jobs.
   CRITICAL findings with a fix that only upstream releases can apply. They stay in the run's summary
   and reports. Every other image keeps `image-gate: enforce`.
 - `homelab-iac` keeps the stock image: its jobs don't run the gates.
+- **Update (2026-11-27): Node.js is baked in too.** The newest Node.js 22, 24 and 26 sit in a GitHub Actions tool
+  cache at `/opt/hostedtoolcache` (`RUNNER_TOOL_CACHE`, owned by `runner`), from `ci/runner-image/node-versions.txt`
+  (version and sha256 each). `setup-node` with a major version takes them without downloading; before, every job
+  that set up Node downloaded it from GitHub, and on 2026-11-26 those downloads (14–29 KB/s) ran Renovate's jobs into
+  their 50-minute timeout. Same reasoning as the tools: `actions/cache` or a Nexus mirror would still download
+  per job. The image grows by about 550 MB unpacked; a new Node release means a line change and a rollout.
+- **Update (2026-11-27): Python, uv, Semgrep rules, Trivy through Zot.** The same tool cache also holds CPython 3.12
+  and 3.13 (`python-versions.txt`, the actions/python-versions builds for Ubuntu 24.04) and uv 0.12.17 and 0.13.10
+  (`uv-versions.txt`), so `setup-python` and `setup-uv` find them; `/opt/semgrep-rules` holds a snapshot of Semgrep's
+  `p/default`, which `image-gates` uses when present. `security-tools` points Trivy's DB, Java DB and checks bundle at
+  Zot's ghcr.io mirror (upstream second). Plan `ci-downloads-through-local-caches`, steps 3, 4, 6 and 8.
 
 #### Considered options
 
@@ -3800,6 +3827,34 @@ its available memory dropped to 2 GiB that week. Kubernetes schedules on the pla
 
 - [ADR 0040](#adr-0040)
 - [ADR 0044](#adr-0044)
+
+#### Update 2026-11-27: Terraform providers baked in as a filesystem mirror
+
+Plan `ci-downloads-through-local-caches` step 1. The image now carries the providers the stacks install
+(`ci/iac-tools/providers.txt`: azurerm, azuread, aws, google, helm, kubernetes, null, time, docker, github and
+cloudflare at the versions platform-as-code `config/providers.yaml` pins) as a `terraform providers mirror` at
+`/opt/iac/providers`, linux_amd64 only, about 430 MB of zips. `TF_CLI_CONFIG_FILE=/opt/iac/terraformrc` lists that
+mirror and then `direct`.
+
+- The provider-cache volumes (ADR 0062) already kept the binaries between jobs, so the plan's premise ("nothing
+  keeps them between jobs") was wrong for these runners. What every init still did was fetch each provider's
+  `SHA256SUMS` and signature from releases.hashicorp.com and its metadata from the registry: about 1.3 MB.
+  In a one-off pod on the new image, an init with a warm cache took about 0.6 s with the mirror and 0.7 s
+  without; with a cold cache, about 1.8 s and 5.6 s. The gain is independence from releases.hashicorp.com and a
+  fast cold start, not warm-start time.
+- With the mirror, Terragrunt's provider cache unpacks a provider from the image into the volume, and an init
+  asks the registry only for the version list (about 90 KB). Tested with Terragrunt 0.93.10: an init succeeds
+  with the internet blocked (it logs `Failed to get provider versions from "direct"` and installs from the
+  mirror), and a version that isn't in the mirror is downloaded as before.
+- No lock files are committed and the plans run `init -upgrade`, so there are no lock-file hashes to match; the
+  lock file an init writes records the mirror package's `h1:` hash, which a registry download of the same
+  package also has.
+- Nexus 3.98 CE has a Terraform proxy format (considered and not used): its client setup is a `host` block that
+  points `registry.terraform.io` at Nexus, the same hook Terragrunt's provider cache server uses, so the two
+  would have to be made to work together (not tried). A Nexus proxy would still be a network hop for every
+  init; the baked mirror needs none.
+- Bad: providers.txt is a third place a provider version lives (with providers.yaml and the volumes). A mismatch
+  costs a download, not a failure.
 
 ## ADR-0060: Cloudflare zone rules as Terraform in a new infra-cloudflare repo, starting with the WAF rate limit
 {: #adr-0060 }
@@ -6070,6 +6125,15 @@ ADR records how that runs on the homelab.
 
 - platform-wardens decision 0029; ADR 0069 (the `wardens` cluster), 0074 (the console), 0075 (the GitHub webhook).
 
+#### Update 2026-11-28: Slack gets its own route
+
+The route that sends every warning and critical to the wardens receiver (`continue: true`) also stopped them
+reaching Slack: Alertmanager sends an alert to the top-level receiver (Slack) only when no child route matched, and
+`continue` doesn't change that. Nothing reported it, because Alertmanager never tried to send to Slack. Found on
+2026-11-28 when the new `GitHubActionsJobRunningTooLong` fired 17 times with no Slack message and no Slack send counted
+(`cortex_alertmanager_notifications_total` had only `integration="webhook"`). Slack now has an explicit route with the
+same matchers after the wardens one, and the routing is checked with `amtool config routes test`.
+
 ## ADR-0085: Stack Author offers choices and only the clouds that can create the resource; a weekly job refreshes its resource list through its own GitHub App
 {: #adr-0085 }
 
@@ -6510,7 +6574,7 @@ Web search needs no credentials and has only read tools, and more than one agent
 - **NetworkPolicy:**
   - in: Traefik and the monitoring collector, to the guard only;
   - out: DNS, LiteLLM's address (172.30.0.4) on 443 for the JWKS, and the internet on 80/443 except the private, CGNAT, link-local and loopback ranges. A page read can't reach the homelab even if mcp-searxng's own URL check failed.
-- `allowlist.yaml` is a copy of platform-wardens `deploy/mcp/web-search.allowlist.yaml`, which is generated from the agents' manifests.
+- `allowlist.yaml` is a copy of platform-wardens `deploy/mcp/web-search.allowlist.yaml`, which is generated from the agents' manifests. (Since 2026-11-27 no copy: the app renders wardens-deploy `mcp/web-search.allowlist.yaml` as a second source, ADR 0126.)
 
 **`apps/litellm`:**
 - `mcp_servers.web_search` points at that URL, with `extra_headers: [x-wardens-run, traceparent]`.
@@ -8461,6 +8525,9 @@ It is **read-only**: `discovery: github` lists the org's repos from GitHub inste
 `cloudutsuk-portfolio-reader` (contents, pull requests, metadata), whose installation token External Secrets'
 generator mints, as for `ci-queue-exporter` (ADR 0086). Writes stay on the local instance.
 
+Amended by [0128](#adr-0128): the cluster pod may dispatch `portfolio-tasks` runner workflows with the owner's token, so
+it can start agent actions; the work still runs on the ARC runners, never in the pod.
+
 #### Considered options
 
 1. **Read-only in the cluster, writes on the PC** (chosen): nothing in a pod can push to a repo or reach the Spark.
@@ -8479,6 +8546,7 @@ generator mints, as for `ci-queue-exporter` (ADR 0086). Writes stay on the local
 #### Related
 
 - ADR 0115 (amends this: the pod may open code-graph pull requests with its own writer App)
+- ADR 0128 (amends this: the pod may dispatch runner workflows with the owner's token)
 - ADR 0065 (Homarr), ADR 0078 (per-app access groups), ADR 0086 (read-only GitHub App token from the generator),
   ADR 0101 (the Locust UI's oauth2-proxy pattern)
 
@@ -8510,6 +8578,9 @@ installation token into `github-write-token`, mounted at `/var/run/github-write/
 The reader App of ADR 0114 still does all reads. graphify (`graphifyy`, pinned) is installed in the image with
 `GRAPHIFY_BACKEND=none`. The app container's memory limit rises to 768Mi and `/tmp` to 512Mi for the run.
 
+Amended by [0128](#adr-0128): code-graph pull requests move to the owner's fine-grained token (`kv/ci/github-owner`)
+and git identity, and `cloudutsuk-portfolio-writer` retires once they have. The reader App stays.
+
 #### Considered options
 
 1. **A writer App used only by the graph refresh** (chosen): least privilege for what is needed, revocable
@@ -8531,6 +8602,7 @@ The reader App of ADR 0114 still does all reads. graphify (`graphifyy`, pinned) 
 #### Related
 
 - ADR 0114 (the read-only cluster instance, amended by this one), ADR 0086 (App token from the generator)
+- ADR 0128 (amends this: the writer App retires for the owner's token)
 
 ## ADR-0116: The portfolio map pod runs CodeGraphContext and a chat with the code through LiteLLM
 {: #adr-0116 }
@@ -8676,6 +8748,25 @@ The owner chose this on 2026-11-20 (option A).
   must run again before the agent can read the other clusters.
 - Bad: each context carries its cluster's CA in git; a recreated cluster needs its CA updated in the app's values.
 
+Note (2026-12-04): agents read the clusters through the shared Kubernetes MCP server (platform-wardens decision 0051
+as amended on 2026-12-03; task 070), so its service account `system:serviceaccount:mcp-kubernetes:mcp-kubernetes` is
+the second subject in both config files, with the same read set in `apps/wardens-cluster-readers` and core's release.
+cluster-upgrade-readiness's own subject goes once it reads only through the server. Nothing else changes: the same
+audience, the same read set, no groups.
+
+Note (2026-12-04, owner decision "Widen for those 3 kinds"): the shared Kubernetes MCP server's read set (its own
+ClusterRole `wardens-mcp-kubernetes-read` on wardens, its entry in `apps/wardens-cluster-readers` and core's release)
+also has get/list on ServiceAccounts, External Secrets `SecretStore`s (`external-secrets.io`) and Argo CD
+`AppProject`s (`argoproj.io`), so Stack Author checks that the ones a change names exist through the server instead of
+a client of its own. Those three only: Secrets, ConfigMaps and logs stay denied, and cluster-upgrade-readiness's own
+subject keeps the original read set. The server's reads are per tool and per agent bounded by its guard's allow list.
+
+Note (2026-12-06, warden-incident-triage task 015): the shared Kubernetes MCP server's read set also has get/list on
+core `Event`s (`""`, `events`), in the same three places, so incident-triage's evidence can say why a Pod is unhealthy
+(`FailedScheduling`, `BackOff`, `Unhealthy`). An Event's message is free text from a controller: the server's guard
+lets only incident-triage list kind `Event` (its bounds), and the agent keeps only the reason word, the involved
+object's kind and name, the count and the time, never the message. Secrets, ConfigMaps and logs stay denied.
+
 #### Related
 
 - ADR 0028 (Keycloak sign-in for the API servers), ADR 0058 (the public Keycloak issuer), ADR 0069 (the wardens
@@ -8754,6 +8845,15 @@ Four things make that harder than a normal CI job:
 7. **Claude Code signs in with a long-lived token** from `claude setup-token`, stored at `kv/ci/claude-code` by the
    owner. It is the owner's subscription; the runs show in its usage.
 
+Amended by [0128](#adr-0128): every portfolio agent action (issue investigation, PR review, ideation, roadmap,
+changelog, conflict resolution, Jira sync) is a `portfolio-tasks` task, which the cluster pod may dispatch; tasks
+commit and open pull requests with the owner's fine-grained token and git identity in place of the
+`cloudutsuk-portfolio-tasks` App (decision 6); and a node may choose GitHub Copilot CLI instead of Claude Code.
+
+Amended by [0132](#adr-0132): a task the owner marks
+ready on portfolio-map's board is built without a labelled pull request, through the dispatched `build` task (the owner
+only, the same readiness check before the build).
+
 #### Considered options
 
 1. **Headless in the runner pod, the workflow above (chosen)**: the factory runs where the repo's checks run, on the
@@ -8793,6 +8893,7 @@ Four things make that harder than a normal CI job:
 - ADR 0115 (the portfolio-map pod opens code-graph pull requests)
 - ADR 0044 (the runner image)
 - ADR 0043 (OpenBao sign-in for CI through GitHub OIDC)
+- ADR 0128 (amends this: agent actions as tasks, the owner's token for writes, the coding tool per node)
 
 ## ADR-0119: CI artifacts go to Zot, and package installs go through Nexus Repository Community Edition
 {: #adr-0119 }
@@ -8830,6 +8931,23 @@ Owner, 2026-11-21:
    recreates `core`. The blob store (only cached public packages) is a `local-path` claim until the next planned
    `platform` recreation, then the host folder `/srv/homelab/nexus`.
 
+Owner, 2026-11-27 (plan ci-downloads-through-local-caches, Issues
+found 1 and 3, option (a) both times):
+
+6. **The uv caches move from GitHub's cache to Zot, split by trust.** GitHub's cache stalled on the home connection
+   (restores 24 s on average, some never finished). `uv-cache.yaml` pushes from a main ref to
+   `ci/uv-cache/<repo>:<key>`. It uses a new account, `ci-uv-cache` (`kv/ci/zot-uv-cache`), which only the OpenBao
+   role `uv-cache` reads: `uv-cache.yaml` at main, called from a main ref. From anything else it pushes to
+   `ci/uv-cache-pr/<repo>:<key>` with `ci-artifacts`, which can't write `ci/uv-cache/**`. So, as with GitHub's
+   branch-scoped cache, `main` never installs what a pull request wrote. A pull request uses main's entry when it
+   exists.
+   - **The one exception to decision 1:** both paths are read anonymously, so the test jobs, which run the pull
+     request's code, need no id-token. They hold only public PyPI wheels, and Playwright's public browser builds.
+   - **Retention:** a tag stays while it was pushed or pulled in the last 7 days.
+   - **agent-ci's cache stays on GitHub's cache:** it holds the private `wardens` wheel.
+   - **Playwright browsers:** with `playwright: chromium`, the deps job also downloads the browser through Nexus'
+     `playwright` raw proxy into the entry, so test jobs without a Nexus account don't fall back to Playwright's CDN.
+
 #### Considered options
 
 1. **Stay on GitHub artifacts with shorter retention**: already at 1 day for reports; plan files must outlive a run
@@ -8856,6 +8974,8 @@ Owner, 2026-11-21:
   variables, and GitHub-hosted jobs (Cloudflare Pages deploys) keep the public registry.
 - Bad: Nexus 3.98 serves nothing until its End User License Agreement is accepted, which is the owner's step
   (`configure-repos.sh --accept-eula`).
+- Bad (decision 6): pull requests share `ci/uv-cache-pr/<repo>`, so one pull request's deps job can change what
+  another pull request's tests install. The same holds on GitHub's cache only within one branch. Main is unaffected.
 - Watch: usage against the Community Edition limits, with an alert at 70%; plan files hold secrets in clear text
   (stored on the homelab PC, accepted by the owner), and why they do is a follow-up (plan row 16).
 
@@ -9077,6 +9197,16 @@ entry, runs the registry checks and merges the pull request.
 - Two more machine paths skip the sign-in proxy; each takes one workflow's OIDC token only (rollback: drop the two
   `skipAuthRoutes` lines and the `WARDENS_APPROVAL_*` variables; the console then answers 503 or needs a session).
 - An approved entry is merged within about five minutes of the press.
+
+#### Note (2026-11-28): an entry already on main
+
+A newer `wardens` risk rule can refuse an entry already on wardens-deploy `main` (Stack Author 0.6.0 under
+`mcp_server_added`), and agent-ci asks only when it opens a pull request. wardens-deploy's `approval-requests.yaml`
+(after a push to `main` touching `tools/`, `registry/` or `keys/`, daily, on a dispatch) now asks the console through
+the same `POST /api/registry-approvals` with its own OIDC token (`WARDENS_APPROVAL_REQUESTS_AUDIENCE`, `_WORKFLOW` in
+`apps/wardens-console/values.yaml`); approvals-sync commits the approved record beside the entry on `main`, and
+wardens-deploy's checks report such an entry as waiting instead of failing (platform-wardens decision 0048 amendment).
+No new path skips the sign-in proxy.
 
 ## ADR-0122: platform-as-code modules are checked by mock-provider tests, not by planning consumer stacks
 {: #adr-0122 }
@@ -9367,6 +9497,200 @@ pull request opened with a workflow's `GITHUB_TOKEN` doesn't trigger the reposit
   automated writer), ADR 0095 (homelab runners; amended by decision 2), ADR 0119 (Nexus), ADR 0123 (chart registries)
 - Plan: renovate-dependency-updates.md
 
+## ADR-0126: The wardens agents reach external systems only through shared MCP servers on wardens, each behind mcp-guard and LiteLLM's MCP gateway
+{: #adr-0126 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-11-27 · `homelab-gitops`, `platform-wardens`, `wardens-deploy`, `infra-local`, `infra-azure`, `infra-github`</span>
+
+#### Context
+
+Each wardens agent reaches GitHub, Azure, Entra and Kubernetes directly, with its own credential and its own client
+code. The only MCP server on the homelab is web search (ADR 0091), and no agent code calls it yet.
+
+On 2026-11-27 the owner approved platform-wardens decision 0051: agents reach external systems only through MCP,
+and a need an agent can't meet is routed to whichever agent can help. Authentication and authorization live in the
+platform (the gateway, `mcp-guard` and the registry), not in each agent. Every change names the agent that asked
+for it.
+
+That decision says what the agents do. This ADR says what runs on the homelab for it: which servers, where, with
+which identities, and how the allow lists get to them.
+
+#### Decision
+
+**Shared vendor MCP servers on `wardens`, one app and namespace each,** built like `apps/mcp-web-search`: one pod
+with the `mcp-guard` sidecar as the only listener on `:8080`, and the server on `127.0.0.1`. Images are reviewed in
+platform-wardens' reviewed server list and pinned by digest.
+
+| App | Server | Wave |
+|---|---|---|
+| `apps/mcp-github` | GitHub's `github-mcp-server` | 1 |
+| `apps/mcp-azure` | Microsoft's Azure MCP Server (Azure and Entra) | 1 |
+| `apps/mcp-kubernetes` | a reviewed Kubernetes MCP server | 2 |
+| `apps/mcp-grafana` | Grafana's `mcp-grafana` | 2 |
+
+Wave 3 (AWS, GCP, Cloudflare, SonarQube, Jira, SQL Server, Zot) is added on demand, one app per server, in the
+same shape. A missing tool goes into a small server of our own on the identity of the server it extends (for
+example `mcp-azure-extras`). A direct call stays only as an exception declared in the agent's manifest. Note
+(2026-11-27): `mcp-azure-extras` runs in the `mcp-azure` pod, as the same service account and Entra app, behind a
+second guard on its own port and Ingress host (`mcp-azure-extras.wardens…`, LiteLLM `azure_extras`), so it needs no
+second federated credential. Its allow list is a hand copy in `apps/mcp-azure` until wardens-deploy has
+`mcp/azure-extras.allowlist.yaml` and its chart renders two allow lists for one app. Note (2026-11-27): `mcp-entra`
+(platform-wardens, app-only Microsoft Graph reads, since Microsoft's Graph MCP server is delegated-only) runs in the
+same pod as the same Entra app, behind a third guard (`:8082`, `mcp-entra.wardens…`, LiteLLM `entra`); the app gains
+Graph `User.ReadBasic.All`, `Group.Read.All` and `Application.Read.All`, with the owner's admin consent. `apps/mcp-cloudflare`
+(platform-wardens `mcp-cloudflare`, wave 3 brought forward for Stack Author's dependency check) is its own app: Cloudflare's
+MCP servers are hosted only, so it is ours, with one read-only API token (`kv/wardens/mcp-cloudflare`). Both allow lists
+are hand copies until wardens-deploy pins the wardens release with their reviewed entries.
+Note (2026-11-27, owner request: Stack Author's dependency check must work for AWS): another wave 3 server
+brought forward, `apps/mcp-aws`, runs our own server `mcp-aws` (platform-wardens `mcp-servers/mcp-aws`, as the plan's AWS row
+decides): `resource_exists` and `resource_get` over the Cloud Control API, for any CloudFormation resource type, with
+structured arguments a grant can bound. awslabs' servers don't fit: `ccapi-mcp-server` is stdio only with write tools,
+and the AWS API MCP Server's `call_aws` runs any CLI string. It signs in as the IAM role `wardens-mcp-aws` (infra-aws
+`environments/aws/dev/wardens-identities`): an IAM OIDC provider for the wardens issuer, audience `sts.amazonaws.com`,
+subject `system:serviceaccount:mcp-aws:mcp-aws`, ReadOnlyAccess with an explicit deny on data reads. Out: the public
+internet on 443 (STS, the Cloud Control API). Its allow list is a hand copy until wardens-deploy has
+`mcp/aws.allowlist.yaml`.
+Note (2026-11-27, GCP): `apps/mcp-gcp`, another wave-3 server brought forward, is our own (platform-wardens `mcp-gcp`), as no
+Google-published MCP server fits: `gcloud-mcp` runs any `gcloud` command over stdio as the active gcloud account, and
+Google's Cloud Asset Inventory MCP endpoint is hosted by Google, so it can't run on the guard's loopback. Its
+identity is the service account `wardens-mcp-gcp` (Cloud Asset Viewer and Viewer), reached by workload identity
+federation from the same issuer: pool `wardens`, OIDC provider `wardens-k3d` limited to the subject
+`system:serviceaccount:mcp-gcp:mcp-gcp`, audience `gcp-wardens` (iac/infra-gcp `dev/wardens-identities`). No key.
+Its egress is Google's APIs on 443; LiteLLM calls it as `gcp`. Its allow list is a hand copy in `apps/mcp-gcp` until
+wardens-deploy pins the wardens release with the reviewed entry `mcp-gcp-0.1.0`.
+
+**`apps/litellm`:** one `mcp_servers` entry per server, pointing at its Ingress
+`https://mcp-<server>.wardens.home.cloudutsuk.com` (tailnet only), with `extra_headers: [x-wardens-run, traceparent]`.
+The `mcp_jwt_signer` guardrail signs every call, as for web search. Each agent keeps one MCP-only virtual key
+(infra-local `host/wardens/mcp-keys.sh`), granted only its servers and tools.
+Note (2026-11-27): every server is `available_on_public_internet: false`, so LiteLLM serves it only to internal
+callers, on top of the grants. Traefik on `ai` sees every caller as the load balancer's pod address, so the public
+Ingress (`llm.cloudutsuk.com`, tunnel and Access) sets `X-Forwarded-For: 192.0.2.1` through a middleware, and
+LiteLLM reads the header (`use_x_forwarded_for`) only from the pod range (`mcp_trusted_proxy_ranges: 10.40.0.0/16`)
+and counts `10.40.0.0/16`, `172.30.0.0/24` and loopback as internal. Agents on the tailnet name stay internal; a call
+through the public name is refused. The admin UI's MCP servers page lists the servers with `GET /v1/mcp/server`, which
+the tunnel answered with 404 (its `/v1` block); infra-local's `host/cloudflared/routes.yaml` now lets `/v1/mcp/`
+through, and a `proxy_admin` sees every configured server.
+Note (2026-11-27, health check): LiteLLM v1.103.1's background MCP health check opens a session with no
+`mcp_jwt_signer` token (`initialize`, then `notifications/initialized`), and has no per-server option that signs it; a
+static header for every guard would be a credential that skips the per-agent check. So every guard refused it (`deny
+no_token`) and the admin UI showed all eight servers Unhealthy. mcp-guard 0.2.3 (platform-wardens #428, all guards via
+`apps/mcp-guard-image`) answers, without a token, only `initialize` (while its upstream answers its own `initialize`,
+checked at most every 30 s, else 503), `notifications/initialized`, `ping` and an empty `tools/list`, forwards none of
+them and logs them as `decision: health`; every other request without a token is still 401. All eight servers show
+healthy; guard config `health_probe: false` turns it off.
+
+**NetworkPolicy, per server:**
+- in: Traefik (LiteLLM's calls from the `ai` load balancer arrive through the Ingress) and the monitoring
+  collector, to the guard only. Nothing reaches the server's own port.
+- out: DNS, LiteLLM's address (172.30.0.4) on 443 for the JWKS, and only the backend the server needs:
+  `api.github.com` and `github.com`; Azure Resource Manager, Microsoft Graph and `login.microsoftonline.com`; the
+  homelab cluster APIs for Kubernetes; Grafana in `mon`. No other private range.
+
+**Allow lists come from wardens-deploy.** The registry expands each agent's grants (patterns over the reviewed tool
+list, act tools and sensitive reads named exactly) into exact names, and writes one allow list per server under
+wardens-deploy `mcp/`. Each `apps/mcp-<server>` Application mounts it as a second Argo CD source, the way the agents'
+apps get the `wardens-config` ConfigMap from wardens-deploy's chart (ADR 0124). This also replaces the hand copy in `apps/mcp-web-search/allowlist.yaml`
+(done 2026-11-27 for web search: wardens-deploy's chart renders the ConfigMap `mcp-guard-allowlist`, which
+mcp-guard 0.2.1 reads again when it changes; Azure and GitHub the same way on 2026-11-27, once wardens-deploy's tools
+pinned wardens 0.11.0, whose `wardens registry check` knows those servers: wardens-deploy #32, no hand copy left).
+Note (2026-12-04, Jira): `apps/mcp-jira` is our own (platform-wardens `mcp-jira`, epic task 074): Atlassian's Rovo MCP
+server isn't available on the free Jira plan. Two read tools over the Jira Cloud REST API v3 as a Jira service user with
+an API token (`kv/wardens/mcp-jira`: `site`, `email`, `api_token`). The credential is optional at start (the server
+answers `NotConfigured`), and its ExternalSecret is listed only once the owner has stored the key. Egress is public 443;
+the server itself calls only `https://<name>.atlassian.net`. LiteLLM calls it as `jira`; its allow list is a hand copy
+until wardens-deploy pins the wardens release with `mcp-jira-0.1.0`.
+
+Note (2026-12-06, security findings): `apps/mcp-security-findings` is our own (platform-wardens `mcp-security-findings`,
+epic task 095) for security-posture: Kyverno's results through every cluster's Policy Reporter API (the shared
+read-only account `kv/shared/policy-reporter`), image findings from Dependency-Track (team key with VIEW_PORTFOLIO and
+VIEW_VULNERABILITY) and GitHub code scanning (App `cloudutsuk-wardens-mcp-security-findings`, `security_events` read),
+both in `kv/wardens/mcp-security-findings`. Each credential is an optional file; a source without it answers
+`not_configured`. LiteLLM calls it as `security_findings`; its allow list comes from wardens-deploy.
+
+Note (2026-11-27): the hand copies for `mcp-azure-extras`, `mcp-entra`, `mcp-aws`, `mcp-gcp` and `mcp-cloudflare` are
+gone too, once wardens-deploy's tools pinned wardens 0.12.0 (whose reviewed entries name those servers). `apps/mcp-aws`,
+`apps/mcp-gcp` and `apps/mcp-cloudflare` render `mcpAllowlist: <server>` like the others; the `mcp-azure` pod runs a guard
+per server, so its source also sets `mcpAllowlists: [azure-extras, entra]`, which the chart renders as one ConfigMap
+`mcp-guard-allowlist-<server>` each, mounted by `mcp-guard-extras` and `mcp-guard-entra`.
+Note (2026-12-04, platform-wardens task 073): `mcp-github-extras` (our own, the GitHub reads github-mcp-server 2.3.0
+lacks: a repository's events feed) runs in the `mcp-github` pod behind a second guard on `:8081`, like `mcp-azure`'s
+extras. That guard mints the same App's installation token itself (`upstream_credential: github_app`) and has neither
+the attribution hook nor the person credential, as the server has no act tool; its allow list is
+`mcp-guard-allowlist-github-extras` (`mcpAllowlists: [github-extras]`). LiteLLM serves it as `github_extras`.
+LiteLLM's grants come from the same files.
+
+Note (2026-12-04, Kubernetes): `apps/mcp-kubernetes` runs Red Hat's `containers/kubernetes-mcp-server` 0.1.3 (a vendor
+server, the owner's choice; platform-wardens task 070, reviewed entry `kubernetes-mcp-server-0.1.3`) with `read_only`,
+four tools and Secrets and ConfigMaps in `denied_resources`. Its identity is the service account `mcp-kubernetes`: its
+own token on wardens, and on the other clusters the wardens issuer's subject with ADR 0117's read-only ClusterRole
+(`apps/wardens-cluster-readers`, infra-local's authentication configs and core's release). LiteLLM calls it as
+`kubernetes`. Its egress is the API servers only, no internet. Its allow list is a hand copy until wardens-deploy pins
+the wardens release with that entry.
+
+**One credential per server, used for reads and writes:**
+- **GitHub:** the GitHub App `cloudutsuk-wardens-mcp-github`, created from its manifest in infra-local
+  `host/github/manifests/`, its key in OpenBao `kv/wardens/mcp-github`. Its permissions are the union of what the
+  granted act tools need.
+- **Azure and Entra:** the Entra app `wardens-mcp-azure`, created in infra-azure, with Reader on the six
+  subscriptions. It signs in by workload identity federation from the server's service account, issuer
+  `https://oidc.cloudutsuk.com/wardens` (ADR 0071). No client secret.
+- **Kubernetes:** a read-only service account, trusted by the homelab clusters through ADR 0117.
+- **Grafana:** a viewer service account token in OpenBao.
+
+The agent's own credentials are removed as each server takes over its tools.
+
+**Every write is attributed to the agent.** For act tools the guard requires the branch to start with `<agent>/`,
+adds `Wardens-Agent: <agent>` and `Wardens-Run: <run>` trailers to commits and pull request bodies, and the label
+`agent:<agent>`. On Azure it sets `x-ms-correlation-request-id` to the run's trace id. LiteLLM's spend log and the
+guard's log line record the agent, run, trace, tool and decision for every call.
+
+**Rollout:** wave 1 (GitHub, Azure, Entra), then wave 2 (Kubernetes, Grafana), then wave 3 on demand. Each step is
+in platform-wardens' MCP tool platform plan.
+
+#### Considered options
+
+1. **Shared vendor servers behind the gateway and the guard (chosen):** the servers stay general-purpose, and
+   authorization lives in one place.
+2. **Each agent keeps its own client code and credentials:** that's where we are. Every agent repeats the same
+   clients and holds its own secrets, and there is no single place to grant or refuse a tool.
+3. **Separate read and write identities per server** (platform-wardens decision 0031 point 3): rejected by the
+   owner. It doubles the apps and secrets. The guard's exact-name lists, argument bounds and attribution limit the
+   one identity instead.
+4. **Our own MCP servers for every system:** more code to write, review and keep up with the APIs. Our own servers
+   only fill gaps the vendor servers leave.
+
+#### Consequences
+
+- **Good:** one identity per external system instead of one per agent, and one place (the registry) that grants
+  tools. Every call shows the agent and the run in LiteLLM, the guard and the agent's run record. The allow lists
+  stop being copied by hand.
+- **Good:** a new agent needs no new secrets for a system that already has a server.
+- **Bad:** each server's identity holds the union of every agent's granted permissions. A bug in a server, or a
+  way around its guard, exposes all of them. The NetworkPolicy, two allow lists, argument bounds and a review of
+  every widened grant are the mitigations.
+- **Bad:** LiteLLM on `ai` becomes a dependency of every agent's tool call, not only its model calls.
+- **Bad:** a vendor server's tool list and definitions can change on upgrade. Each upgrade is reviewed and its
+  pins updated before the digest moves.
+
+Note (2026-12-04, Zot, platform-wardens task 075): `apps/mcp-zot` runs platform-wardens' own `mcp-zot` (wave 3's Zot):
+`tag_list`, `manifest_get` and `blob_read` on Zot's `ci/records/**` and `ci/plans/**`, GET only, as the read-only Zot
+account `mcp-zot` (infra-local `zot-values.yaml`; `kv/wardens/mcp-zot`). terraform-drift's run records and plans and
+Stack Author's plan results go through it instead of a Zot account of their own or GitHub artifact links. Egress only
+to Zot, LiteLLM (the guard's JWKS) and DNS.
+
+Note (2026-12-06, metrics, platform-wardens task 092): `apps/mcp-metrics` runs platform-wardens' own `mcp-metrics`:
+`query`, `query_range`, `series`, `labels` and `rules` on Mimir, bounded (15 days back, at most 1500 points and 200
+series a query) and GET only. Mimir has no route outside `mon`, so it reads through Grafana's data source proxy as the
+Grafana service account `mcp-metrics` (Viewer; infra-local `host/monitoring/mcp-metrics-grafana-token.sh`,
+`kv/wardens/mcp-metrics`). Egress only to Grafana, LiteLLM (the guard's JWKS) and DNS.
+
+#### Related
+
+- ADR 0022 (LiteLLM), ADR 0069 to 0072 (wardens cluster, agents' charts and identities), ADR 0091 (web search, the
+  first server), ADR 0117 (cluster read access), ADR 0124 (wardens-deploy config)
+- platform-wardens decisions 0031 and 0051, and `docs/plans/mcp-tool-platform.md`
+
 ## ADR-0127: A liveness probe on the runner container replaces ARC runners that hang without a job, and an alert reports it
 {: #adr-0127 }
 
@@ -9384,11 +9708,11 @@ minutes for a runner. They were deleted by hand on 2026-11-28; when the pods wer
 `TaskCanceledException` from `RunServer` inside `ChunkedEncodingReadStream.CopyToAsyncCore`: the `acquirejob`
 response's body had stalled after its headers.
 
-This is [actions/runner#4668](https://github.com/actions/runner/issues/4668): the runner's HTTP handler applies
+This is actions/runner#4668: the runner's HTTP handler applies
 its timeout only until the response headers arrive, so a connection that goes quiet mid-body blocks the listener's
 main loop forever, and nothing else in the process can cancel it. Others hit it during packet loss to GitHub's
 Actions service; the second of our runners had logged timeouts to the same service a few minutes before. The fix
-([#4734](https://github.com/actions/runner/pull/4734)) is an open pull request; 2.338.2 (2026-10-26) doesn't
+(#4734) is an open pull request; 2.338.2 (2026-10-26) doesn't
 have it, and no ARC release can fix it, because the hang is inside the runner.
 
 #### Decision
@@ -9410,27 +9734,6 @@ have it, and no ARC release can fix it, because the hang is inside the runner.
 3. Nothing else changes: no reaper service, no maximum pod age, the same ARC and runner versions. When a runner
    release has the fix, upgrade as usual and keep the probe: it costs one `pgrep` a minute and catches other hangs
    of the same shape.
-
-#### Update 2026-11-28: an alert on a runner's age
-
-The owner asked for an alert on any runner alive over 30 minutes. Two cases:
-
-- **A runner over 30 minutes on a job** is a long job, and `GitHubActionsJobRunningTooLong` (ADR 0086) already
-  reports every job past 15 minutes with its runner's name. No new rule.
-- **A runner over 30 minutes with no job** is `ARCRunnerOlderThan30mWithoutJob` (warning, Slack, per pod with its
-  scale set). An idle runner alone isn't a fault: `homelab-iac` keeps one warm, and about 60 `homelab` and
-  `homelab-cloud-iac` pods sat idle past 30 minutes in the week to 2026-11-27 waiting for their next job. So the
-  rule also needs a job for that scale set waiting over 10 minutes (ci-queue-exporter), which a healthy idle
-  runner would have taken; "no job" is no `github_actions_job_running_seconds` series for the pod's name. Held 10
-  minutes. Backtested on 2026-11-23 to 28, it found only the two hung runners: from 06:00 on 2026-11-27 and from
-  01:45 to 11:00 on 2026-11-28. It is the backstop if the probe ever misses a hang.
-
-Why the existing alerts didn't help on 2026-11-27 and 28: `GitHubActionsJobWaitingTooLong` fired from 06:00 on
-2026-11-27 for the waiting jobs, and `ARCJobsAssignedNoBusyRunners` fired from 02:00 to 11:00 on 2026-11-28 (2 jobs
-assigned, no busy runner). On 2026-11-27 nothing reached Slack: the agents' Alertmanager route had taken every alert
-from Slack since early November (L099), fixed at 19:11 UTC that day. From then Alertmanager
-sent to Slack again, including the 2026-11-28 firings. Both rules worked; they described the symptom (jobs waiting)
-and not the cause, which is what the two rules here add.
 
 #### Considered options
 
@@ -9462,6 +9765,2215 @@ and not the cause, which is what the two rules here add.
 #### Related
 
 - ADR 0086 (runner alerts), ADR 0120 (Loki's ruler and log volume), ADR 0044 and 0059 (runner images)
+
+#### Update 2026-11-28: an alert on a runner's age
+
+The owner asked for an alert on any runner alive over 30 minutes. Two cases:
+
+- **A runner over 30 minutes on a job** is a long job, and `GitHubActionsJobRunningTooLong` (ADR 0086) already
+  reports every job past 15 minutes with its runner's name. No new rule.
+- **A runner over 30 minutes with no job** is `ARCRunnerOlderThan30mWithoutJob` (warning, Slack, per pod with its
+  scale set). An idle runner alone isn't a fault: `homelab-iac` keeps one warm, and about 60 `homelab` and
+  `homelab-cloud-iac` pods sat idle past 30 minutes in the week to 2026-11-27 waiting for their next job. So the
+  rule also needs a job for that scale set waiting over 10 minutes (ci-queue-exporter), which a healthy idle
+  runner would have taken; "no job" is no `github_actions_job_running_seconds` series for the pod's name. Held 10
+  minutes. Backtested on 2026-11-23 to 28, it found only the two hung runners: from 06:00 on 2026-11-27 and from
+  01:45 to 11:00 on 2026-11-28. It is the backstop if the probe ever misses a hang.
+
+Why the existing alerts didn't help on 2026-11-27 and 28: `GitHubActionsJobWaitingTooLong` fired from 06:00 on
+2026-11-27 for the waiting jobs, and `ARCJobsAssignedNoBusyRunners` fired from 02:00 to 11:00 on 2026-11-28 (2 jobs
+assigned, no busy runner). On 2026-11-27 nothing reached Slack: the agents' Alertmanager route had taken every alert
+from Slack since early November (L099), fixed at 19:11 UTC that day (homelab-gitops #517). From then Alertmanager
+sent to Slack again, including the 2026-11-28 firings. Both rules worked; they described the symptom (jobs waiting)
+and not the cause, which is what the two rules here add.
+
+## ADR-0128: The portfolio map's agent features run as the owner through the software factory and runner tasks, with a Jira mirror and owner terminals
+{: #adr-0128 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-29 · `homelab-gitops`, `infra-local`, `portfolio-map`, `claude-skills`</span>
+
+#### Context
+
+`portfolio-map` draws every cloudutsukpilot repo as a mind map and already drives the software factory: a feature
+file queued from the portfolio is built headless on the homelab runners and ends in a reviewed pull request
+(ADR 0118). Its cluster instance is read-only apart from code-graph pull requests (ADRs 0114, 0115) and a chat with
+the code (ADR 0116).
+
+The owner wants the features of Auto-Claude, an open-source desktop app
+for autonomous multi-agent coding (a fork of `AndyMik90/Aperant`, AGPL-3.0), in the portfolio: a board of running
+work, complexity tiers, a QA loop and recovery, conflict resolution, memory, issue and PR tooling, ideation, a
+roadmap, insights and a changelog. On 2026-11-29 the owner also asked for three things it doesn't have: every agent
+commit and pull request under the owner's own GitHub account, each portfolio project mirrored to Jira, and a
+coding-agent terminal on a project, a phase or a feature, from the desktop and the phone. The plan is portfolio-map's
+`docs/plans/auto-claude-features.md` (phases 0 to 18); this ADR is its phase 0 and records the decisions in its
+*Decided* table.
+
+Forces:
+
+- Auto-Claude is AGPL-3.0, and portfolio-map is private and runs as a network service. Copied code would oblige us to
+  publish portfolio-map's source.
+- ADR 0114 keeps every action off the cluster pod, and ADRs 0115 and 0118 give each kind of write its own bot App.
+  Pull requests opened by a bot don't show the owner, and the owner wants them to.
+- The workspace's git rules hold everywhere: an agent never merges, and commits carry no tool or AI trailers.
+- A terminal reachable from a public name (`portfolio.cloudutsuk.com`) is the owner's shell on a homelab machine.
+
+#### Decision
+
+1. **Ideas re-implemented, no code copied.** Auto-Claude is read only to learn its behaviour. None of its code,
+   prompts or assets are copied into portfolio-map, claude-skills or any other repo.
+2. **The software factory stays the engine** (the `software-factory` plugin in claude-skills). Pipeline features (QA
+   loop, complexity tiers, conflict resolution, memory, recovery) are factory changes; views and triggers go into
+   portfolio-map. Linear, GitLab and a desktop app are out of scope: portfolio-map stays a web app and PWA. Memory is
+   Markdown under `docs/memory/` in each repo, changed by each job's pull request (no vector store).
+3. **The conflict resolver fixes conflicts and never merges.** When the gate finds a conflict, an agent rebases the
+   PR branch onto its base, resolves the conflict, runs the gate again and pushes; a job it can't resolve stops at
+   `needs-human`. The owner still merges. The factory's never-merge rule is unchanged.
+4. **Agent actions are `portfolio-tasks` runner tasks** (the workflow of ADR 0118), each with its own profile in
+   `profiles.yaml`: investigate an issue, triage, review a PR, ideate, draft a roadmap, write a changelog, resolve a
+   conflict, generate tasks from a plan phase, sync Jira. A task's output is a pull request (draft features with
+   `status: draft`, a changelog, a roadmap) or a comment; nothing an agent generates goes straight to a build. The
+   local instance may also run a task directly. **The cluster pod may dispatch these runner workflows** with the
+   owner's token (`workflow_dispatch`, so the token needs `actions: write`); the work itself runs on the ARC runners,
+   never in the pod. This amends ADR 0114: the cluster instance can now start actions, but still runs none.
+   Web search is allowed only in the roadmap task's competitor scan, with its sources linked in `docs/roadmap.md`.
+5. **Agent writes use the owner's identity.** One fine-grained personal access token owned by the owner, never
+   classic: resource owner `cloudutsukpilot`, only the repos that use these features, contents, pull requests,
+   issues and actions read and write, metadata read, an expiry of at most a year. It is stored at
+   `kv/ci/github-owner` in OpenBao and handed by External Secrets to the runner tasks and to the `platform` pod; the
+   local instance keeps the owner's `gh` login. Every session sets git's `user.name` and `user.email` to the owner's
+   name and GitHub noreply address. The read-only Apps (`cloudutsuk-portfolio-reader`, ADR 0114) stay for reads. The
+   writer App `cloudutsuk-portfolio-writer` (ADR 0115) retires once code-graph pull requests move to the token, and
+   runner tasks commit and open pull requests with the token in place of `cloudutsuk-portfolio-tasks` (ADR 0118,
+   decision 6). This amends ADRs 0115 and 0118. A reminder fires 14 days before the token expires.
+6. **Jira Cloud mirrors the repo; the repo leads.** Epic = the repo (portfolio project), Story = a plan phase, Task =
+   a feature file (owned by the Epic, linked to its Story with "is implemented by"), Sub-task = a sub-topic of the
+   feature (its `## Done when` items or a `subtasks:` list). The plan and features change only through pull requests;
+   the sync creates and updates issues, found by the entity property `portfolio.id` so a re-run changes nothing,
+   moves their status and links the pull requests. An edit made in Jira is overwritten on the next sync. Issue keys go
+   in branch names, commit subjects and PR titles for the GitHub for Jira app's Development panel.
+   **Jira accounts are managed in the portfolio UI** (Settings → Jira accounts, admins only): each account's site,
+   email, API token and status mapping are stored in OpenBao at `kv/ci/jira/<account>`, written by the backend
+   through a role that may write only under `kv/ci/jira/`; the token is never shown again or sent to the browser. A
+   repo's `docs/project.yaml` names only the account and the project key.
+7. **Terminals on a project, a phase or a feature run as the owner.** A host service, `portfolio-terminal` (infra-local
+   `host/`), runs as a systemd user unit of the owner's account on the homelab PC (the default) and on the Spark. A
+   session starts the node's coding tool in a PTY, as if the owner ran it on that machine: the owner's user, settings,
+   plugins and logins, not a locked-down container, with routine commands allowed without prompts. It works in its
+   own clone on the host's local disk (`~/portfolio-sessions/<session>`, branch `portfolio/session-<node>-<date>`),
+   never in the shared NFS working copy, and its changes go to a live draft pull request that leaves draft when the
+   terminal closes. When neither host is up, it falls back to a Claude Code cloud session on the same branch. Two deny
+   rules hold whatever is approved: **no push to any branch but the session's, and no merge** (`gh pr merge`, the
+   merge API). Security limits:
+   - only `platform-admins` and `portfolio-map-admin` can open one;
+   - the cluster route also needs a fresh Keycloak sign-in, at most 12 hours old;
+   - the host service listens only on the homelab network, with mTLS from the portfolio backend;
+   - at most two terminals run at a time, and each ends after 30 minutes idle;
+   - every start, stop and approval is logged to Loki.
+   The session keeps its notes in the portfolio only while it is open. What is kept, in the repo and as a Jira
+   comment after the merge, is the request, the plan and feature changes, new features and a summary of the steps and
+   their results, never the transcript. The terminal replaces portfolio-map's planning chat (feature 011).
+8. **The coding tool is Claude Code or GitHub Copilot CLI, chosen per project, phase or feature** in the portfolio
+   UI (`agent:` in `docs/project.yaml`, per phase there, or in a feature's front matter, saved as a pull request). A
+   phase inherits the project's choice and a feature its phase's, unless overridden; the global default is Claude
+   Code. The choice applies to everything on that node: terminals, factory builds and agent tasks, through one adapter
+   that `factory.py`, `portfolio-tasks` and the terminal call. Copilot's cloud coding agent is not used, because its
+   pull requests would not show the owner. Whichever tool writes, commits and pull requests go through the owner's
+   git identity and token.
+
+#### Considered options
+
+1. **Re-implement the ideas on the factory and runner tasks, writing as the owner** (chosen): one engine, every
+   action on the homelab runners, and every change a reviewed pull request that shows the owner.
+2. **Copy or vendor Auto-Claude's code or prompts**: faster to start, but AGPL-3.0 would oblige us to publish
+   portfolio-map's source, and it would bring a second engine next to the factory.
+3. **Run Auto-Claude itself as the desktop app**: no phone access, a second pipeline that knows nothing of the
+   factory's gates and readiness check, and work that never shows on the portfolio.
+4. **Let the resolver merge once the gate is green**: fewer clicks, but it breaks the never-merge rule, and on GitHub
+   Free nothing on a private repo would stop a bad merge.
+5. **Keep a bot App per kind of write**: least privilege per write, but the pull requests show a bot, the owner can't
+   tell them apart from their own work in the UI they use, and each new action needs a new App.
+6. **Jira as the source of truth, or a two-way sync**: edits in two places conflict, and the plan and features would
+   change without a reviewed pull request.
+7. **Terminals in a locked-down container in the cluster**: safer, but the owner's tools, logins and plugins would
+   have to be rebuilt there, and the owner asked for a terminal that behaves as their own (2026-11-29).
+
+#### Consequences
+
+- Good: every agent commit and pull request shows the owner; Jira's Development panel and GitHub agree.
+- Good: one engine (the factory) and one place work runs (the runners, or the owner's own host for terminals); the
+  cluster pod starts work but still runs none.
+- Good: Jira can be rebuilt from the repo at any time; no Jira keys or credentials are kept in the repo.
+- Bad: **the owner can't approve a pull request their own account opened**, so these pull requests get no GitHub
+  approval; the owner's merge is the review.
+- Bad: **GitHub's audit log can't tell an agent's action from the owner's**: both are the owner's account. Session
+  logs (runner job logs, the terminal's Loki audit) are the only way to tell them apart.
+- Bad: **the token could merge**: it has pull requests write, and on GitHub Free a private repo has no branch
+  protection or ruleset to stop it. The guard is the factory's never-merge rule, the denied merge tools in every
+  session, and a check that a session's log has no merge API call (phase 13). A leaked token acts as the owner on
+  every repo it covers until it is revoked or expires; it is long-lived, unlike the Apps' one-hour tokens.
+- Bad: a terminal is the owner's shell, with the owner's logins, reachable through a public name. The limits in
+  decision 7 are the guard, and a prompt-injected session can do anything the owner's user can on that host apart
+  from what the deny rules block.
+- Bad: the cloud-session fallback leaves the homelab and can't reach OpenBao, LiteLLM or CodeGraphContext; its
+  context is packed into the prompt and the branch.
+- Bad: each Jira account's API token lives in OpenBao and expires on Atlassian's schedule; the UI shows its date.
+- As built (2026-11-29, phase 5, software-factory 0.8.0): the resolver **merges the base into the PR branch**
+  rather than rebasing it (decision 3 says rebases). A merge commit needs only a normal push, which unattended sessions
+  allow, and it keeps the commits that reviews and the `factory` status point at; a rebase would need a force-push.
+  The PR itself is still never merged. `/factory update <job>` runs the same flow on a PR waiting for the owner.
+- As built (2026-11-29, phase 13): everything works before the token exists and switches by itself when
+  `kv/ci/github-owner` holds one (infra-local `host/github/store-owner-token.sh`, which checks it is fine-grained,
+  expires within a year and can write contents and pull requests on the repos it covers). The token also needs
+  **commit statuses** write, for the factory's `factory` status. The runner tasks' token broker uses it only when
+  `GET /user` and the repository answer with it, else the App `cloudutsuk-portfolio-tasks`; the git identity is the
+  account's name and `<id>+<login>@users.noreply.github.com` from `GET /user`, never the owner's own email. The
+  portfolio-map pod reads it through its own namespaced SecretStore (OpenBao role
+  `kubernetes-platform/portfolio-map-owner-token`, one service account in namespace `portfolio-map`), not the
+  cluster-wide store, so no other ExternalSecret on platform can; its volume is optional; graph PRs fall back to the writer App while the file is empty. The never-merge guard has four layers in
+  each runner session: deny rules (merge calls, any `git push`), a gh wrapper that refuses merges, a pre-push hook
+  that allows only `factory/<feature>`, and `merge-guard.py`, which fails the run on any merge call in the session
+  log, refused or not; `factory.py` itself refuses merges (software-factory 0.5.0). The 14-day reminder is
+  `github-owner-expiry.yaml`: it fails and opens an issue, because the runners have no path to Slack (Alertmanager's,
+  in `mon`).
+
+#### Related
+
+- [ADR 0114](#adr-0114) (amended: the cluster pod may dispatch runner
+  workflows)
+- [ADR 0115](#adr-0115) (amended: the writer App retires;
+  code-graph pull requests use the owner's token)
+- [ADR 0116](#adr-0116) (the chat with the code, which the
+  insights feature builds on)
+- [ADR 0118](#adr-0118) (amended: agent actions
+  are `portfolio-tasks` tasks, written with the owner's token instead of the tasks App)
+- [ADR 0129](#adr-0129) (supersedes in part: the Jira hierarchy
+  and the plan, feature and work-log files)
+- ADR 0078 (per-app access groups), ADR 0023 (OpenBao and External Secrets)
+
+#### Amendment (2026-11-29): the Jira sync runs in the portfolio-map backend
+
+Decision 4 listed "sync Jira" among the runner tasks. As built (portfolio-map feature 018, plan auto-claude-features
+phase 15), the sync runs in the cluster pod's backend instead, because it needs no clone, no coding tool and no
+GitHub write: only the repo view the pod already holds and a Jira account. It runs when a repo's default branch moves,
+when a factory job's status changes and from *Sync to Jira*, one run per repo at a time, debounced. The pod signs in
+to OpenBao itself as the service account `portfolio-map-jira` (projected token; `apps/portfolio-map/jira.yaml`),
+role `kubernetes-platform/portfolio-map-jira`, policy `portfolio-map-jira` (create, read, update, patch, delete and
+list under `kv/ci/jira/` only; delete is for *Remove*), which is decision 6's "role that may write only under
+`kv/ci/jira/`". *Connect to Jira* opens its `jira:` pull request with the pod's owner token (else the writer App),
+like a code-graph PR. The rest of decision 6 is unchanged: issues are found by `portfolio.id` (and the `portfolio`
+label), the repo leads, nothing in Jira is deleted.
+
+#### Amendment (2026-11-29): the runners get a feature's Jira key from the pod
+
+Decision 6 puts the issue key in branch names, commit messages and PR titles, but the factory runs on the ARC
+runners, which have no Jira credentials, and the repos keep no keys. As built (portfolio-map feature 020, plan
+auto-claude-features phase 16), the pod answers from its last sync on a second, read-only port (8788, Service port
+`internal`, not in the Ingress, no sign-in): `GET /internal/jira/key?repo=<r>&feature=<NNN>` returns the Task key,
+its browse link and the Sub-task keys, or null, and never calls Jira. The NetworkPolicy admits only the `homelab`
+scale set's runner pods (`arc-runners`, `actions.github.com/scale-set-name: homelab`) to that port. An issue key is
+not a secret, so a runner job of another repo learns nothing it couldn't see in Jira. `portfolio-tasks` asks before
+the session (best effort) and exports `FACTORY_ISSUE_KEY`; software-factory 0.10.0 names the branch
+`factory/NNN-KEY-slug`, which the pre-push hook allows next to `factory/<feature>`. A job that started before its
+feature was in Jira gets the key in its PR title from the pod's next sync, with the code-graph write token.
+
+#### Amendment (2026-11-29): the terminals as built (phase 17)
+
+Decision 7 as built (portfolio-map feature 019, infra-local `host/portfolio-terminal`):
+
+- **The host service** is Python (aiohttp, its own venv in `~/.venvs/portfolio-terminal`), a systemd user unit on
+  the homelab PC (`172.30.0.1:8795`, the homelab bridge) and the Spark (`172.31.0.1:8795`, its homelab-gpu bridge,
+  which the PC routes to). Install is `install.sh`, no sudo; it needs linger, which both hosts have.
+- **mTLS** uses the service's own CA (`certs.sh`), not the docker-proxy's, so one's client certificate never opens
+  the other. The hosts' server keys are at `kv/host/portfolio-terminal`. The client side (CN `portfolio-map`) is at
+  `kv/host/portfolio-terminal-client`, and the pod reads it through its own namespaced store (`openbao-terminal`,
+  service account and role `portfolio-map-terminal`, `apps/portfolio-map/terminal.yaml`), as it does the owner
+  token. Without that certificate the host refuses the handshake; with another CN it answers 403.
+- **The pod's egress** is now limited: DNS, TCP 443, and TCP 8795 to the two host addresses only
+  (`NetworkPolicy portfolio-map`).
+- **The fresh sign-in** uses oauth2-proxy's `--pass-authorization-header`, which gives the app the ID token. The
+  backend reads its `auth_time` (else `iat`) and refuses one older than 12 hours. It trusts that header as it trusts
+  `X-Forwarded-Groups`, because the app listens on 127.0.0.1 behind the proxy and the proxy strips both from a
+  client. The 8-hour cookie stays as it is. *Sign in again* goes to oauth2-proxy's `/oauth2/start?prompt=login`
+  with the page as `rd` (amended 2026-11-30: Keycloak's end-session page without `id_token_hint` only asked to
+  confirm and left the proxy's cookie, so the next sign-in came back silently with the old `auth_time`). The `auth`
+  proxy runs from an alpha config for this, whose `loginURLParameters` let only `prompt=login` through; Keycloak
+  passes it on to Entra, so the password is asked again and nothing else is signed out. Only opening a session needs
+  the fresh sign-in: an open session's calls, the WebSocket and its reattach need the admin group only, so a session
+  isn't cut at hour 12. The WebSocket skips the HTTP middleware, so it checks its own Origin.
+- **The deny rules** go into a session-local settings file passed with `--settings`, never `~/.claude`. Four
+  layers hold them, as in the runner sessions:
+  - the deny rules (`git push` off the branch, `--force`, `--no-verify`, `gh pr merge`, the merge REST and GraphQL
+    calls);
+  - a `PreToolUse` hook that refuses those calls (exit 2) whatever is approved;
+  - git and gh wrappers first on the session's PATH;
+  - a pre-push hook that allows only `refs/heads/<session branch>`, with no delete and no rewrite.
+
+  A process that runs `/usr/bin/git --no-verify` on purpose gets past the last two. The audit records each session,
+  so that one is in its log.
+- **The audit** writes JSON lines to the unit's journal for each of: `session.start`, `session.stop`,
+  `session.closing`, `session.closed`, `approval.asked` (the `PermissionRequest` hook), `guard.denied`,
+  `proposal.made` and `proposal.decided`. Nothing ships a host's journal to `mon`, because the collectors read pod
+  logs only. So the service also pushes each record over OTLP to the `mon` gateway with a new `host` sender token
+  (`kv/mon/otlp-gateway` key `host`, `OTLP_TOKEN_HOST`, optional), with `service.name` `portfolio-terminal` and
+  `cluster` `pc` or `dgx`. A hook sees the prompt but not the owner's answer, so the log has "asked", not
+  "allowed".
+- **The cloud fallback** can't be shown in the portfolio's page, because claude.ai sends
+  `X-Frame-Options: SAMEORIGIN` and a CSP. The dialog gives instead:
+  - the first prompt (the context pack, the portfolio steps as instructions, the session branch);
+  - a link to claude.ai/code, which works on a phone;
+  - `claude --cloud` for a shell. The pod has no CLI login, so it can't start the session itself.
+
+  The account its commits show and the absence of trailers are checked on the first real cloud session (an owner
+  step).
+- **Proposals** don't block the tool. The owner answers on the card or in the terminal, where the tool calls
+  `decide_proposal`. Only *Add* writes, commits and pushes, and the first one opens the draft PR as the owner. On
+  close, the host writes the work log entry from the tool's `write_summary`, or from the session's own record when
+  the tool doesn't send one. A failed readiness check keeps the PR in draft. The Jira sync posts each `## Work log`
+  entry once after the merge, as a comment on the node's issue, and remembers it in the `portfolio.worklog` entity
+  property.
+- **Copilot CLI** isn't wired yet (phase 18). A Copilot node opens as a cloud session.
+
+#### As built (2026-11-29): the coding tool in the factory and the runner tasks
+
+Decision 8, the factory and runner half (portfolio-map plan auto-claude-features, phase 18; software-factory 0.11.0):
+
+- **Resolution.** A feature's `agent:`, else its phase's in `docs/project.yaml` (`phases: {<plan>/<n>: {agent: …}}`,
+  the id its `phase:` uses), else the project's `agent:`, else `claude`. `factory.py agent-for <feature>` prints it
+  and where it comes from, and `create` records it in the job, so a job keeps its tool. portfolio-map's schema
+  accepts both keys.
+- **The adapter is `factory.py`.** A `claude` job runs as before (the `/factory` session spawns the plugin's agents).
+  A `copilot` job is driven by `factory.py drive`: the same stages, step files, checks, refusals and recovery, with
+  each agent step one `copilot -p` (`factory.py run-step`) on that role's agent file rendered as a Copilot CLI custom
+  agent. Copilot runs one agent per call, so the reviewers of a round run one after another, not in parallel. The
+  readiness check stays on the default coding CLI's intake.
+- **The guards are tool-independent where they can be.** Copilot gets the deny rules as `--deny-tool` patterns (merge
+  calls, `git push`, `git config`, repo settings), `--no-ask-user`, no `--yolo` (paths and URLs stay checked) and
+  `--secret-env-vars` for the tokens; `factory.py` adds, around every step on any machine, a gh shim that refuses
+  merges, git config that sends the step's pushes nowhere, a merge scan of the step's JSONL log and a check for a
+  Copilot `Co-authored-by` trailer (Copilot's `includeCoAuthoredBy` is off in the runner's settings). On the runners
+  the pre-push hook, the gh wrapper and `merge-guard.py`, which now also reads each step's log, apply unchanged.
+- **Copilot's login is a second token.** GitHub allows the *Copilot Requests* permission only on a fine-grained token
+  whose resource owner is the personal account, and the phase-13 token's resource owner is the organization, so one
+  token can't carry both. The owner stores a second fine-grained token (personal resource owner, only Copilot
+  Requests, no repository access) as `copilot_token` (with `copilot_expires`) in the same OpenBao entry,
+  `kv/ci/github-owner` (infra-local `host/github/store-owner-token.sh --copilot`). `secrets.sh` wraps it with the
+  rest; `run.sh` gives it only to a copilot job's steps, as `COPILOT_GITHUB_TOKEN`. Commits and pull requests still
+  use the phase-13 token and the owner's git identity. Without a Copilot token a copilot job stops before anything
+  runs (stage `no-copilot-token`); it never falls back to Claude Code.
+- **Pinned like Claude Code.** `profiles.yaml` `copilot_cli` pins the release (1.0.112) and the sha256 of
+  `copilot-linux-x64.tar.gz` and `-arm64` from the release's `SHA256SUMS.txt`; the setup action installs it only when
+  the job's feature resolves to copilot, with its own `COPILOT_HOME` (no auto-update, no trailer).
+- **Left for later:** the selector in the portfolio UI and the Jira labels (portfolio-map), and the terminal's
+  copilot path (phase 17's host service).
+
+#### As built (2026-11-29): Update branch on the cluster, from a runner
+
+Phase 5's cluster half (portfolio-map feature 021's dispatch, software-factory 0.13.0):
+
+- **The runner adopts the job.** A runner keeps no `.factory/jobs/` between runs, so `factory.py update` could only
+  update a job built in the same checkout. `factory.py adopt <job> --pr <n>` rebuilds a minimal job from the open
+  pull request and its `factory-status/v1` comment (branch, base, feature file, Jira key, round, the waiting stage)
+  and refuses anything else (not a factory branch, a fork, a closed pull request, a job still running or rejected).
+  The resolver then works as on the machine that built the job, with the pull request's description in place of the
+  spec. Since QA and the reviewers can't run again without the spec, an adopted job whose resolution changed more than
+  the conflict hunks stops at `needs-human` (pushed) instead of going back through review.
+- **A dispatched task.** The repo's `portfolio-tasks.yaml` caller takes `workflow_dispatch` (`task: update`, `job`,
+  `pr`), which portfolio-map sends with the owner's token (decision 4's dispatch). The reusable workflow checks the
+  pull request first with the workflow's own token, before any secret is read: an open factory pull request of this
+  repository on that job's branch, and `CONFLICTING`. Then `portfolio-task.yaml` runs with `task: update`, from the
+  default branch's checkout, under the same four never-merge layers; its pre-push hook allows only that pull
+  request's branch.
+- **OpenBao.** Role `portfolio-tasks` accepts `event_name` `workflow_dispatch` next to `pull_request_target`, with the
+  other claims unchanged (the organisation's id, `ref` `refs/heads/main`, `job_workflow_ref`
+  `portfolio-task.yaml@refs/heads/main`, a self-hosted runner). `ref` is the dispatched ref, so only a dispatch on a
+  repo's `main` (whose caller was reviewed and merged) reaches the secrets; a dispatch on another branch, which could
+  carry an edited caller, is refused by OpenBao, and `update-check` refuses it before that.
+
+#### As built (2026-11-29): Investigate, Triage and Review from the Issues tab
+
+Phase 7's agent tasks (portfolio-map feature 024; decision 4's investigate, triage and review):
+
+- **Read-only tasks, one comment each.** The repo's `portfolio-tasks.yaml` caller takes `workflow_dispatch` with
+  `task: investigate | triage` and `issue`, or `task: review` and `pr`, which portfolio-map sends (the owner's token
+  on the cluster, the owner's `gh` login on the local instance: both instances dispatch, so the session always runs
+  on the runners under the same limits). Its `agent` job calls a new reusable workflow,
+  `portfolio-agent-tasks.yaml`, which nests `portfolio-task.yaml` for the secrets and the session, so the OpenBao
+  role `portfolio-tasks` needs no change. The output is one comment on the issue or pull request, edited in place on
+  a re-run, with a marker line (`portfolio-agent-task/v1`) that portfolio-map reads for the task's state.
+- **The check comes first, on the workflow's own token.** An open issue of the repository (investigate, triage), or
+  an open pull request from one of its own branches that is not a software factory pull request (review): the
+  factory's reviewers reviewed those, and a fork's code isn't read. The check also reads the thread, the labels and
+  the files for the session, so the session needs no GitHub access.
+- **The session can only read and write one folder.** Claude Code with `Read`, `Grep`, `Glob` and `Write` alone
+  (no Bash, web, MCP or plugins), `dontAsk` mode, writes allowed only in the task's output folder, the token files
+  denied, only the user settings source; a pre-push hook that refuses every ref, the gh wrapper and the merge guard
+  as for a build. Posting is a separate step: the owner's token when the token broker has it, else the workflow's
+  token in a job without secrets (the tasks App has no issues permission). Mentions, images, HTML comments and links
+  off github.com are taken out of the text.
+- **Labels change only on the owner's click.** Triage proposes labels the repo has and duplicates among its open
+  issues; portfolio-map applies a proposed label only when the owner clicks it (its WriteAuth). Nothing closes an
+  issue or merges.
+- **Make feature needs no agent:** portfolio-map renders a draft feature file from the issue and opens its pull
+  request itself, then comments the link on the issue.
+- **Left for later:** agent tasks run with Claude Code whatever the node's coding tool is (the comment says so for a
+  Copilot project); the Copilot path would go through `factory.py`'s adapter. portfolio-map's read-only App
+  `cloudutsuk-portfolio-reader` needs `issues: read` for the cluster's Issues tab (infra-local manifest; the owner
+  accepts the new permission).
+
+#### As built (2026-11-29): the secret scan and the command allowlist
+
+Phase 12 (software-factory 0.14.0, portfolio-tasks):
+
+- **A secret scan in the factory, on every machine.** software-factory 0.14.0 runs gitleaks on the commits a job adds:
+  before each push (`advance <job> gate` refuses to push a commit with a secret, so it never reaches GitHub) and in
+  the gate after the repo's checks. It uses the base branch's `.gitleaks.toml` and `.gitleaksignore`, ignores inline
+  `gitleaks:allow`, and redacts its reports. A job that changes the allowlist itself gets the security reviewer, and
+  the approver's RECOMMEND becomes ESCALATE: only the owner allowlists. A secret already pushed and later removed
+  stops the job at `needs-human` for the owner to rotate (no force-push, ever).
+- **gitleaks on the runners** is pinned in `profiles.yaml` (`gitleaks`: 8.30.1, the sha256 of the linux x64 and arm64
+  release archives, the same as `ci/tools/tools.txt`). The setup action uses the runner image's `/opt/ci-tools` copy
+  when it reports that version, else downloads the archive and checks the sum, as for Claude Code and Copilot CLI.
+- **A command allowlist by repo type.** `profiles.yaml` `command_allowlist` lists shell commands for every session
+  (`common`: git, `python3`, `bash .factory/checks.sh`, gitleaks, make and read-only tools) and per type, detected from
+  files in the checkout (`python-uv`, `python`, `node`, `terraform`, `go`, `docs`; several can match). The key is not
+  `repo_types`, which already holds the plugins by `docs/project.yaml` type. `lib/session-settings.py` renders each
+  job's settings: a session that would run with `bypassPermissions` (implement, update) runs with `dontAsk` and the
+  list as `permissions.allow` rules (`Bash(<command>:*)`, plus the file and subagent tools), so any other command is
+  refused without a prompt; the deny rules are unchanged and win. Claude Code still runs commands it classes as
+  read-only (`uname`, `whoami`) under `dontAsk` (checked with Claude Code 2.1.332, 2026-11-29). A repo with no
+  detected type is `generic` and runs as before. The readiness check keeps its own narrow `--allowedTools`.
+- **Copilot jobs get the same list** as `--allow-tool shell(<command>:*)` (and `read`, `write`) in place of
+  `--allow-all-tools`, through `FACTORY_COPILOT_ALLOW_TOOLS` (software-factory 0.14.0). Copilot CLI matches a git, gh,
+  npm … rule on the first subcommand only, so an entry can't be narrower than a command and one subcommand. With a
+  software-factory older than 0.14.0 on `marketplace.ref`, the variable is ignored and copilot steps keep
+  `--allow-all-tools`.
+- **Left for later:** one runner job with a planted fake secret failing the gate (`marketplace.ref` is on the
+  software-factory 0.14.0 merge commit, claude-skills #42).
+
+#### As built (2026-11-29): Ideate and Roadmap, agent tasks that open one pull request
+
+Phases 8 and 9 (portfolio-map features 025 and 026; decision 4's ideate and draft a roadmap):
+
+- **Dispatched like the read-only tasks.** The caller's `agent` job takes `task: ideate` with `categories`, or
+  `task: roadmap` with `competitors`, and sends them to `portfolio-agent-tasks.yaml`; the target is the repo, not an
+  issue. `agent-check` (`lib/repo-tasks.py check`, the workflow's token) refuses anything but the default branch's
+  workflow on an onboarded repo with valid inputs, and refuses while a pull request of an earlier run is open. The
+  OpenBao role is unchanged.
+- **The session writes files, but only into its folder.** Same limits as the read-only tasks: `Read`, `Grep`, `Glob`,
+  `Write`, `dontAsk`, no Bash, web, MCP or plugins, writes only in its output folder, a pre-push hook that refuses
+  every ref. A step outside it (`repo-tasks.py finish`) parses and re-renders every file (front matter, `status:
+  draft`, a category the run asked for, evidence that names tracked files and real lines, a component of
+  `docs/project.yaml`), sanitises the text as the comments are, and runs **gitleaks** on it with the default rules
+  from an explicit config and no ignore file, so nothing the session wrote can turn a rule off; a hit drops that idea,
+  or refuses the roadmap. Without gitleaks on `PATH` nothing is published.
+- **One pull request, opened outside the session**, by a step of the run job with the token broker's gh and git: the
+  owner's token when stored, else the tasks App (the workflow's own token stays read-only). It takes the next free
+  feature numbers at that moment (the default branch, the factory and Make feature branches of open pull requests,
+  and the feature files open `portfolio/*` pull requests add), commits on `portfolio/ideas-<date>` or
+  `portfolio/roadmap-<date>`, and its pre-push hook allows only that branch. It never merges.
+- **Web search only in the roadmap's competitor scan** (decision 4), and only when the dispatch asks for it. It is a
+  second session, the only one of any task with `WebSearch` and `WebFetch`: it runs in an empty folder, may read
+  only a short brief the first session wrote, is denied the checkout, and writes only its own folder. The brief is
+  checked first (length, no link, code, markup, host or address, gitleaks) and shown in the pull request verbatim, so
+  what could reach the web is visible to the owner. Its rows keep their `https` source links; everything else follows
+  the usual sanitising. Splitting the scan off keeps a session that reads private code away from a tool that can send
+  data out.
+- **The code graph.** CodeGraphContext answers only the portfolio-map pod's own app, and the pod admits the runners
+  only to its internal key-lookup port, so the ideation session gets no graph MCP. It reads graphify's committed
+  `docs/graph/GRAPH_REPORT.md` and `graph.json` when the repo has them (ADR 0115's code-graph pull requests) and a
+  summary that `repo-tasks.py prepare` computes (folders, largest files, the files changed most in 180 days).
+- **Coding tool:** Claude Code, as for the read-only tasks.
+
+#### As built (2026-11-29): the operations views and Slack notifications (phase 11)
+
+portfolio-map feature 028:
+
+- **Settings → Worktrees, Usage, Agent profiles, Notifications on both instances; writes only on the local one.** The
+  cluster pod shows them read-only: runners keep no worktrees, so Worktrees lists the factory jobs in flight from their
+  status comments. On the local instance *Clean up* removes a git worktree of a configured clone only when its branch's
+  newest pull request is merged and `git status --porcelain` is empty (checked again just before), never a locked one
+  or the clone, and never with `--force`; branches stay.
+- **Usage comes from the GitHub Actions API**, not from the runners: the runs of each repo's
+  `.github/workflows/portfolio-tasks.yaml` (which calls `portfolio-tasks.yaml`, `portfolio-task.yaml` and
+  `portfolio-agent-tasks.yaml` here), their jobs' runner time and conclusion, and the factory step's log searched for a
+  rate or usage limit. The reader App `cloudutsuk-portfolio-reader` gains `actions: read` for it (infra-local
+  manifest). The factory's status comment carries no reason for a needs-human stop yet, so a rate-limit stop is a run
+  whose factory log met a limit and that failed.
+- **Agent profiles are edited as pull requests.** A repo's `.factory/config.json` (models per role and reviewer,
+  `max_rounds`) with portfolio-map's WriteAuth, and `.github/actions/portfolio-tasks/lib/profiles.yaml` here (a task's
+  plugins from `allowed`, an agent task's model), edited line by line so the comments stay and checked by parsing the
+  result back. Both only from the local instance. A profiles.yaml PR is a change to every repo's CI and a deploy of
+  this repo: it is opened for review and nothing in portfolio-map merges it. The factory has no effort setting; the
+  view says so instead of offering one.
+- **Slack from the pod.** The pod posts when a job's published stage becomes needs-info, needs-human or done
+  (recommended), once per (repo, PR, job, stage), recorded in its state SQLite on the `codegraph` volume, so a restart
+  sends nothing twice; the first check after it is turned on records the jobs already waiting instead of sending them.
+  The message has the repo, the feature, the job, the stage and links (PR, run, board), never a token. The webhook is
+  a key of its own, `slack_webhook` in `kv/platform/portfolio-map` (read by the cluster-wide store, which already
+  reads that path), stored by infra-local `host/portfolio-map/slack-webhook.sh`; the alerts channel's webhook in
+  `kv/mon/alertmanager` stays Alertmanager's. An empty placeholder keeps the ExternalSecret synced until the owner
+  stores one, and the pod sends nothing while it is empty. *Send test* is for the admin groups.
+- **Amended 2026-11-30: Web Push instead of Slack** (owner: no Slack at all; portfolio-map ADR 0003). The pod sends a
+  Web Push to each device that turned it on in the installed app, signed with a VAPID key pair in
+  `kv/platform/portfolio-map` (`vapid_private`, `vapid_public`; infra-local `host/portfolio-map/vapid-keys.sh`,
+  ExternalSecret `portfolio-map-push`). The events and the once-per-stage rule are unchanged. Subscriptions are per
+  user in the state SQLite, only on the known push services; the admin groups subscribe on both instances (a
+  per-user preference, not a repo write). The Slack webhook, its Secret, volume and script are removed.
+
+#### Amendment (2026-11-30): the board's Ready starts a build
+
+[ADR 0132](#adr-0132): the pod's dispatches (decision
+4) now include `portfolio-tasks.yaml` task `build`, which starts the software factory on a task the owner marked ready
+on the board, with the approval passed as `--approved-by`. Only an admin's own dispatch is taken.
+
+## ADR-0129: Repos track their work in epic/: Epic per repo, Story per phase, Sub-task per task
+{: #adr-0129 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-11-29 · `portfolio-map`, `claude-skills`, `homelab-gitops`, `infra-local`</span>
+
+#### Context
+
+[ADR 0128](#adr-0128) made each
+portfolio repo a Jira mirror with four levels: Epic = the repo, Story = a phase of a plan, Task = a feature file
+(owned by the Epic and linked to its phase's Story, because Jira lets a Task have only one parent), Sub-task = a
+feature's `## Done when` item or `subtasks:` entry. The work itself lives in four kinds of file: `docs/plan.md` and
+`docs/plans/*.md` (phases as rows of a Progress table, ids like `plan/11` or `auto-claude-features/14`),
+`docs/features/NNN-slug.md` (a `phase:` key names the row), and `docs/worklog/*.md` plus `## Work log` sections
+(terminal summaries, posted to Jira as comments).
+
+On 2026-11-29 the owner asked what onboarding a repo means, and for it to write a folder named `epic` at the repo root
+instead: a root `EPIC.md`, one folder per phase with a file describing the phase, and one Markdown file per task in
+its phase's folder, each written like a Jira issue (title, summary, description, assignee, who asked for it, and
+comments on the work done) and each mapping straight to its Jira issue. The same day the owner decided that a repo has
+one plan with all its phases in one list, and asked for Jira-like names in the UI.
+
+Forces:
+
+- A phase is a table row today, so it has no place for its own description, assignee or comments, and a feature
+  finds its phase through a string that changes when plans are merged.
+- The Task-plus-link hierarchy needs an issue link type, which differs per site and which phase 15 still had to check
+  on a real site; Jira's native three levels (Epic, Story, Sub-task) need none.
+- Done-when items as Sub-tasks make a Jira issue of every acceptance check, numbered by position, so reordering them
+  renumbers the issues.
+- No repo is connected to Jira yet: 13 repos are onboarded and none has a `jira:` block (checked 2026-11-29), so the
+  hierarchy can change without moving any Jira issue.
+- The software factory, the runners' `portfolio-tasks`, the terminals and the portfolio's writers all read or write
+  `docs/features/`; changing the layout touches each of them.
+
+#### Decision
+
+1. **Each repo tracks its work in `epic/` at the repo root**, in portfolio-map's `portfolio-epic/v1` format
+   (`docs/reference/epic-format.md` there): `epic/EPIC.md` for the repo, `epic/NN-slug/PHASE.md` per phase (a
+   two-digit number that is the phase's order and id), `epic/NN-slug/NNN-slug.md` per task (today's feature number,
+   unique across the repo and never changed), a reserved `epic/backlog/` phase for tasks not yet placed, and
+   `assets/` next to the files that link images. `docs/plan.md`, `docs/plans/*.md`, `docs/features/` and
+   `docs/worklog/` are replaced by it. `docs/project.yaml` stays as machine config only (type, components, relations,
+   the Jira block, the default coding tool) with `schema: portfolio/v2`, which refuses `plan`, `plans` and `phases`.
+2. **Jira mirrors it with its native levels.** The repo is an **Epic**, each phase a **Story** whose parent is the
+   Epic, each task a **Sub-task** whose parent is its phase's Story; the backlog is a Story named *Backlog*. A task's
+   `## Done when` is a checklist in its file and in its Sub-task's description, not separate issues. Issues are found
+   by the entity property `portfolio.id` (`<repo>`, `<repo>/phase/<NN>`, `<repo>/task/<NNN>`), as before.
+3. **Each file reads like a Jira issue.** Front matter: title, summary, status (`todo`, `in-progress`, `done`,
+   `blocked`, `rejected`, with `ready: true` as the owner's approval for the factory), priority (Jira's names),
+   assignee and reporter (GitHub logins), labels, created, updated; tasks keep the factory's keys. Assignee and
+   reporter are mapped to Jira account ids in each Jira account's config (OpenBao, edited in the portfolio UI), never
+   in a repo. Jira's Reporter is set only where the site allows the API to set it; a *Requested by* line in the
+   description always says who asked.
+4. **Comments are an append-only `## Comments` section** in each file, written by people, the software factory, the
+   terminals and the runner agent tasks in their own pull requests. Each entry is posted to its node's issue once,
+   after the merge, by a key derived from its heading. Comments made in Jira are not pulled back. Terminal summaries
+   (the `## Work log` of ADR 0128 decision 7) become such entries.
+5. **The repo still leads, one way.** Jira keys are not written into the files: the path gives the id, and the key
+   stays in Jira and the portfolio pod's sync state, which the runners' key lookup reads (ADR 0128's amendment).
+6. **One format.** Every onboarded repo is migrated, one pull request per repo, with `git mv` so history follows and
+   task numbers kept. Tools read both layouts only while repos migrate; the plan ends by removing the old reader.
+   The UI names the levels Epic, Phase and Task.
+
+This supersedes, in ADR 0128, the hierarchy in decision 6 (Task linked to a Story, Sub-tasks from Done when), the
+plan and feature file layout its decisions and amendments assume (`docs/plan.md` phases, `docs/features/`, `phase:`,
+`subtasks:`) and the `docs/worklog/` files of decision 7's amendment. The rest of ADR 0128 stands: the repo leads,
+accounts in the portfolio UI and OpenBao, the sync in the pod, keys in branches, commits and PR titles, the factory as
+the engine, writes as the owner. The work is portfolio-map's plan `docs/plans/epic-layout.md`.
+
+#### Considered options
+
+1. **`epic/` with Epic per repo, Story per phase, Sub-task per task** (chosen): one file per Jira issue, Jira's
+   native levels, no link types, phases that can carry their own description and comments.
+2. **Keep `docs/features/` with `phase:`, and add fields and comments to it**: the smallest change, but a phase stays
+   a table row with nowhere to describe it, the Task-plus-link hierarchy stays, and the owner asked for the folder
+   layout.
+3. **The repo as an overview and each phase as a Jira Epic** (tasks as Stories, Done when as Sub-tasks): more room per
+   phase, but the repo would have no issue of its own, Jira's Epic list would mix phases of every repo, and
+   checklists would again be issues.
+4. **A two-way sync** (Jira edits and comments pulled back into the repo): people could work from Jira, but edits in
+   two places conflict, a Jira edit would reach the repo without a reviewed pull request, and ADR 0128 already
+   rejected it.
+5. **Write each issue key back into its file**: the key visible on GitHub, but every sync that creates issues would
+   need a pull request the owner merges, conflicting with the open ones, for a value the path already determines.
+
+#### Consequences
+
+- Good: a file is a Jira issue, field for field, readable on GitHub without the portfolio; a phase has its own
+  description, exit criteria, assignee and comments.
+- Good: Jira needs nothing beyond its default issue types: no link type, nothing that differs per site.
+- Good: one format and one plan per repo; the Progress table in `EPIC.md` is generated from the phase files, so it
+  can't drift.
+- Bad: **a migration in every onboarded repo** (13 today), and changes in the software factory (task discovery,
+  comments, version bump), the runners' `portfolio-tasks` (task detection, key lookup, ideation output), the
+  terminals (context pack, proposals, close) and every portfolio writer. Phase ids change (`auto-claude-features/14`
+  becomes `29`); the migration keeps the old ids in each `PHASE.md` until the old reader is removed.
+- Bad: links into `docs/features/` from other repos and the blog break with the move; each migration leaves a table of
+  old and new paths and the plan fixes the known links.
+- Bad: Done-when items are no longer Jira issues, so they can't be assigned or tracked separately in Jira; QA's ticks
+  show as a checklist in the Sub-task's description.
+- Bad: a Sub-task can't hold Sub-tasks or be ranked on a board apart from its Story, and moving a task to another
+  phase means changing a Sub-task's parent, which some sites refuse through the API; the sync then reports it for the
+  owner to do in Jira.
+- Bad: no repo should be connected to Jira before the sync is remapped, or its issues would need cleaning up by hand.
+
+#### Related
+
+- [ADR 0128](#adr-0128) (superseded
+  in part: the Jira hierarchy and the plan, feature and work-log files)
+- [ADR 0118](#adr-0118) (the readiness check and
+  runner builds, which now find task files under `epic/`)
+- [ADR 0114](#adr-0114) (the portfolio's cluster instance)
+
+## ADR-0130: Projects group repos in the portfolio map, release notes are written in CI, and coding-tool usage is kept in the portfolio map
+{: #adr-0130 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-11-29 · `portfolio-map`, `homelab-gitops`, `infra-local`</span>
+
+#### Context
+
+The portfolio map (ADR 0114) shows one repo at a time: its Epic, phases and tasks
+([ADR 0129](#adr-0129)), its changelog, issues and context. On
+2026-11-29 the owner asked for three things that span repos:
+
+- **Projects.** A window per project, where a project is a group of repos (for example *Wardens*: platform-wardens,
+  wardens-deploy and the warden-* repos), with its repos, context, changelog, issues and pull requests, and the same
+  kind of window for each phase of a repo.
+- **Release notes.** A CI step that writes a release note from each merged pull request's changes, and a Release
+  notes tab with a summary, filtered by project and by phase.
+- **Usage.** Claude Code's and GitHub Copilot's tokens (in, out, cache), cost and sessions, per project, per phase and
+  per terminal session.
+
+Forces:
+
+- The repos are private on GitHub Free: no branch protection, no required checks, no rulesets.
+- The software factory and the terminal sessions push to their own pull request branches while the PR is open
+  (ADR 0118, ADR 0128 decision 7), so another writer on those branches makes their next push fail.
+- A push made with the owner's token starts every push workflow; a push made with a workflow's own token starts none.
+- No cloud model may be paid for here: the homelab LiteLLM (ADR 0022) is the model for CI text.
+- Mimir keeps 15 days and puts OTLP resource attributes only on `target_info`; it ingests no delta temporality, and
+  Claude Code exports delta by default. Loki keeps 15 days and stores OTLP attributes as structured metadata.
+- The owner is on a Claude Pro subscription, so the cost Claude Code reports is what the API would have charged, not a
+  bill.
+
+#### Decision
+
+1. **A project is a group of repos**, kept as data in portfolio-map's `projects.yaml` (schema in the same repo), read
+   from its default branch by both portfolio-map instances and changed through a pull request from the project
+   window. A repo may be in more than one project. Each repo keeps its own `epic/`; the project window adds them up.
+   In Jira a project is a label, `project-<id>`, on every issue of its repos; there is no new issue level.
+2. **A phase window** shows the phase's details, its context (the project's, the repo's and its own, each under its
+   own heading), its changelog and release notes filtered to its tasks, and its counts by status.
+3. **Release notes are written after the merge by a reusable workflow**, homelab-gitops
+   `.github/workflows/release-notes.yaml`, on the `homelab` runners, called by each repo on
+   `pull_request_target: closed` for merged PRs:
+   - it reads the PR's description, files and diff (capped), the tasks it names (task files under `epic/`, a
+     `factory/NNN-*` or `portfolio/session-*` branch, `<repo>/task/NNN` or `Task: NNN` lines) and their phases;
+   - it asks the homelab LiteLLM model for the note, with a virtual key `release-notes` in `kv/ci/release-notes`,
+     read through OpenBao role `release-notes` (bound to the workflow at `refs/heads/main`); when the model fails, the
+     note is the title and the description's first paragraph, marked `model: none`;
+   - it posts the note as one PR comment (edited in place on a re-run), then commits it to `RELEASES.md` at the repo
+     root on the default branch with the **workflow's own token** (`[skip ci]`), one entry per PR with a
+     machine-readable marker (PR, tasks, phases, kind), serialised per repo and retried on a race. A PR that changes
+     only `RELEASES.md` gets no note.
+4. **Coding-tool usage is kept in the portfolio map, with no telemetry pipeline** (the owner's change of
+   2026-11-29, before anything was in use). The portfolio-terminal host owns each session: it reads the session's
+   Claude Code transcript (`~/.claude/projects/<cwd slug>/<session id>.jsonl`, the session id it started Claude Code
+   with, else the newest file of that folder), totals each assistant message's `usage` block (input, output, cache
+   read, cache creation) per model incrementally (it tails the file), and puts the totals in the session's status and
+   a final total at *Close*. The portfolio map stores each session's usage, tagged with repo, phase, task, host and
+   tool, in its state SQLite (`state_dir`, on the PVC); the terminal panel shows the live and final totals, and the
+   project and phase windows the sums (by model, day and tool) and the session list. The runner tasks (homelab-gitops
+   portfolio-tasks) post their usage when they finish to the portfolio map's internal port (8788, as the Jira key
+   lookup), from Claude Code's JSON result, tagged with repo, task, job and run id: a narrow endpoint, checked, and
+   idempotent per run. Nothing is sent to `mon`, and the owner's `~/.claude/settings.json` is not changed.
+5. **Cost is an API-price estimate**: tokens times the API list price per model, from a small price table in the
+   portfolio map's config, labelled so. Copilot CLI is best effort: its premium requests when its logs show them, else
+   *not reported*.
+
+#### Considered options
+
+1. **Projects in homelab-gitops or in each repo's `docs/project.yaml`**: homelab-gitops is deploy state and a change
+   there is a deploy; a project field per repo has no place for the project's own name, context and order, and two
+   repos could disagree. Not chosen.
+2. **A Jira component per project**: components belong to one Jira project, and a group of repos can span Jira
+   projects. A label works across them. Not chosen.
+3. **The release note written into the PR branch before the merge as a required check**: GitHub Free can't require a
+   check on a private repo, and a bot commit on the branch makes the factory's and the terminals' next push fail. Not
+   chosen.
+4. **A PR per note**, or a bot commit with the owner's token or the writer App: a PR per note is what the owner ruled
+   out; the owner's token starts every push workflow (an image build per note); the writer App is being retired
+   (ADR 0128). Not chosen.
+5. **Notes only as PR comments**: the owner asked for a file in the repo too. Kept as the first, always-written copy.
+6. **OpenTelemetry to `mon`** (the first version of this decision: Claude Code's metrics and events from the hosts,
+   the terminals and the runners to the OTLP gateway, read back from Loki through Grafana): a second pipeline, a
+   change to the owner's own settings on each host, 15 days of history and per-process counters that collide in Mimir,
+   for numbers the terminal host and the runner already have. Built on 2026-11-29 and reverted the same day before
+   use. Kept as a possible later add-on for sessions outside the portfolio map.
+
+#### Consequences
+
+- Good: a project and a phase each have one window with everything about them; release notes exist for every merged
+  PR without anyone writing them, linked to tasks; usage is visible where the work is, at no cloud model cost.
+- Good: no workflow loop and no extra PRs; a failed commit still leaves the PR comment.
+- Bad: `RELEASES.md` commits on the default branch are by `github-actions[bot]`, not the owner, and every merged PR
+  adds a second commit to the default branch.
+- Bad: the release notes need each repo to add the caller workflow, and the notes are as good as a local model's.
+- Good: usage history lasts as long as the portfolio map's state, and each session is one row with its repo, phase,
+  task, host and tool.
+- Bad: only sessions the portfolio map starts (terminals, runner tasks) are counted; the owner's own sessions on the
+  hosts are not.
+
+#### Related
+
+- [ADR 0128](#adr-0128): the owner
+  identity, the runner tasks and the terminals.
+- [ADR 0129](#adr-0129): the `epic/` layout this builds on.
+- portfolio-map `epic/95-projects-releases-and-usage/` (the plan, phase 95).
+
+## ADR-0131: Renovate gets the private wardens wheel the way agent-ci does
+{: #adr-0131 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-25 · `homelab-gitops`, `infra-local`, `platform-wardens`</span>
+
+#### Context
+
+Renovate (ADR 0125) relocks each repository's `uv.lock` itself. The six warden agent repositories and platform-wardens'
+template projects depend on the private `wardens` library, which isn't on any package index: it is a wheel inside the
+signed OCI image `platform/wardens-py` in Zot (ADR 0105, 0111), and each repository's `pyproject.toml` finds it with
+`find-links = [".wheels"]`, a git-ignored folder that agent-ci's `wheel` job fills after it verifies the image's
+Cosign signature. Renovate's job had no such step, so every relock in those repositories failed and their Python group
+pull requests couldn't update `uv.lock` (2026-11-24).
+
+#### Decision
+
+Renovate gets the `wardens` wheel the way agent-ci does (owner's choice, 2026-11-25):
+
+1. OpenBao role `renovate` also reads `kv/ci/zot-pull`, the read-only Zot account agent-ci uses (infra-local #214).
+2. For a repository whose `pyproject.toml` uses `find-links = [".wheels"]`, the Renovate job fetches that
+   `pyproject.toml` and its `Dockerfile`, runs the `wardens-wheel` action (the Cosign signature with the platform key,
+   the version pin), and puts a `uv` wrapper first on `PATH` that copies the verified wheel into the git-ignored
+   `.wheels/` before each lock (homelab-gitops #463).
+3. Nothing else about the wheel changes: no package index, and agent-ci stays the only path that publishes an agent.
+
+#### Considered options
+
+1. **Fetch and verify the wheel as agent-ci does** (chosen): the same signature check and pin as the agents' CI, one
+   more secret path for role `renovate`, no new service.
+2. **A Nexus PyPI hosted repository for the wardens wheel**: uv would find it like any package, but it adds a write
+   path to Nexus, a second copy of a signed artifact outside Zot, and credentials for publishing it.
+3. **No Renovate Python updates in those repositories**: nothing to build, but the agents' dependencies, security
+   fixes included, would go stale.
+
+#### Consequences
+
+- Good: the six agents' Python group pull requests update `uv.lock` with the verified wheel, and CI passes (run
+  45469700314, 2026-11-25, verified the wheel in all seven repositories).
+- Good: the wheel Renovate locks against is the same signed, pinned wheel agent-ci builds with.
+- Bad: role `renovate` can now pull private images from Zot; it still can't push.
+- Bad: a new repository that uses `.wheels/` gets the wrapper only if its `pyproject.toml` matches the pattern the job
+  looks for.
+
+#### Related
+
+- ADR 0105 (the wardens wheel image), 0111 (agent-ci), 0125 (Renovate).
+- Dependency updates by a self-hosted Renovate
+
+## ADR-0132: A task marked ready on the portfolio board is the owner's approval for a factory build
+{: #adr-0132 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-11-30 · `homelab-gitops`, `portfolio-map`, `claude-skills`</span>
+
+#### Context
+
+The software factory builds a task only when `ready: true` (an `epic/` task with `status: todo`) or `status: ready`
+(`docs/features/`) is on the base branch: that line is the owner's approval to spend a job on it, and setting it takes
+a pull request, a review and a merge (ADR 0118's label, readiness check and plan). portfolio-map's board shows the
+tasks as cards, and the owner wants dragging a card from *To do* to *Ready* (or a *Mark ready* toggle) to be instant
+and to start the factory for that task at once (owner decision 2026-11-30). A pull request per drag is slow, and it
+would put the board's own state, not a change to the work, through review.
+
+#### Decision
+
+1. **The board's *Ready* is the owner's approval.** portfolio-map stores the readiness record itself (who, when); the
+   task file is not changed and no pull request is opened.
+2. **The approval is passed to the factory explicitly**: `factory.py create <feature> --approved-by <login>
+   [--approved-at <ISO-8601 UTC>]` and `factory.py check <feature> --approved-by <login>` (software-factory 0.16.0)
+   take a task with `status: todo` and no `ready: true`, or a `docs/features/` file in `draft` or `ready`. Done,
+   rejected, in-progress, blocked, a file not on the base and one with a job are still refused. `job.json` keeps the
+   approval, and the factory's pull request and the task's `factory` comment say *Marked ready on the board by
+   @login at time*. `factory.py queue` doesn't change: a plain `/factory run` never builds a task without
+   `ready: true`.
+3. **Local instance:** portfolio-map runs headless `/factory run <feature> --approved-by <login>` in the repo's main
+   checkout.
+4. **Cluster instance:** portfolio-map dispatches the repo's `portfolio-tasks.yaml` on the default branch with the
+   owner's token, inputs `task=build`, `feature=<NNN>`, `approved_by=<login>`. `build-check` reads no secret and
+   refuses unless `github.actor` and `github.triggering_actor` (a re-run) are `approved_by`, that login is an **admin** of the repository (the owner), the repo
+   has `.factory/`, and the feature is on the default branch with an approvable status and no open factory pull
+   request. Then one `portfolio-task.yaml` run, task `implement`: the readiness check first (`factory.py check
+   --approved-by` and intake as a preflight), and the build only when it passes. Nothing merges; the owner still
+   merges the factory's pull request.
+
+#### Considered options
+
+1. **The board keeps the record and passes `--approved-by` (chosen)**: instant, the same readiness check and guards
+   as a labelled pull request, and the approval is named on the factory's pull request.
+2. **The board opens and merges a pull request that sets `ready: true`**: keeps the file as the record, but every
+   drag waits for CI and a merge, and an agent merging would break the never-merge rule (ADR 0128).
+3. **Let any account with write access dispatch a build**: simpler, but a collaborator could spend the owner's
+   Claude Code subscription and the owner's token on work the owner never approved.
+
+#### Consequences
+
+- Good: a drag to *Ready* starts the build within a minute, and the approval is on the pull request and the task.
+- Good: the same readiness check, token broker, pre-push hook, gh wrapper and merge guard as every other build.
+- Bad: the record of approval lives in portfolio-map, not in the repo, until the factory's pull request (which names
+  it) is merged. A board approval that never reached a build leaves nothing in git.
+- Bad: the readiness check runs in the build's own run job, which holds the write tokens, because OpenBao role
+  `portfolio-check` takes `pull_request` events only. The check session still has read-only tools, and the feature
+  text it reads is the default branch's, already reviewed.
+- Bad: a check that fails (intake's questions) is reported in the run's summary, not on a pull request; the owner
+  answers in the task file and marks it ready again.
+
+#### Related
+
+- CI runners and image builds, task 050
+- homelab-gitops `.github/actions/portfolio-tasks/README.md`, *Build: a task marked ready on the board*
+- claude-skills software-factory 0.16.0 (`reference/feature-format.md`, *Marked ready on the board*)
+
+#### As built: the result for the board (2026-12-01)
+
+A build marked ready on the board has no pull request to comment on, and the run's step summary is not served by the
+REST API, so the board couldn't show how it ended (the first one, job-hunter-agent 033, stopped at intake with
+questions). `portfolio-task.yaml`'s report job now also uploads, for source-pr 0, the run's `factory-result`
+artifact: `result.json` with the feature id, the factory's stage, the headline, the details (intake's questions, the
+readiness check's reasons) and the PR and run links, kept 14 days. portfolio-map (its task 067, ADR 0004 as-built
+note) finds the run, reads the artifact with the reader App's `actions: read` and shows the outcome on the task's
+card. A build queued by a pull request is unchanged: its outcome stays a comment on that pull request.
+
+## ADR-0133: LinkedIn posts shared with Hermes become blog, lab or feature ideas, parked by the Claude Code lane on the owner's yes
+{: #adr-0133 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-02 · `homelab-gitops`, `sakharams.github.io`</span>
+
+#### Context
+
+The owner reads LinkedIn on the phone and wants a post worth acting on to end up on the Cloudutsuk Platform's
+pending list: a blog idea in the workspace `BLOG-TRACKER.md` (the `/blog-tracker` skill), or a lab or feature in
+the owning repo's plan (`epic/backlog/`, or the plan's Progress table). Today a link sent to Hermes on WhatsApp
+becomes a Kanban card that a worker summarises (ADR 0106), and nothing is recorded.
+
+- WhatsApp already delivers every self-chat message to the Hermes gateway (the Baileys bridge, ADR 0064). There
+  is no separate webhook to add: the auto-loaded `whatsapp-router` skill is the event handler.
+- Hermes runs in `platform` as uid 10000 with a read-only root and no checkouts. The tracker and the repos are on
+  the DGX Spark, where the `spark-cc` lane (ADR 0107) runs Claude Code on Kanban cards.
+- LinkedIn shows a login wall to most tools. Signing in a tool with the owner's account risks a ban and breaks
+  LinkedIn's terms.
+- Many shared posts aren't worth tracking, and each lane card is a Claude Code run on the owner's subscription.
+
+#### Decision
+
+- **Router rule.** A LinkedIn link (`linkedin.com/posts|pulse|feed/update`, `lnkd.in`), or any link starting with
+  `idea:`, goes to a new skill `platform-idea` instead of `hermes-kanban`, unless the owner's words ask for
+  something else. Other links are unchanged.
+- **Analyse on Hermes, free.** `platform_idea.py analyse` puts a card on Hermes' board for the default profile with
+  the skill force-loaded (`--skill platform-idea`). The worker (`qwen3.6-35b-a3b`) reads the post with
+  `web_extract`, then the browser without signing in, then the text the owner pasted. It writes a proposal: key
+  points, type (`blog`, `lab`, `feature` or `skip`), working title, angle, repo, tech, priority, overlap with what
+  the platform has. It saves it with `platform_idea.py save` to `/opt/data/ideas/<card>.json`, and its result asks
+  the owner on WhatsApp whether to park it.
+- **The owner decides.** "yes" (optionally "as a lab", or with a note) runs `platform_idea.py park`; "no" runs
+  `drop`; `list` shows the waiting ones. Nothing is recorded without a yes.
+- **The Claude Code lane records it.** `park` creates a card assigned to `spark-cc` with the proposal and what to
+  do:
+  - A blog idea: the `blog-tracker` add step in `BLOG-TRACKER.md`, edited in place at the workspace root. It's
+    not in git; this is the one file outside a worktree the card allows. No pull request.
+  - A lab or feature: a task in the owning repo's `epic/backlog/` through the `project-manager` skill, or a
+    Planned Progress row in the repo's plan when it has no `epic/`. One pull request.
+  - In both cases an existing entry for the same idea gets this post as context instead of a duplicate.
+
+  The card ends in `review` with what was added. Blog cards have no pull request, so the lane doesn't complete
+  them by itself: the owner completes them on the board.
+- `kanban_add.py` gains `add_card()` (used by `platform_idea.py`), a `--skill` option, and an optional runtime cap
+  (none for lane cards, which the lane times itself). Its idempotency key now includes the assignee.
+
+#### Considered options
+
+1. **Router skill, Hermes analysis, owner's yes, lane writes (chosen):** reuses the WhatsApp bridge, the board
+   and the lane. The analysis costs nothing on the local model, and Claude Code runs only for ideas the owner
+   keeps.
+2. **Park every link automatically:** one fewer message, but a Claude Code run and a tracker entry for every post,
+   most of them noise.
+3. **Hermes writes the tracker itself:** it would need a writable checkout or a GitHub App with write access in the
+   pod, and `BLOG-TRACKER.md` isn't in any repo. The lane already has both.
+4. **A webhook from the WhatsApp Cloud API:** needs a business number. The owner's personal number in self-chat
+   has no webhook, and the bridge already delivers each message as an event.
+5. **Watch every chat and group for LinkedIn links:** Hermes would read other people's messages. It stays in
+   self-chat: the owner forwards a post to it.
+
+#### Consequences
+
+- Good: a post seen on the phone becomes a tracked blog, lab or feature idea with two messages, and the tracker
+  and repo plans stay the single pending lists.
+- Good: proposals are on the data volume, so Velero keeps them, and `list` shows the ones not answered yet.
+- Bad: a post behind LinkedIn's login wall is analysed from the pasted text only. Without pasted text the worker
+  says so and asks for it.
+- Bad: blog-idea cards stay in `review` until the owner completes them, and the notification when the lane
+  finishes depends on Hermes notifying review moves (it notifies done and blocked).
+- Bad: the quality of the type and repo pick rests on the small local model. The lane checks the repo before
+  recording, and the owner can redirect it ("yes as a lab").
+
+#### Related
+
+- ADR 0064 (Hermes as a personal assistant on WhatsApp)
+- ADR 0106 (the router skill and Hermes' Kanban board)
+- ADR 0107 (the Claude Code lane on the board)
+
+## ADR-0134: Chat model: serve Qwen3.6-35B-A3B in NVFP4 at half the memory
+{: #adr-0134 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-03 · `homelab-gitops`, `job-hunter-agent`</span>
+
+#### Context
+
+The DGX Spark runs hot: 70-90 °C under load. On 2026-12-04 at 02:36 IST its GB10 was at 78 °C and 95 % busy.
+Over the 7 days before, DCGM shows 61 °C on average and 86 °C at the peak. The owner asked for a smaller chat
+model, about half the memory of today's, with answers as good.
+
+Today `vllm-chat` serves `Qwen/Qwen3.6-35B-A3B-FP8` (ADR 0081): 37.5 GB of weights in a 0.36 slice (42.7 GB on
+the GPU), which the model arbiter counts as 54 GB (ADR 0063). It is a mixture of experts with 3B parameters active
+per token, decoding at about 40 tokens/s for one request.
+
+Two things measured while planning shape the decision:
+
+- **The heat follows busy time, not memory.** vLLM had a request running in 94 % of its 10-second log intervals
+  over 14 hours (747 chat calls). Free memory doesn't cool the GPU; fewer seconds of decoding does.
+- **One caller sends most of the work.** In those 7 days job-hunter sent 3.2M of the chat model's 4.5M output
+  tokens (wardens-eval-ci 0.85M, terraform-drift 0.2M, Hermes 0.12M, the rest under 40k each). From 2026-12-03
+  20:00 it kept the model busy all night, outside its usual 08:00-20:00.
+
+So a smaller model only helps if it also spends less GPU time per token, with equivalent quality.
+
+#### Decision
+
+Keep the model and change its number format. `vllm-chat` will serve NVIDIA's NVFP4 build of the same model,
+`nvidia/Qwen3.6-35B-A3B-NVFP4` (Apache 2.0, 23.4 GB, checked on Hugging Face 2026-12-04, revision
+`1355db6a052410cfd62085d94b58866fd0f2c3c5`), under the same served name `qwen3.6-35b-a3b`:
+
+- **Memory:** the GB10 has FP4 tensor cores. Weights drop from 37.5 GB to 23.4 GB (including the vision
+  weights `--language-model-only` skips), so the slice goes from 0.36 to about 0.20-0.22. The arbiter's `size_gb`
+  is set from the measured `MemAvailable` drop, expected about half of today's 54 GB.
+- **Heat:** each token reads half the bytes. Community GB10 recipes report 77 tokens/s for one request with this
+  checkpoint (108 with its MTP head) against our 40 in FP8. The same traffic then keeps the GPU busy for about
+  half the time.
+- **Quality:** independent measurements put it at 96.9-100 % of FP8. QDA: GPQA Diamond 85.0 against 86.0 for
+  BF16, LiveCodeBench 81.4 against 81.8. Red Hat's NVFP4 build: 100.2 % of the base on GPQA Diamond. Unsloth
+  measured the NVFP4 build thinking no longer than FP8.
+- **Callers:** no change. Same name, same context (128k), tool parser and reasoning parser.
+
+It goes live only after a spike shows the pinned image (`nvcr.io/nvidia/vllm:26.07-py3`, driver 580) runs
+NVFP4 MoE kernels on sm_121, and after the wardens evals and a job-hunter and Hermes check give equivalent
+results. Task 057 holds the steps.
+
+Alongside, job-hunter's token load is cut at the source (task 058). That is the larger and cheaper lever.
+
+#### Considered options
+
+1. **NVFP4 build of the same model** (chosen): half the memory, about twice the decode speed, 97-100 % of
+   FP8 quality, no caller change. Risk: the NVFP4 MoE kernels may need a newer vLLM than 26.07, and newer
+   images need a driver newer than 580 (the 26.09 image failed with `CUDA_ERROR_UNSUPPORTED_PTX_VERSION` on
+   2026-10-29). If so, the driver upgrade is a sudo step for the owner.
+2. **A smaller dense model** (Qwen3.6-27B or Qwen3.8-27B, about 27-30 GB in FP8): every token reads all 27B
+   parameters, about nine times the 3B active today. On the GB10's memory bandwidth that is slower and hotter
+   per token, the opposite of the goal (ADR 0081 ruled it out for speed).
+3. **Gemma 4 26B-A4B as the chat model** (already served, ADR 0056): 42 GB in FP8 is not half, it has a 32k
+   context against 128k, and it lags Qwen3.6 on reasoning and coding.
+4. **NVIDIA Nemotron 3 Nano 30B-A3B (NVFP4):** about the same size and speed as option 1, but far behind on
+   quality (GPQA about 40 against 84 in public comparisons).
+5. **gpt-oss-20b** (MXFP4, about 13 GB): the chat model until 2026-10-16, replaced for quality (ADR 0046, 0049).
+6. **Only cap the GPU's power or clocks:** the GB10 reports no settable power limit (`nvidia-smi` shows `[N/A]`).
+   A clock cap trades heat for slower answers without cutting work. Kept as a last resort.
+
+#### Consequences
+
+- Good: about half the memory, so the chat model and Gemma (or image-gen) fit together without the arbiter
+  unloading one. That also makes routing between the two chat models practical later.
+- Good: the same requests finish in about half the GPU time, so the Spark runs cooler under the same traffic.
+- Good: callers, LiteLLM and the wardens manifests don't change. Run records still show the served model.
+- Bad: answers can drift slightly (1-3 % on hard benchmarks). The eval gate in task 057 decides, and the FP8
+  weights stay on the models claim for a quick rollback until task 046 decides about old weights.
+- Bad: a different checkpoint family to keep pinned and recheck when NVIDIA updates it (Renovate doesn't watch
+  Hugging Face revisions).
+
+#### Related
+
+- AI models and gateway, tasks 057 and 058
+- ADR 0081 (Qwen3.6-35B-A3B), ADR 0063 (model arbiter), ADR 0051 (scale to zero), ADR 0056 (Gemma 4)
+
+## ADR-0135: Task-based routing: a chat-auto alias on LiteLLM's complexity router, thinking per tier, local models only
+{: #adr-0135 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-03 · `homelab-gitops`, `platform-wardens`, `job-hunter-agent`, `shorts-studio`</span>
+
+#### Context
+
+Every caller names a model in LiteLLM (`apps/litellm/config.yaml`). There are no aliases, fallbacks or routing
+rules. Nothing picks a model for the task: the model arbiter (ADR 0063) only manages GPU memory, and
+wardens-router picks agents, not models.
+
+LiteLLM v1.103.1, the version we run, ships several routing strategies. This was checked in the package's
+`litellm/router_strategy/` on 2026-12-04:
+
+- **`auto_router/complexity_router`** scores each prompt locally on 7 dimensions: length, code, reasoning markers,
+  technical terms, and others. It puts the prompt in a tier (SIMPLE, MEDIUM, COMPLEX, REASONING) and sends it to
+  that tier's model. It makes no API call, adds under 1 ms, and no prompt leaves the gateway. A tier can name the
+  same model with different request parameters. It supports `default_model`, `session_affinity` (on
+  `metadata.session_id`) and `return_raw_model_name`.
+- **The semantic `auto_router`** needs a warm embedding model. **The `llm` and `capability` classifiers** add a
+  model call per request, on the same GPU.
+
+Our constraints: both chat models (Qwen3.6-35B-A3B and Gemma 4) run on the one GB10, scale to zero, and cost the
+same. Switching between them makes the arbiter unload one to start the other, a 4-6 minute cold start. Gemma has
+a 32k context, against Qwen's 128k.
+
+#### Decision
+
+The owner decided on 2026-12-04:
+
+1. **Phase A first.** A new LiteLLM model name, `chat-auto`, runs on the complexity router (default rule-based
+   classifier). It uses Qwen for every tier and varies only the thinking: off for SIMPLE and MEDIUM
+   (`extra_body.chat_template_kwargs.enable_thinking: false` per tier), on for COMPLEX and REASONING.
+   `default_model` is Qwen, `return_raw_model_name: true`, and `session_affinity_ttl_seconds: 900`. Its price
+   equals Qwen's (ADR 0089). Existing model names don't change, and callers opt in.
+2. **The non-agent apps opt in first:** shorts-studio, Hermes, then job-hunter. A wardens agent (stack-author
+   first) follows only after the framework changes below, with its eval scores matching the pinned model's.
+3. **Local models only.** No tier, REASONING included, ever routes to a model outside the homelab (Foundry, Azure
+   or any hosted API). Data stays on the homelab whatever the router decides.
+4. **Phase B** (Gemma on SIMPLE) is decided later, from Phase A's data. It also needs both chat models to fit
+   together, which ADR 0134 (Qwen in NVFP4 at half the memory) makes possible.
+
+For an agent to use `chat-auto`, platform-wardens (`wardens.llm`) and the agent need these changes:
+
+- **Framework:** send `session_id = <run_id>:<stage>` in the LiteLLM metadata, so one stage's tool-calling loop
+  stays on one tier. Keep `ModelCall.model_version` from the response's routed model name.
+- **Agent:** add a `chat-auto` price in its `config/prices.yaml`; without one, the cost ceiling isn't enforced.
+  Set `primary: chat-auto` and update `selectionRule` in the manifest, and update the model card.
+- **Deployment values:** drop `WARDENS_LLM_EXTRA_BODY`'s thinking-off setting, which would override the router.
+  Set `WARDENS_LLM_MODEL: chat-auto`, and add the alias to the console's model-to-Deployment map.
+
+#### Considered options
+
+1. **Complexity router, thinking per tier on one model (chosen):** no extra cold starts, no context risk and no
+   prompt leaves the gateway. The gain is answer time and GPU time on easy prompts.
+2. **Complexity router across Qwen and Gemma now:** cold-start ping-pong on one GPU, and Gemma's 32k context
+   fails long prompts. Deferred to Phase B.
+3. **The semantic `auto_router`:** needs the embedding model warm, which means another cold start; it fits
+   routing by intent rather than by difficulty.
+4. **LLM or capability classifiers:** a second model call per request on the same GPU, and the prompt goes to the
+   classifier model.
+5. **A remote model on the REASONING tier:** refused by the owner; prompts would leave the homelab.
+
+#### Consequences
+
+- Good: easy prompts skip thinking, so they're faster and the GPU is busy less, which also cools the Spark.
+  Harder prompts keep thinking.
+- Good: opt-in and reversible. A caller goes back to `qwen3.6-35b-a3b`, or the alias is removed.
+- Bad: rule-based scores can misjudge agent prompts (long system prompts, JSON tool results). The spike in task 061
+  checks recorded prompts before any caller opts in.
+- Bad: a router version to watch. A Renovate bump of LiteLLM re-runs the spike's checks.
+
+#### Related
+
+- AI models and gateway, task 061
+- ADR 0022 (LiteLLM gateway), ADR 0063 (model arbiter), ADR 0089 (prices), ADR 0134 (Qwen in NVFP4)
+
+## ADR-0136: portfolio-map factory runs move to Agent Substrate actors in a new substrate cluster, with Actions as the per-repo fallback
+{: #adr-0136 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-04 · `homelab-gitops`, `infra-local`, `portfolio-map`, `claude-skills`</span>
+
+#### Context
+
+A task marked ready on the portfolio board starts a factory build (ADR 0132). The cluster instance does that with a
+`workflow_dispatch` of the repo's portfolio-tasks workflow: a Claude Code session in `dontAsk` mode on the shared
+`homelab` ARC runners (ADR 0128). In one week, job-hunter-agent task 033 failed four times on the job's limits, each
+needing its own fix (#571, claude-skills #56, #583, #586):
+
+- runs queued behind other builds;
+- every run started cold;
+- the session can hold no credentials, so Nexus answered 401;
+- a run that needed an answer had to end and start again from scratch.
+
+The `dontAsk` allowlist is the only guardrail around the agent.
+
+Agent Substrate (v1.0.1, Apache-2.0) runs each agent as an actor:
+- in a gVisor or microVM sandbox;
+- with default-deny egress through a gateway that injects credentials, so the actor holds none;
+- with per-actor identity;
+- with snapshot suspend and resume, and warm starts from a golden snapshot.
+
+It needs Kubernetes feature gates (`ClusterTrustBundle`, `ClusterTrustBundleProjection`, `PodCertificateRequest`)
+and worker pods with `SYS_ADMIN` and `NET_ADMIN`.
+
+#### Decision
+
+Proposed, subject to two go/no-go gates (a lab on k3d, then one real task run by hand):
+
+1. A new k3d cluster, `substrate`, on the homelab PC runs Agent Substrate (gVisor class). It is installed from
+   rendered manifests in this repo by Argo CD, with images pinned by digest through Zot and telemetry to `mon`.
+2. portfolio-map gets a third build mode, `substrate`, beside `local` and `dispatch`, chosen per repo. It:
+   - creates one actor per run from a versioned factory template, with a per-run egress policy;
+   - lets the actor fetch its job and report progress with a per-actor JWT;
+   - suspends the actor while a question waits for the owner, and resumes it on the answer.
+3. The Claude, GitHub and Nexus credentials are injected by the egress gateway from OpenBao-backed Secrets. None
+   is placed in the actor.
+4. GitHub Actions (`dispatch`) stays as the fallback per repo. Making Substrate the default needs the owner's
+   decision after a pilot on job-hunter-agent.
+
+### Go / no-go 1 (task 063, 2026-12-06): go
+
+In the throwaway `lab-substrate` k3d cluster on the homelab PC (k3s v1.37.3+k3s1, the newest k3s inside Substrate's
+supported window of Kubernetes 1.37 and 1.36; our v1.35.5 is outside it), Substrate v1.0.1 installed from the release
+images with `ate-setup`, and gVisor actors suspended and resumed with their state intact on the same worker and on a
+worker on another node: resume 95 to 533 ms, a counter snapshot 2.4 MB (a Claude Code agent's 15 MB), Substrate's own
+memory about 1.7 GiB with Postgres and the RustFS snapshot store. k3d needs one change over kind: each node's
+`/var/lib/ate` on a Docker volume or host folder, not the node's overlayfs. The Claude Code demo ran up to the model
+call with a placeholder key. Measurements: design document section 6.1. Next gate: go / no-go 2 (task 064).
+
+### Go / no-go 2 (task 064, 2026-12-06): go
+
+In `lab-substrate`, the factory actor image (software-factory 0.18.0) ran a real job-hunter-agent task (068, a docs
+task) from its template's golden snapshot to a reviewed pull request, job-hunter-agent #187 (`recommended`: gate, QA
+and the code and docs reviews clean; not merged), in 25 minutes end to end, about 13.5 of them running. The Claude,
+GitHub and Nexus credentials were injected by the egress gateway from External Secrets (a throwaway OpenBao role with
+JWT auth, infra-local #258), with no change to the image or the scripts. No injected value was found in the actor's
+snapshot (memory, rootfs and files, counted inside the node), a host outside the policy did not resolve, and a suspend
+in the middle of the run, resumed 11 minutes later, continued the same Claude Code session (suspend 1.7 s, resume
+1.3 s). The reference Actions run of a bigger task (job-hunter-agent task 033) waited 45 minutes to start and ended
+`needs-human` on Nexus' 401. Not yet shown: a suspend at the wait-for-answer point (intake accepted the open question
+with an assumption), and the board path's readiness check ends a run on a question before the wait mode applies;
+both go to task 069. Measurements and findings: design document section 6.2. Next: task 065.
+
+### Exception: the factory actor image's gate reports (2026-12-06)
+
+The owner approved `image-gate: report` for `factory-actor-image.yml` (homelab-gitops #608), as ADR 0044 allows for the
+runner image: its HIGH CVEs are in the Node base image's bundled npm and in Go modules of the pinned gh, gitleaks and
+yq releases, which only upstream releases fix. Nothing deploys the image (no digest is committed). The exception ends
+in task 082, before the pilot (task 070).
+
+Update (task 068, 2026-12-06): Node 24.23.0, gh 2.106.1 and yq 4.54.3 fix their HIGH CVEs (npm's undici and
+brace-expansion, golang.org/x/net and the Go standard library). Two upstream components still have them:
+- npm's bundled tar 7.5.22, fixed only in tar 8.0.0, which the newest npm (12.2.3) doesn't bundle yet;
+- gitleaks 8.30.1, the newest release, built with Go 1.24.11 and older golang.org/x/crypto, x/text and
+  klauspost/compress.
+
+Update (task 082, 2026-12-06): the image builds gitleaks 8.30.1 from its tag with Go 1.27.4 and fixed
+golang.org/x/crypto, x/text and klauspost/compress (as ci/factory-template-apply builds kubectl-ate), which clears its
+38 findings; the Actions path still downloads the release. npm's tar stays: tar 8 changed its API (`x` returns a
+promise, `c` a web stream), so npm 11.21.3 fails every install with tar 8 swapped in, and no npm release bundles tar 8
+yet. The exception holds until one does, or until the owner decides to drop npm from the image (Node.js repos run
+`npm ci` in the factory gate).
+
+Each `main` build now commits the image's digest to `apps/agent-substrate/factory/factory-actor.yaml`, and the
+template apply job turns that digest into an ActorTemplate. Nothing syncs that folder until task 066, so the image
+still runs nowhere.
+
+Update (owner, 2026-12-06): the pilot (task 070) runs with the gate still reporting the 20 tar findings. tar is used
+only when npm unpacks packages from our own Nexus inside the gVisor sandbox. Task 082 stays open and switches the
+image to `enforce` when an npm release bundles tar 8.
+
+### Decision D3: Kyverno enforces on substrate, with scoped exceptions (task 066, 2026-12-06)
+
+The owner approved option A of decision D3: the `substrate` cluster enforces every Kyverno policy like the other
+clusters (it left `auditOnlyClusters`), and only what Substrate can't run without gets a written exception, rendered on
+`substrate` alone and held to Substrate's namespaces, the workload's labels and images, and the policies it breaks
+(`apps/kyverno-policies/templates/exceptions.yaml`, `clusters/substrate/README.md`):
+
+| Exception | Scope | Policies | Why |
+|---|---|---|---|
+| `substrate-atelet` | `ate-system`, the `atelet` DaemonSet | `pod-security-restricted`, `require-read-only-root-fs` | root (uid 0) with CHOWN, DAC_OVERRIDE, FOWNER and FSETID; hostPath `/var/lib/ate`, `/dev` and the kubelet's plugin folders |
+| `substrate-node-sysctl` | `ate-system`, the `node-sysctl` DaemonSet (moved from `substrate-node`) | `pod-security-restricted` | a privileged init container on the host network sets proxy ARP for gVisor's networking |
+| `substrate-workers` | `factory`, the WorkerPool's worker pods | `pod-security-restricted`, `require-read-only-root-fs` | root with SYS_ADMIN, NET_ADMIN, SETUID, SETGID, SETFCAP, NET_RAW and file-ownership capabilities; Unconfined seccomp and AppArmor; hostPath `/var/lib/ate`; a writable root |
+
+Every other workload, Substrate's other services and jobs included, meets every policy: the homelab overlay of the
+rendered install (`apps/agent-substrate`) adds the requests, limits, seccomp profiles and read-only roots the upstream
+manifests lack, and runs Postgres and RustFS non-root on their host folders. Option B (Audit for the whole cluster)
+was rejected: it would have let anything else on the cluster drift from the restricted profile unnoticed at admission.
+
+### Install (task 066, 2026-12-06)
+
+Substrate has no Helm chart, so `apps/agent-substrate/render/render.sh` runs its installer (`ate-setup`, from the
+release tag) against a throwaway k3d cluster and exports exactly the fields it applied into `upstream/`; the Secrets
+it generates (CA and JWT key pools) go to OpenBao `kv/substrate/ate-install/*` once and come back as ExternalSecrets.
+The ingress router and the demos are left out. Argo CD syncs the result plus the homelab overlay
+(`clusters/substrate/agent-substrate.yaml`, then `agent-substrate-factory.yaml`). The API's bootstrap owner is our
+own ServiceAccount `ate-admin/substrate-owner`, not the shared `ate-client`; a PostSync job creates atespace
+`factory` and its access policy from git.
+
+### Credentials and API access (task 067, 2026-12-06)
+
+- The actors' credentials are ExternalSecrets in `substrate-credentials` on substrate: Claude Code's token, the
+  owner's GitHub token (Bearer, and Basic for git) and the Nexus read account, from `kv/ci/claude-code`,
+  `kv/ci/github-owner` and `kv/ci/nexus-read`, which `substrate-eso` allows entry by entry. Only Substrate's credential
+  provider reads that namespace (a RoleBinding replaces the release's cluster-wide Secret read), and only for atespace
+  `factory`. The owner's token, not the tasks App's, so no hourly refresher: its expiry is watched by
+  `github-owner-expiry.yaml`.
+- portfolio-map's ServiceAccount on platform is the only outside caller of Substrate's API: substrate's API server
+  holds platform's service-account public key as a second verification key (both k3s clusters share one issuer string,
+  so Substrate can't list platform as a second issuer), and Substrate's access policy makes it editor on `factory` only.
+  Accepted risk: principals don't name their cluster, so a ServiceAccount of the same namespace and name on either
+  cluster is the same principal; only Argo CD and cluster admins create namespaces on both.
+- portfolio-map reaches the API and the actor-JWT key set under their in-cluster names through substrate's Traefik
+  (TLS passthrough by SNI), and the actors reach portfolio-map's job API, which its sign-in proxy leaves open for the
+  `/api/substrate/jobs/` prefix only (the per-actor JWT is checked by the app).
+
+#### Considered options
+
+1. **Keep Actions and fix its pain points** (a dedicated runner set, a pre-baked image, one-click re-run): cheap,
+   but no sandbox, no suspend for questions and no credential injection. Kept as the fallback.
+2. **A Kubernetes Job per run with a gVisor RuntimeClass and our own token broker**: a sandbox, but we would build
+   the gateway and injection ourselves, and still couldn't suspend.
+3. **Agent Substrate in its own cluster**: chosen. Not in `platform` or `wardens`, because enabling the feature gates
+   recreates a k3d cluster and the workers would need policy exceptions there.
+
+#### Consequences
+
+- Good: no credentials in the agent session; a sandbox plus default-deny network around the agent; warm starts;
+  questions no longer cost a run; factory runs no longer compete with platform builds for runners.
+- Bad: one more cluster to run and upgrade; a young project (1.0 since 2026-11-05) installed from rendered
+  manifests, not a chart; Substrate's workers and atelet need scoped Kyverno exceptions; gVisor is the one strong
+  boundary on privileged k3d nodes.
+
+#### Related
+
+- ADR 0069, ADR 0117, ADR 0119, ADR 0128, ADR 0132
+
+## ADR-0137: OpenBao configuration as code with the Vault provider, moving to OpenBao's own provider once it is published
+{: #adr-0137 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-06 · `platform-as-code`, `infra-openbao`, `infra-github`, `infra-local`, `homelab-gitops`, `warden-stack-author`</span>
+
+#### Context
+
+OpenBao in `core` (ADR 0023; 2.6.3, raft storage) holds every secret of the platform, and its configuration is
+written by hand-run scripts: `curl` calls in `infra-local/host/openbao/*.sh`, five other host scripts (`backup`,
+`portfolio-map`, `release-notes`, `shorts-studio`, `wardens`) and 28 policy files in `host/openbao/policies/`.
+Read live with the homelab-admin token on 2026-12-06, matching the scripts:
+
+| Kind | Count | What |
+|---|---|---|
+| Secret engines | 2 | `kv/` (KV v2), `transit/` |
+| Auth methods | 8 | `kubernetes-{core,platform,mon,ai,gpu,wardens}/`, `github-actions/` (JWT), `oidc/` |
+| Roles | 28 | Kubernetes 14, JWT 12, OIDC 2 |
+| ACL policies | 28 (plus the built-in `root` and `default`) | `*-eso`, `ci-*`, `homelab-admin`, `homelab-viewer`, `openbao-snapshot`, app policies |
+| Transit keys | 4 | `cosign`, `agent-ci`, `wardens-approval`, `wardens-obo-github` |
+
+The problems are the ones ADR 0079 found for Keycloak: a change shows no plan, nothing records what is live, a
+change made by hand is invisible, a script can't remove what it no longer lists, and the access rules for every
+cluster and CI job have no pull request or review. Clouds, GitHub, Cloudflare, the clusters and (by ADR 0079)
+Keycloak all have plans, applies and drift scans.
+
+OpenBao has no Terraform provider of its own: neither registry.terraform.io nor registry.opentofu.org lists one
+(checked 2026-12-06). OpenBao's RFC for a dedicated provider plans a low-divergence soft fork of `hashicorp/vault`
+that keeps the `vault_*` resource names, with existing users moving over by `terraform state replace-provider`. The
+fork exists but only tracks upstream and has no release. `hashicorp/vault` (MPL-2.0) talks to OpenBao's API, which
+is compatible for everything used here; its known gaps on OpenBao (AWS auth login,
+profiles) touch nothing the platform uses.
+
+#### Decision
+
+- **Pin `hashicorp/vault` 5.14.0** (the newest on 2026-12-06), local provider name `vault`.
+- **Name everything for the product, not the provider.** The PaC environment and folder are `openbao`, the modules
+  `providers/openbao/terraform/vault_*`, one module per resource type (PaC's rule): `vault_mount`, `vault_policy`,
+  `vault_transit_secret_backend_key`, `vault_auth_backend`, `vault_kubernetes_auth_backend_config`,
+  `vault_kubernetes_auth_backend_role`, `vault_jwt_auth_backend` (JWT and OIDC), `vault_jwt_auth_backend_role`.
+- **A new private repository, `infra-openbao`, holds the stacks as YAML only** (`environments/openbao/homelab/`):
+  `engines`, `transit-keys`, `admin-access`, `clusters`, `apps` and `ci`, so a plan touches one area. Every live
+  object enters state by import, never by recreation.
+- **Policies are structured rules** rendered with `vault_policy_document`, so OPA can check them (no `sudo` and no
+  `kv/data/*` wildcard in a `ci-*` policy). The first apply rewrites each policy's text with the same capabilities.
+- **Cluster API URLs and CA certificates are literals in YAML**: they are public data, and a recreated cluster shows
+  up as drift.
+- **No secret value reaches state or plan artifacts.** KV data stays out of Terraform. The OIDC client secret goes
+  through the write-only `oidc_client_secret_wo`, read at apply time by an ephemeral resource (Terraform 1.11 or
+  later). The Kubernetes reviewer JWT is never set: each client's own JWT is sent.
+- **CI with GitHub OIDC on the self-hosted `homelab-iac` runner**, the only runners that reach OpenBao: role
+  `iac-openbao-plan` (read-only) plans pull requests, role `iac-openbao-apply`, bound to the repository's workflow on
+  `main`, applies. `skip_child_token = true`, since the login token already lives 15 minutes.
+- **Scripts keep what isn't configuration** (`infra-local/host/openbao`): init, unseal, the unseal key copy, issuing
+  the admin token, generating and copying secret values, the owner token, and writing transit public keys into
+  homelab-gitops. Audit devices stay in the server config.
+- **Move to OpenBao's provider once it is published:** change the provider source in the generated `root.hcl`, then
+  `terraform state replace-provider` per stack. No module or YAML changes.
+
+#### Considered options
+
+1. **Keep the scripts**: no new moving parts, but no plan, no review, no drift detection, and they can't remove
+   what they no longer list. Rejected for the reasons in the context.
+2. **Wait for OpenBao's own provider**: the right end state, but it has no release and no date; meanwhile the
+   configuration keeps growing by script. Taken as the target, not as a reason to wait.
+3. **`hashicorp/vault` now, named for OpenBao**: chosen. The fork keeps the resource names, so the switch is a
+   provider swap in state.
+4. **OpenTofu instead of Terraform**: would match OpenBao's own community, but every infra repo, the shared module,
+   CI and the drift scan run Terraform through Terragrunt; one repo on another binary isn't worth it. The OpenTofu
+   registry has no OpenBao provider either. Revisit with the rest of the platform, not for this repo alone.
+
+#### Consequences
+
+- Good: every mount, auth method, role, policy and transit key is reviewed in a pull request, planned, applied by CI
+  and covered by the drift scan and the drift agent; the Stack Author can propose changes to it.
+- Good: policies become data OPA can check, so a too-wide CI policy fails the plan.
+- Bad: one secret store configures itself: the apply role can change the policies of every client, its own
+  included. Safeguards:
+  - `prevent_destroy` on `vault_mount` and `vault_auth_backend` (losing `kv/` loses every secret; losing an auth
+    mount drops every role on it), `deletion_allowed = false` on transit keys, and an OPA rule that denies a delete
+    of either;
+  - the roles and policies Terraform signs in with have `prevent_destroy`, so an apply can't lock CI out;
+  - small stacks, so one plan's blast radius is one area;
+  - the root key and the homelab-admin token stay the break-glass path, outside Terraform.
+- Bad: an apply needs OpenBao reachable and unsealed; when it isn't, plans and drift scans of this repo fail rather
+  than report drift.
+- Bad: the Vault provider is HashiCorp's, tested against Vault; an OpenBao difference could surface as a perpetual
+  diff. The modules' mock tests and a no-change plan after import are the check, and the move to the fork removes it.
+- The configure scripts are deleted from `infra-local` only after the imports show no changes; the README there
+  lists what stays a script.
+
+#### Related
+
+- [ADR 0023](#adr-0023): OpenBao and External Secrets
+- [ADR 0033](#adr-0033): the transit signing key
+- [ADR 0079](#adr-0079): the same move for Keycloak
+- [ADR 0060](#adr-0060): a new infra repository per provider
+
+## ADR-0138: Grafana service accounts as code with the official provider; CI signs in as iac-grafana from OpenBao, tokens stay a script step
+{: #adr-0138 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-07 · `platform-as-code`, `infra-local`, `infra-openbao`, `homelab-gitops`</span>
+
+#### Context
+
+The homelab Grafana on `mon` (ADR 0027) has four service accounts, all Viewer, each created by an infra-local host
+script that also issues its token and stores it in OpenBao:
+
+| Account | Script | Token in OpenBao | Used by |
+|---|---|---|---|
+| `lab-tools` | `host/monitoring/labs-grafana-token.sh` | `kv/mon/grafana` (merged in) | lab tooling |
+| `wardens-console` | `host/monitoring/wardens-console-grafana-token.sh` | `kv/wardens/wardens-console` | the Wardens console |
+| `mcp-metrics` | its script in infra-local #254 (open) | `kv/wardens/mcp-metrics` | the own Mimir MCP server |
+| `mcp-grafana` | `host/monitoring/mcp-grafana-token.sh` | `kv/wardens/mcp-grafana` | Grafana Labs' mcp-grafana (incident triage) |
+
+Nothing records which accounts exist or what role each has; an account added or promoted in the UI is invisible.
+Dashboards and alert rules are already code (ADR 0027), and OpenBao's configuration is moving to code (ADR 0137).
+The owner asked on 2026-12-07 for the accounts to be declared with the official `grafana/grafana` provider.
+
+#### Decision
+
+- Service accounts are declared in a new infra-local environment `environments/grafana/homelab/`, through the
+  platform-as-code module `grafana_service_account` (provider `grafana/grafana`, pinned in `config/providers.yaml`).
+  The live accounts are adopted with `terraform_imports`, so their tokens keep working.
+- **No token is managed by Terraform.** A token resource would keep the value in state and plan artifacts. The host
+  scripts keep only that step: they issue a token for an account the stack declares and store it in OpenBao. They no
+  longer create accounts.
+- CI signs in to Grafana as a dedicated service account **`iac-grafana`** (Admin: listing and changing service
+  accounts needs it), never the break-glass `admin`. Its token is in OpenBao `kv/ci/grafana-iac` (`url`, `token`),
+  created once by `host/monitoring/iac-grafana-token.sh` (owner). `iac-grafana` itself is outside the stack: it is the
+  stack's credential.
+- The pipeline reads the credential from OpenBao, never from a GitHub secret: infra-local's config.yaml `openbao`
+  block (clouds `[grafana]`, `env` → `GRAFANA_URL`, `GRAFANA_AUTH`) with JWT roles `iac-grafana-plan` (infra-local's
+  plan jobs) and `iac-grafana-apply` (its apply on `main`), both with policy `ci-iac-grafana` (read
+  `kv/data/ci/grafana-iac` only). With both variables set, the generated provider block has no `url` or `auth`, so the
+  token isn't written to `provider.tf` either.
+
+#### Considered options
+
+- **A new `infra-grafana` repository**: cleaner separation, but one more repo, runner registration and set of roles
+  for four accounts. infra-local already owns the `mon` cluster and the token scripts.
+- **CI signs in as the break-glass admin** (`kv/mon/grafana`): no bootstrap step, but the pipeline would hold the
+  server admin's password, which can do anything in Grafana. Rejected.
+- **Tokens as `grafana_service_account_token` resources** written to OpenBao by Terraform: one step instead of two,
+  but the token sits in state and plan files. Rejected until there is a write-only token attribute.
+- **Keep the scripts**: nothing to build, nothing recorded. Rejected by the owner.
+
+#### Consequences
+
+- A new account is a YAML entry, a reviewed plan and a merge; its token is a script run after it.
+- The plan job reads an Admin Grafana token. The role is bound to infra-local, to platform-as-code's
+  `terragrunt-ci.yaml` on `main` and to self-hosted runners, as for infra-openbao (ADR 0137); pull requests come only
+  from org members.
+- The roles and policy are declared in infra-openbao's `ci` stack (infra-openbao #9, 2026-12-07), not by
+  `host/openbao/configure-ci.sh`. Only the `iac-grafana` account and its token stay a script (the stack can't
+  create the credential it signs in with, and the provider has no token resource that keeps the key out of state).
+- Folders, data sources, teams and permissions could follow in the same environment; they aren't part of this
+  decision.
+
+#### Related
+
+- ADR 0027 (dashboards and alert rules as code), ADR 0137 (OpenBao configuration as code), ADR 0079 (Keycloak as code).
+- platform-as-code `providers/grafana/terraform/grafana_service_account`, `.github/actions/openbao-iac-login` (`env`).
+
+## ADR-0139: IaC is grouped by project in infra-<project> repositories; provider repositories keep only account-wide and shared configuration
+{: #adr-0139 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-07 · `platform-as-code`, `infra-azure`, `infra-aws`, `infra-gcp`, `infra-cloudflare`, `infra-local`, `infra-openbao`, `infra-github`, `homelab-gitops`</span>
+
+#### Context
+
+The IaC is split by provider: `infra-azure`, `infra-aws`, `infra-gcp`, `infra-cloudflare`, `infra-local` (k3d
+clusters, Helm releases, the host), `infra-openbao` (ADR 0137) and `infra-github`. One project's infrastructure is
+spread over up to five of them. platform-wardens alone has its cloud identities in three repos (an Azure stack, an
+AWS stack with state in S3, a GCP stack with state in GCS), its `wardens` cluster and Helm baseline in a fourth and
+its OpenBao auth mount, roles, policies and transit keys in a fifth; nothing in any of them says they belong together.
+The drift agent, the Stack Author and people all have to guess where a new resource goes.
+
+The owner asked on 2026-12-07 to group the IaC by project, and answered the open questions the same day.
+
+#### Decision
+
+Each project's infrastructure lives in its own **`infra-<project>`** repository, in any provider; the provider
+repositories keep only what is account-, subscription-, tenant- or zone-wide, or shared by two or more projects.
+
+### The placement rule
+
+| A resource goes to | When | Examples |
+|---|---|---|
+| **`infra-<project>`** | It serves exactly one project | The project's dedicated k3d cluster and its Helm baseline, its Azure/AWS/GCP resources and identities, its OpenBao auth mount, roles, policies and transit keys, its Grafana service accounts, (later) its LiteLLM teams and keys |
+| **The provider repo** (`infra-azure`, `infra-aws`, `infra-gcp`, `infra-cloudflare`) | It is account-, subscription-, tenant- or zone-wide, or shared by two or more projects | Subscriptions and their baseline (RG, VNet, provider registrations, cost anomaly alert), management groups, budgets at subscription level, landing-zone DNS (`connect-dns`), AWS Cost Explorer and account settings, the Cloudflare zone and WAF |
+| **`infra-local`** | The shared homelab and the host | The `network`, `network-gpu`, `core`, `platform`, `mon`, `ai`, `gpu` clusters and their Helm stacks, the shared Grafana stack, `host/` scripts |
+| **`infra-openbao`** | OpenBao itself and what every repo relies on | Engines (`kv`, `transit`), admin access, the `github-actions` JWT mount, the CI roles of every IaC repo (bootstrap), shared-cluster auth mounts, the `cosign` key |
+| **`infra-github`** | Always, for GitHub | Every repository (project repos included), teams, custom properties. A project repo can't create itself, and the org admin token stays in one repo |
+
+The platform-level kinds are checked first; a resource that is none of them and serves one registered project goes to
+that project's repo. **Ambiguous** (it fits two rows, or its project isn't registered in `config/placement.yaml`):
+ask the owner and name both candidate repos; never guess.
+
+Two bootstrap exceptions keep a project repo from depending on itself: its GitHub repository is in `infra-github`,
+and its own CI identity (OpenBao JWT roles, and any cloud identity its pipeline signs in with) stays in
+`infra-openbao` and the provider repo.
+
+### The projects (owner, 2026-12-07)
+
+| Project | Repository | What it takes |
+|---|---|---|
+| platform-wardens | `infra-platform-wardens` | Its three cloud identity stacks (Azure, AWS, GCP), the `wardens` cluster and its Helm stacks, `wardens-readers`, its OpenBao objects (`kubernetes-wardens` mount, `wardens-*` roles, policies and transit keys) |
+| rag-on-cloud | `infra-rag-on-cloud` | `development/rag-on-cloud`, keeping its sandbox-tenant `common_vars.yaml` and credential |
+| [removed]-learning-app | `infra-[removed]-learning-app` | `learning-app-speech` now; its Cloudflare Pages project and Access app as stacks later |
+| portfolio-map | `infra-portfolio-map` | The `substrate` cluster, `helm/substrate/*`, portfolio-map's OpenBao roles (`portfolio-map-*`, `portfolio-check`, `portfolio-tasks`) |
+| shorts-studio | `infra-shorts-studio` | The `shorts-studio-llm` OpenBao role and policy |
+| ai-infra-labs | `infra-ai-labs` | `development/microsoft-foundry` (the empty RG `dv-rg-maf-01`), and every future lab stack in Azure, AWS or GCP |
+
+The `ai` and `gpu` clusters stay in `infra-local` as the shared AI platform. `homelab-velero` stays in infra-azure
+until infra-azure phase 50 destroys it. Host scripts in `infra-local/host/` that serve one project are not IaC stacks
+and stay until they become stacks.
+
+### How the repos run
+
+- **CI credentials come from OpenBao** (`kv/ci/iac-*`, phase 97 task 076). A project repo holds no cloud secret.
+- A project repo with both a dedicated cluster and cloud stacks runs each cloud on its own runner (task 075):
+  k3d stacks on `homelab-iac` (host Docker proxy), cloud stacks on `homelab-cloud-iac` (no host access, ADR 0095).
+- A project repo's OpenBao CI role may write only its own objects (its name prefixes), so a bad PR in one project
+  can't touch another.
+- Each infra repo carries the custom properties `iac_scope` (`platform` | `project`) and `iac_project`, set in
+  infra-github, so tools find the repos without a name regex.
+
+### Moving a stack
+
+Nothing in the clouds moves: resources keep their resource group, subscription, account and project, and only the
+Terraform state that owns them changes repo (`az resource move` is not used). Each move is done locally on the Spark
+by `pac move` (task 077): freeze, back up every unit state, copy the YAML byte for byte, move the state (blob copy
+for a whole stack, `terraform state mv` between two pulled states for a part), plan both sides with no change (the
+`github-repository` tag update aside), merge the old repo's PR first, then a scoped drift scan. State access is the
+owner's `az login` with `Storage Blob Data Contributor` on the `tfbackend` container, not the account key. Order:
+wardens cloud identities, wardens OpenBao objects, the wardens cluster, then the other projects.
+
+#### Considered options
+
+- **Keep the split by provider**: no moves, but one project stays spread over five repos and every tool keeps
+  guessing where a resource goes. Rejected by the owner.
+- **One `infra-<project>` per project for everything, provider repos removed**: subscriptions, the zone, the shared
+  clusters and the org would need an owner project, and a project repo would have to create its own GitHub
+  repository and CI identity. Rejected: shared and account-wide configuration has no single project.
+- **Projects as folders inside the provider repos** (`environments/azure/<project>/…`): no new repos, but the
+  project is still spread over five repos with five CI identities, and a project's CI role can't be scoped to it.
+- **Move the cloud resources** into per-project resource groups or accounts as well: changes resource IDs, breaks
+  role assignments and federated credentials, for no gain over moving only the state.
+
+#### Consequences
+
+- Good: a project's whole infrastructure is reviewed, planned and drift-scanned in one repo, with a CI identity that
+  can only touch that project's objects.
+- Good: one written rule (`config/placement.yaml`) that the placement skill (task 083), the Stack Author (084) and
+  the drift and plan-review agents (085) read, instead of each guessing.
+- Bad: six new repositories, each with a runner registration, CI roles and a backend key; a move window where two
+  states hold one object (nothing applies during the freeze, and the old repo's PR merges first).
+- Bad: the agents' repo filters (terraform-drift's `^infra-(azure|aws|cloudflare|github|gcp|local)$`, the
+  wardens-deploy webhooks) miss a moved stack until task 085 widens them, which is done before the first move.
+- Dashboards and alert rules are not IaC stacks and are not moved by this decision; ADR 0140 keeps them with the
+  apps that provision them.
+- Applications and charts follow the same per-project split in `apps-<project>` repositories (ADR 0140).
+
+#### Related
+
+- [ADR 0140](#adr-0140) (`apps-<project>`
+  repositories), [ADR 0137](#adr-0137) (OpenBao as code),
+  [ADR 0138](#adr-0138) (Grafana service accounts), ADR 0095 (cloud IaC runner).
+- platform-as-code `config/placement.yaml` and `docs/placement.md`; epic phase 97.
+
+## ADR-0140: GitOps is grouped by project in apps-<project> repositories, in the PaC layout, with hybrid app-of-apps
+{: #adr-0140 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-07 · `homelab-gitops`, `platform-as-code`, `wardens-deploy`, `infra-local`, `infra-github`, `infra-openbao`</span>
+
+#### Context
+
+Every Argo CD Application and chart is in this repo. It is app-of-apps in three levels (ADR 0038): infra-local's
+`helm/platform/argocd-root` (Terragrunt) creates the root Application; the root syncs `bootstrap/` (one
+`cluster-<name>` Application per cluster, the ApplicationSets, the AppProjects of ADR 0047); each `cluster-<name>`
+syncs the hand-written Application manifests in `clusters/<name>/`; each of those syncs a chart in `apps/<app>/`
+(ADR 0072). On 2026-12-07 that was 64 apps, 7 cluster folders and 8 ApplicationSets. `build-image.yaml` commits image
+digests to `apps/<svc>`, and agent-ci commits registry entries to wardens-deploy.
+
+ADR 0139 groups the IaC by project in `infra-<project>` repositories. The owner asked on 2026-12-07 for GitOps to
+follow the same split, and chose the pattern after a comparison of how Applications are created.
+
+#### Decision
+
+### One apps repository per project
+
+Every project with workloads gets an **`apps-<project>`** repository that Argo CD watches, in the **PaC layout**:
+`environments/<cloud>/<env>/argocd/<cluster>/<app>/` holds the app's `resources.yaml` (its Argo CD Application), its
+wrapper chart and values (ADR 0072), and a `projects` stack holds the project's AppProjects.
+
+| Repository | Takes from homelab-gitops |
+|---|---|
+| `apps-platform-wardens` (**wardens-deploy renamed**, history kept) | `clusters/wardens/*` (temporal, reloader, wardens-db, wardens-state-db, wardens-router, wardens-console, every agent, every `mcp-*`), their `apps/`, `mcp-guard-image`, appset `wardens-cluster-readers`; it keeps the registry, config, MCP grants and approvals it holds today |
+| `apps-portfolio-map` | `portfolio-map`, `agent-substrate`, `substrate-node-sysctl`, `clusters/substrate/*` |
+| `apps-shorts-studio` | `shorts-studio` |
+| `apps-job-hunter` | `job-hunter` |
+| `apps-self-service-portal` | `portal` |
+| `apps-homelab-platform` | Everything else, hermes included: the AI platform (litellm, ai-db, qdrant, redis-cache, vllm-*, image-gen, video-gen, model-arbiter, models-ingress, keda-http-add-on), monitoring, arc-runners, buildkit, kyverno-policies, nexus, homarr, searxng, hello-world …; `bootstrap/`, `appsets/` and the root |
+| homelab-gitops (stays) | The platform ADR log (`docs/adr`), the reusable workflows and actions (`build-image`, `agent-ci`, `gitops-commit` …), `policies/` and the checks; `dashboards/` and `alerts/` until they move with their apps (below) |
+
+### How Applications are created: hybrid app-of-apps
+
+- Each app is a PaC `resources.yaml`. **`pac render-apps` writes its Application manifest beside it**, and CI fails
+  when the rendered manifest is out of step with `resources.yaml`.
+- **Argo CD syncs the rendered manifests** from one root Application per repository and cluster, with prune and
+  self-heal as today. An app change is a merge; no Argo CD token is needed in CI for it.
+- **Terragrunt creates only the AppProjects and the roots** (`providers/argocd`), in the repo's `projects` stack.
+
+### Access, projects and writers
+
+- **Argo CD reads each apps repository with its own read-only SSH deploy key**, created into OpenBao
+  (`kv/platform/argocd-repo-<repo>`) by `infra-local/host/argocd/deploy-key.sh` and delivered by an ExternalSecret, as
+  for homelab-gitops and wardens-deploy today (ADR 0038). No key is shared between repositories.
+- **One AppProject per project** (`platform-wardens`, `portfolio-map`, …) allowing only that repository as a source
+  and only the clusters and namespaces the project deploys to; the shared platform keeps ADR 0047's groups in
+  `apps-homelab-platform`.
+- **Writers**: the promotion GitHub App (`gitops-commit`, called by `build-image.yaml`) commits image digests, and
+  `agent-ci.yaml` commits registry entries, to the **project's** apps repository instead of homelab-gitops (task
+  090). Each writer's installation covers only the apps repositories it writes. People change apps by pull request.
+
+### The split with `infra-<project>`
+
+A project's **dedicated cluster and its add-on Helm stacks** (ingress, cert-manager, External Secrets, the cluster's
+baseline) stay with the cluster in `infra-<project>` (ADR 0139). `apps-<project>` holds only the project's
+workloads.
+
+### Dashboards and alert rules
+
+`dashboards/` and `alerts/` **stay with the apps that provision them**, not with the project they describe: the
+`grafana-dashboards` Application builds Grafana's ConfigMaps from `dashboards/`, and `mimir-rules` mounts
+`alerts/` into the Mimir ruler, both from the same repository and commit (ADR 0027). They stay in homelab-gitops
+for now and move to `apps-homelab-platform` together with those two Applications (task 093). A project's own
+folders (for example `dashboards/wardens/`, `alerts/wardens/`, generated by `scripts/wardens_dashboards.py`) move with
+them, not to `apps-<project>`.
+
+### Moving an Application without touching its workload
+
+Every child Application has `resources-finalizer.argocd.argoproj.io` and its parent prunes, so deleting its manifest
+from the old parent would delete everything it deployed, databases included. Each move removes the finalizer from
+the live Application (or turns pruning off on the old parent) first, lets the new parent adopt the same Application
+name with the same spec, and only then removes it from the old parent. A Velero backup of the cluster comes before a
+project's first move; stateful apps (wardens-db, wardens-state-db, ai-db) move last.
+
+#### Considered options
+
+- **A. Terraform creates every Application** (`providers/argocd`, one resource per app): one tool for infra and
+  apps, but every app change needs an apply with an Argo CD admin token in CI, Terraform-created Applications aren't
+  self-healed, and ADR 0072 already rejected it for apps.
+- **B. Hybrid app-of-apps** (chosen): the PaC layout and review of A, with Argo CD keeping git as the source of
+  every Application and no Argo CD credential in CI for app changes.
+- **C. Hand-written Applications in the new repos** (today's pattern, split): the least work, but no PaC layout, no
+  check that a manifest matches its declaration, and nothing the Stack Author and placement skill can write to.
+- **Keep everything in homelab-gitops**: no moves, but a project's apps, digests and registry stay mixed with the
+  platform's, and project writers need write access to every app. Rejected by the owner.
+- **Dashboards and alerts in each project's apps repo**: the provisioning apps would need to read every apps
+  repository; rejected for now (see Consequences).
+
+#### Consequences
+
+- Good: a project's workloads, digests and registry live in one repository, with a deploy key and an AppProject that
+  reach only that project.
+- Good: Applications are declared in the same PaC layout as the IaC, so the placement skill and the Stack Author
+  write both the same way (task 094).
+- Bad: six repositories to wire (deploy keys, roots, AppProjects, writer installations), and each move needs the
+  finalizer step done right, or Argo CD prunes the workload.
+- Bad: dashboards and alert rules for a project live apart from its apps until the provisioning apps can read
+  several repositories; a dashboard change for a project is still a PR to homelab-gitops (later
+  apps-homelab-platform).
+- homelab-gitops ends with no Application or chart (task 093): the ADR log, reusable workflows and checks only.
+
+#### Related
+
+- [ADR 0139](#adr-0139) (`infra-<project>` repositories),
+  [ADR 0038](#adr-0038) (bootstrap and app-of-apps),
+  [ADR 0047](#adr-0047) (application groups),
+  [ADR 0072](#adr-0072) (deployment standard), ADR 0027
+  (dashboards and alert rules as code).
+- platform-as-code `config/placement.yaml`; epic phase 98.
+
+## ADR-0141: One runner scale set and one runner image per IaC repository
+{: #adr-0141 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-07 · `homelab-gitops`, `platform-as-code`, `infra-local`, `infra-azure`, `infra-aws`, `infra-gcp`, `infra-github`, `infra-cloudflare`, `infra-openbao`, `infra-platform-wardens`, `infra-portfolio-map`, `infra-rag-on-cloud`, `infra-kavya-learning-app`, `infra-shorts-studio`, `infra-ai-labs`</span>
+
+#### Context
+
+Two shared ARC scale sets ran every IaC job: `homelab-iac` (the host's mTLS Docker proxy and the k3d kubeconfigs,
+registered to infra-local only, ADR 0040) and `homelab-cloud-iac` (registered with the org, no host access, ADR 0095),
+both on one image, `platform/actions-runner-iac` (ADR 0059). ADR 0139 then split the IaC into `infra-<project>`
+repositories, two of which (infra-platform-wardens, infra-portfolio-map) own k3d clusters: their k3d stacks had no
+runner they could use, and an org-wide host-access set is not acceptable on GitHub Free, where the only runner group
+is Default and every private repository can pick any org-wide set.
+
+The owner decided on 2026-12-07: one scale set per repository, and repository-specific runner images that already
+contain most of the tools and packages that repository needs, so a job installs and downloads nothing; the images
+built in IaC.
+
+#### Decision
+
+- **One scale set per IaC repository**, `iac-<repo>`, registered with that repository only, through the existing
+  `cloudutsuk-arc-runners` App. All of them come from one ApplicationSet, `clusters/platform/arc-runners-iac.yaml`, one
+  list element per repository (image, host access, min and max runners). Each repository's `config.yaml` names its set
+  in `workflow[0].iac_runner`.
+- **Host access only where the repository has stacks on the host** (k3d clusters, Helm releases): today infra-local,
+  infra-platform-wardens and infra-portfolio-map. They get the homelab-iac shape (Docker proxy, kubeconfig). Every other
+  set has the homelab-cloud-iac shape: no Docker, no kubeconfig, credentials from OpenBao or the repository's secrets.
+- **One set per repository, not per cloud.** A repository with a cluster runs its cloud stacks on its host-access set
+  too: anyone who can open a pull request there can already change its k3d stacks, which run as root on the host, so
+  its cloud plans gain no access they didn't have.
+- **One image per repository**, `platform/actions-runner-<repo>`: the shared IaC base (`ci/runner-image-iac`, ADR 0059,
+  unchanged) plus a layer with that repository's providers (those the base's mirror lacks, at the versions
+  platform-as-code pins) and Python requirements. The layer is code in the repository, generated by platform-as-code
+  from its `config.yaml` and stacks (`ci/runner-image/`, `config.yaml` `runner_image:`), and the repository's own CI
+  builds it through `build-image.yaml` (the same gates; pushed, signed and attested on `main`).
+- **Promotion by hand**, as for the base: a broken runner image stops the CI that would fix it. The digest goes into the
+  repository's element after its `main` build, and the workflow's runner check shows which image the set runs.
+- **No shared provider cache for these sets** (amends ADR 0062): the image mirrors every provider the repository uses,
+  so each pod has an `emptyDir` cache, and no repository writes a cache another reads.
+- **Rollout**: the six project repositories first, then the provider repositories one at a time, infra-local last.
+  Then `homelab-iac` goes; `homelab-cloud-iac` stays only for platform-as-code's compatibility plans, which can't run
+  on a set registered to another repository.
+
+#### Considered options
+
+1. **One set per repository and one image per repository** (chosen).
+2. **Keep the two shared sets and register homelab-iac to more repositories.** An ARC scale set has one
+   `githubConfigUrl`: a repository list means the org, and an org-wide host-access set is root on the host for every
+   private repository.
+3. **A set per repository per cloud** (host set for k3d, no-host set for clouds). Twice the sets for no gain, given the
+   trust boundary is the repository.
+4. **One fat image for all repositories.** What we had: a provider the image lacks (hashicorp/vault, grafana/grafana)
+   is fetched in every job, and every change to any repository's needs rebuilds every runner.
+
+#### Consequences
+
+- 13 listeners instead of 3 (about 32 MiB each); runners still scale from zero, behind the memory gate.
+- A repository's CI problem (a bad image, a stuck runner) stops only that repository.
+- Alerts (`alerts/platform/arc-runners.yaml`) match the `iac-` sets; the Kyverno read-only-root exception accepts
+  `platform/actions-runner-infra-*` images in `arc-runners`.
+- Adding an IaC repository means a `runner_image:` block in its `config.yaml` and an element here.
+
+#### Related
+
+- ADR 0142 (amends this one: one shared IaC image; per-project app build images).
+- ADR 0040 (homelab-iac registered to infra-local), 0059 (IaC runner image), 0062 (provider cache), 0095
+  (homelab-cloud-iac), 0127 (hung runner probe), 0139 (IaC grouped by project).
+- platform-as-code `src/platform_as_code/bootstrap/runner_image.py`, `config/runner-image.yaml`,
+  docs/getting-started/09 (`runner_image`).
+
+## ADR-0142: One shared IaC runner image, and per-project app build runner images
+{: #adr-0142 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `homelab-gitops`, `platform-as-code`, `infra-local`, `infra-azure`, `infra-aws`, `infra-gcp`, `infra-github`, `infra-cloudflare`, `infra-openbao`, `infra-platform-wardens`, `infra-portfolio-map`, `infra-rag-on-cloud`, `infra-kavya-learning-app`, `infra-shorts-studio`, `infra-ai-labs`, `platform-wardens`, `homelab-services`, `self-service-portal`</span>
+
+#### Context
+
+ADR 0141 (2026-12-07) gave every IaC repository its own scale set and its own image, `platform/actions-runner-<repo>`:
+the shared base `platform/actions-runner-iac` (ADR 0059) plus a layer, generated by platform-as-code into the
+repository's `ci/runner-image/` from `config.yaml` `runner_image:`, and built by the repository's own CI. The six
+project repositories run such images since 2026-12-07. The layers turned out thin: each adds at most
+`hashicorp/vault` 5.14.0 (16 MB) and `hashicorp/null` 3.2.4 (6 MB) to what the base already mirrors, and three of
+the four cloud-only repositories' layers (rag-on-cloud, [removed]-learning-app, ai-labs) add no provider at all. Thirteen images that differ by a few megabytes still
+cost thirteen builds, thirteen signatures and thirteen hand promotions for every base or provider change.
+
+The owner decided on 2026-12-09:
+
+> Each infra repo get n number of runner set/images which are required for the build of the app that we will be
+> deploying. For example, if we are to build platform wardens and terraform drift agent (or similar agent), based on
+> what is required in the build phase, we will create 2 or more images for these apps. ... document this approach.
+> For IAC build or deployment, we can have a single image which has all the providers built into the image (assuming
+> it wont grow too big) and use it across.
+
+So the two kinds of CI get different rules: Terraform/Terragrunt jobs share one image, and the jobs that build the
+apps we deploy get images cut to their build phase, several per project if the build needs them.
+
+### Sizes measured on 2026-12-09
+
+From Zot (`docker manifest inspect`) and the pulled `actions-runner-infra-platform-wardens` image (linux/amd64):
+
+| Image | Compressed (pull) | Uncompressed |
+|---|---|---|
+| Stock `ghcr.io/actions/actions-runner:2.337.0` | 542 MB | about 1.5 GB |
+| `platform/actions-runner-iac` (the base, `6625ed3d…`) | 1.42 GB | about 3.58 GB |
+| `platform/actions-runner-infra-platform-wardens` (base + layer) | 1.44 GB | 3.60 GB |
+| `platform/actions-runner` (the `homelab` set's image, ADR 0044) | 1.45 GB | not measured |
+
+Inside `/opt/iac` (2.06 GB): the pinned tools 852 MB, the Azure CLI 637 MB, the provider mirror 456 MB (13 zips, the
+AWS provider alone 191 MB), CPython 102 MB, the venv 11 MB.
+
+Every provider the infra repositories use today is the base's 11 plus `hashicorp/vault` 5.14.0 (16 MB),
+`grafana/grafana` 4.10.0 (infra-local's grafana stack, 25 MB) and `hashicorp/null` 3.2.4 (the version
+`config/providers.yaml` pins, 6 MB; the base has 3.3.2): about 47 MB more, so the shared image comes to about
+3.65 GB uncompressed and 1.47 GB compressed. Mirroring every provider in `config/providers.yaml`, used or not, adds
+about 190 MB more (ci/iac-tools/providers.txt; `Azure/azapi` alone is 37 MB): about 3.85 GB and 1.55 GB.
+
+#### Decision
+
+### 1. IaC jobs: one shared image
+
+- **Every IaC scale set runs one image, `platform/actions-runner-iac`** (ADR 0059: `ci/runner-image-iac` and
+  `ci/iac-tools` in homelab-gitops, built by `runner-image-iac.yml` through `build-image.yaml`, signed and attested,
+  promoted by hand). It replaces ADR 0141's `platform/actions-runner-<repo>` images.
+- **Its provider mirror holds every provider any infra repository uses**, at the version platform-as-code
+  `config/providers.yaml` pins: today the base's 11 plus `hashicorp/vault`, `grafana/grafana` and `hashicorp/null`
+  3.2.4. A provider is added when the first stack in any infra repository declares it, not when it lands in
+  `providers.yaml`; providers no stack uses stay out (they still install from the registry if a stack starts using
+  them before the image catches up).
+- **The per-repository layer goes**: `config.yaml` `runner_image:`, the generated `ci/runner-image/` and
+  `.github/workflows/runner-image.yaml` are removed from the six project repositories, and the provider repositories
+  never get them. The engine's generator (`src/platform_as_code/bootstrap/runner_image.py`) stays, unused, as the way
+  back if the size rule below fires.
+- **Size rule.** The `runner-image-iac.yml` build reports the image's compressed and uncompressed size in its summary.
+  When the compressed linux/amd64 image passes **2 GB**, or the uncompressed one passes **5 GB** (today 1.47 GB and
+  3.65 GB), the next provider addition stops and a follow-up ADR splits the image. The first candidates, in order:
+  move the Azure CLI (637 MB) to an image only the Azure and Entra repositories run, or go back to a thin
+  per-repository layer on a base without the large providers (the 0141 generator). Below the threshold, nothing is
+  split.
+
+### 2. IaC scale sets: one per repository (unchanged from 0141)
+
+- `iac-<repo>`, registered with that repository only, from `clusters/platform/arc-runners-iac.yaml`; host access
+  (the Docker proxy and kubeconfig) only for infra-local, infra-platform-wardens and infra-portfolio-map. Every element
+  now names the same image digest, so a promotion is one digest in several elements.
+- **Confirmed by the owner on 2026-12-09** (answer 1, "keep one or more per project"): the IaC sets stay one per
+  infra repository, and no org-wide set is shared, not even by the cloud-only repositories. On GitHub Free the only
+  runner group is Default and any private repository can pick an org-wide set: one org-wide host-access set would be
+  root on the host for every private repository (ADR 0040, 0095).
+
+### 3. App builds: one or more images per project, cut to the build phase
+
+- **Who**: the repositories whose CI builds an image we deploy: platform-wardens and the `warden-*` agent repositories
+  (with wardens-deploy, the platform-wardens project), homelab-services, self-service-portal, job-hunter-agent,
+  shorts-studio and similar.
+- **What: one image per project to start, split only when it pays** (owner, 2026-12-09: "keep one or more per
+  project ... If there is a big difference in the size and time, then split images or use one image per project").
+  A project's first build image holds everything its builds install today (`build-image.yaml`, `agent-ci.yaml`, the
+  repositories' own workflows, all on the `homelab` set and `platform/actions-runner` now), on the stock runner image
+  as its base. For platform-wardens that is CPython 3.12 and 3.13 and uv in the tool cache, Docker CLI and buildx,
+  the `ci/tools` gate set (Gitleaks, Semgrep with the `p/default` snapshot, Trivy, Checkov, Bandit, Hadolint,
+  Conftest, Syft, Cosign, crane, ORAS), gh and yq: about 1.2 GB compressed before the baked dependencies (stock runner
+  542 MB, `ci/tools` 431 MB, CPython, uv and the Semgrep snapshot 224 MB in today's image). The build workflow reports
+  each image's compressed and uncompressed size, and the first jobs on it record their pull and setup times.
+- **When to split ("big")**, a rule of thumb the owner can adjust: split a project's image when a tool set that only
+  some of its builds need adds **more than about 300 MB compressed**, or **more than about a minute** of pull or install
+  time to the jobs that don't need it. Below that, one image per project. The split follows what the builds need, for
+  example platform-wardens' own image vs the terraform-drift agent's, or a Python test image vs an image-build image
+  vs a Node image (the `python`, `image` and `node` kinds that the first draft of this ADR fixed; they are now only
+  examples of a possible split). A split is recorded in the project's infra repository README and the plan, not in a
+  new ADR.
+- **Locked dependencies are baked in** (owner, 2026-12-09, answer 5): a project's image carries its apps' locked
+  dependencies (for example the `wardens` wheel and the packages of its `uv.lock`, or `node_modules` from a
+  `package-lock.json`) in the tool cache, so a job's `uv sync --locked` or `npm ci` finds them without the uv-cache
+  restore or a download. The cost is a rebuild on every lockfile bump:
+  - the image build in the infra repository copies the lockfiles at a pinned ref, listed in
+    `ci/build-images/<image>/locks.yaml` (repository, path, commit);
+  - a push to an app repository's `main` that changes a lockfile dispatches the infra repository's image build with
+    the new commit (`repository_dispatch` through the CI App), which bumps the pin in a PR and builds on merge; a
+    weekly scheduled build catches what a dispatch missed;
+  - promotion stays by hand (ADR 0044, 0059), so several bumps can go out in one promotion.
+  A stale image only means a slower job: `uv sync --locked` and `npm ci` still install the lockfile's exact versions,
+  fetching what the image lacks from the uv cache and Nexus (ADR 0119). It never means a wrong build, because the
+  lockfile in the app repository, not the image, decides the versions.
+- **Where they are defined and built: the project's infra repository** (owner, 2026-12-09, answer 2):
+  `infra-<project>/ci/build-images/<image>/` (Dockerfile `FROM` the stock runner by digest, the tool lists,
+  `locks.yaml`, a README), built by that repository's CI through `build-image.yaml` with the same gates, `image-gate:
+  report` like the other runner images, pushed to Zot as `platform/actions-runner-<project>` (or
+  `platform/actions-runner-<project>-<image>` after a split), signed and attested on `main`. Shared install scripts
+  stay in homelab-gitops `ci/tools` and are copied or referenced, not forked.
+  - **The platform-wide apps (homelab-services, self-service-portal) build on images in infra-local** (answer 4).
+  - **job-hunter-agent's image is in the infra repository that provisions the cluster its pod runs on** (answer 4,
+    owner: "For job-hunter, use infra- repo which provision the platform cluster where this pod is hosted"): it runs
+    on the `platform` cluster (homelab-gitops `clusters/platform/job-hunter.yaml`, `apps/job-hunter`), which
+    infra-local creates (`environments/k3d/homelab/platform`), so infra-local.
+  - shorts-studio's image is in infra-shorts-studio; platform-wardens' in infra-platform-wardens.
+- **Scale sets: one per building repository per image, registered with that repository** (owner, 2026-12-09,
+  answer 3, "per repo"). A set's `githubConfigUrl` names one repository, so a project's image is served by one set in
+  each of its repositories that builds: `build-<repo>` (for example `build-warden-terraform-drift`), or
+  `build-<repo>-<image>` once the project splits. For the platform-wardens project that is 18 sets with one image
+  (platform-wardens and the 17 `warden-*` agent repositories that call `agent-ci.yaml`; wardens-deploy builds no image),
+  36 if it splits in two. They come from one ApplicationSet in homelab-gitops,
+  `clusters/platform/arc-runners-build.yaml`, generated from a list (a project's images and digests, crossed with its
+  building repositories), so a new agent repository is one line and a promotion is one digest per project image. The
+  pod shape is the `homelab` set's (no host access, BuildKit over its cluster Service, the memory gate, the ADR 0127
+  probe), with `minRunners: 0`.
+  - **Listener cost**: each set runs one listener pod of about 32 MiB, whether or not it has jobs. With one image per
+    project, the four projects come to about 22 listeners (18 platform-wardens, homelab-services, self-service-portal,
+    job-hunter-agent, shorts-studio), about 0.7 GiB on `platform`; every split adds one listener per building
+    repository of that project (a platform-wardens split adds 18, about 0.6 GiB).
+  - Registration per repository also means no private repository can pick another project's build runners, the same
+    boundary as the IaC sets.
+  - A new `warden-*` repository needs its line in `arc-runners-build.yaml` before its first build; until then its
+    callers default to `homelab`.
+- **Promotion by hand**, as for every runner image (ADR 0044, 0059): after the `main` build, the digest goes into the
+  project image's entry in `arc-runners-build.yaml`, and a dispatch of the build workflow's runner check prints the
+  image's manifest from a pod of one of its sets.
+- **How a workflow picks one**: jobs in the app repository say `runs-on: build-<repo>`. The reusable workflows get a
+  `runner` input (`build-image.yaml`, `agent-ci.yaml`; after a split, one input per job class that moves, for example
+  `python-runner` and `image-runner`), each defaulting to `homelab`, so a caller that sets nothing runs as today.
+- **The `homelab` set and `platform/actions-runner` stay** for every job no project image covers (Renovate, the
+  factory and portfolio jobs, release notes, repositories not moved yet). A later decision may shrink or retire them.
+
+### Owner's answers (2026-12-09)
+
+The first draft of this ADR left six questions open. The owner answered on 2026-12-09: "1. keep one or more per
+project - like platform wardens and terraform drift might have different tools/packages, etc which are required in
+the runner image. If there is a big difference in the size and time, then split images or use one image per project
+2. projects infra repo 3. per repo 4. infra-local 5. Yes 6. Yes. For job-hunter, use infra- repo which provision the
+platform cluster where this pod is hosted". Recorded above as:
+
+1. **Sets and images per project**: the IaC sets stay one per infra repository, with no shared org-wide set
+   (decision 2). Build images start at one per project and split when the difference in size or time is big, by the
+   300 MB / one-minute rule of thumb (decision 3); the fixed `python`/`image`/`node` kinds are dropped.
+2. **App build images are defined in the project's infra repository** (`infra-<project>/ci/build-images/`).
+3. **App build sets are registered per repository**: one set per building repository per image (18 for
+   platform-wardens with one image), from a list in `arc-runners-build.yaml`.
+4. **The platform-wide apps' images are in infra-local**, and so is job-hunter-agent's, because infra-local creates
+   the `platform` cluster it runs on.
+5. **Yes, a project image bakes its apps' locked dependencies**, rebuilt on a lockfile change through a dispatch from
+   the app repository; a stale image is slower, never wrong.
+6. **Yes, the IaC image's size rule stays**: split past 2 GB compressed or 5 GB uncompressed.
+
+#### Considered options
+
+1. **One shared IaC image, one or more app build images per project** (chosen): the owner's decision.
+2. **Keep ADR 0141's image per IaC repository.** Thirteen builds and promotions for layers of 0 to 22 MB.
+3. **One image for IaC and app builds together.** The IaC image's 637 MB Azure CLI and 456 MB providers would ride
+   along in every app build, and the app tools in every plan.
+4. **Keep the single `homelab` image for all app builds.** What we have: every build pulls Node, Playwright libraries,
+   two Pythons and every scanner whether it needs them or not, and a change to any of them rebuilds the one runner all
+   builds stop on.
+
+#### Consequences
+
+- One IaC image to build, sign and promote; adding a provider for one repository rebuilds it for all (minutes, by
+  hand), and every repository gets it.
+- The six project repositories lose `ci/runner-image/`, `runner-image.yaml` and `runner_image:` (task 105); the
+  Kyverno read-only-root exception for `platform/actions-runner-infra-*` and the per-repo runner checks go with them.
+- The provider repositories' move to their own sets (task 100) needs no image build: only the set and `iac_runner`.
+- App build images add one image to promote per project (more only after a split), and each changes only with its
+  project's build. Baking the locked dependencies makes them change with every lockfile bump: more builds, batched
+  promotions, and a stale image only slows a job down.
+- Per-repository build sets cost one listener each (about 32 MiB): about 22 listeners, 0.7 GiB on `platform`, with one
+  image per project; a new agent repository needs its line in `arc-runners-build.yaml`.
+- A project's broken build image stops only that project's builds; the `homelab` set stays the fallback (`runner:
+  homelab` in the caller).
+
+#### Related
+
+- ADR 0141 (amended: the image part), 0059 (IaC runner image), 0044 (`homelab` runner image and `ci/tools`), 0040 and
+  0095 (registration of host-access and cloud IaC sets), 0062 (provider cache), 0119 (Nexus and the uv cache), 0127
+  (hung-runner probe), 0139 (infra-<project> repositories).
+- platform-as-code epic phase 97: 097 and 098 (done, partly superseded), 099 to 101 (reworked), 105 (back to the
+  shared IaC image), 106 (platform-wardens build images), 107 (the other projects' build images).
+
+## ADR-0143: One RAG engine for the platform, with an ops space and a personal space
+{: #adr-0143 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `homelab-gitops`, `homelab-services`, `platform-wardens`, `personal-hub`</span>
+
+#### Context
+
+The roadmap's Phase 5 plans a RAG engine in homelab-services: `rag-ingest` (step 3) and `rag-api` (step 4). Checked on
+2026-12-09: both are README stubs, Qdrant and the Redis cache run in the `ai` cluster with one API key and a
+NetworkPolicy that admits only the `rag` namespace (ADR 0011), and the models are local, behind LiteLLM (ADR 0022).
+
+The engine was planned for one consumer, the portal chat over the platform's own documents. Two more now need
+retrieval:
+
+- **The wardens agents.** platform-wardens keeps agent memory per agent, without vectors (its framework document 21),
+  and lists knowledge (past RCAs, runbooks, module docs) as a shared read-only retrieval capability, served from
+  `rag-api` as an MCP tool (its plan 55, "Later").
+- **The personal-hub project.** An assistant over personal data from the owner's apps (finances, job search, tasks,
+  calendars, mail, chats, health, a child's learning), for the owner's family and other families. Its text needs the
+  same pipeline: chunk, embed, index, retrieve, cite.
+
+The two kinds of data must never meet. Operations documents are mostly public or internal, and agents read them
+without a person in the loop. Personal data is financial, health, children's and private correspondence of several
+families, and mail and chat text is written by other people, so it can carry instructions aimed at a model.
+
+#### Decision
+
+**One RAG engine, two spaces.**
+
+1. **`rag-ingest` and `rag-api` are built once**, in homelab-services, with source plugins (one per kind of source)
+   and a **space** on every index and every query. The spaces are never mixed: no index and no query spans two.
+2. **The `ops` space** holds the blog, runbooks, RCAs and the platform-as-code module docs, in the platform's Qdrant
+   in `ai` (ADR 0011). Its readers are the portal chat and, later, the wardens agents through a read-only MCP tool
+   behind `mcp-guard` (ADR 0126), with results treated as untrusted input.
+3. **The `personal` space** holds the personal-hub project's data:
+   - in a **Qdrant instance of its own**, with its own volume, API key and NetworkPolicy; the platform's Qdrant key
+     doesn't open it;
+   - **every query carries a workspace filter taken from the caller's token**, set by the server, never by the model
+     or the request body; a query without one is refused;
+   - **never granted to a wardens agent**: no MCP grant names it, and nothing in the `wardens` cluster has a network
+     path to it.
+4. **Personal data is processed by local models only** (vLLM behind LiteLLM, ADR 0022): embeddings and answers for
+   the `personal` space never go to a model outside the homelab.
+5. **The `personal` space is never cached.** The Redis semantic cache (ADR 0011) serves `ops` only.
+6. **No personal text in traces, logs or metrics.** Prompts, retrieved chunks and answers of the `personal` space
+   are not recorded; the trace views of ADR 0021 and 0093 (Phoenix, "View trace") are for `ops`.
+7. **The first version of `rag-api` is dense retrieval with citations.** Hybrid retrieval, rerank and the semantic
+   cache follow, in the same engine.
+   Amended (2026-12-10, [ADR 0144](#adr-0144)
+   as amended by homelab-gitops#673, and [ADR 0145](#adr-0145),
+   proposed): hybrid retrieval is a BM25 sparse vector in Qdrant fused by RRF, the `ops` answer cache is in Redis,
+   rerank is a vLLM cross-encoder behind LiteLLM kept only past a golden-set gate; the `personal` space is unchanged.
+
+What this ADR leaves to the engine's own tasks: the source plugin interface, the collection and payload schema, how
+`rag-api` verifies the caller's token (ADR 0029), and where the second Qdrant instance runs.
+
+#### Considered options
+
+1. **One engine with two spaces** (chosen): one pipeline to build, test and operate; the boundary between the
+   spaces is a separate store, key and network policy, plus a filter the server sets, not a convention in the code
+   that calls it.
+2. **A separate personal RAG stack**: the strongest separation, but a second ingest and query service to build and
+   run for the same job, and every later improvement (hybrid retrieval, rerank, evals) done twice.
+3. **RAG inside platform-wardens**: puts retrieval where the agents are, but it would make the agent framework own
+   a store the portal also needs, and it would put personal data on the operations platform, next to agents that
+   act without a person.
+
+#### Consequences
+
+- Good: one engine serves the portal, the agents and the personal assistant; retrieval work is done once.
+- Good: the `personal` space doesn't depend on every filter being right: an agent has no grant and no network path,
+  and the store and key are separate.
+- Good: private data never leaves the homelab for a model, and never rests in a cache or a trace.
+- Bad: a second Qdrant instance to run, monitor and size.
+- Bad: one codebase handles both spaces, so a bug in the engine can affect both. Space handling needs tests of its
+  own: a `personal` query without a workspace filter is refused, a wardens identity can't query `personal`, and a
+  `personal` request leaves no text in a span, a log line or a cache entry.
+- Bad: `personal` answers are slower and cost a model call every time (no cache), and they can't be debugged from
+  Phoenix, because their text isn't there.
+- ADR 0011's "one collection" and "repeated questions skip the LLM" now hold for `ops` only.
+- Roadmap Phase 5 step 4's first delivery is dense retrieval with citations; its cache check ("the same question
+  asked twice hits the cache") applies when the cache is added, for `ops`.
+- The wardens knowledge tool, when it is built, is granted the `ops` space only; the `wardens.mcp` rule (every
+  external call through MCP servers behind `mcp-guard`) applies to it as to any other tool.
+
+#### Related
+
+- [ADR 0011](#adr-0011) (amended), [ADR 0012](#adr-0012),
+  [ADR 0145](#adr-0145) (completes point 7 with ADR 0144 as amended by homelab-gitops#673),
+  [ADR 0021](#adr-0021), [ADR 0022](#adr-0022),
+  [ADR 0029](#adr-0029), [ADR 0035](#adr-0035),
+  [ADR 0093](#adr-0093),
+  [ADR 0126](#adr-0126)
+- homelab-services: `services/rag-ingest` and `services/rag-api` (roadmap Phase 5 steps 3 and 4)
+- platform-wardens: framework document 21 (long-term memory) and plan 55, "Later, outside this plan" (knowledge as a
+  shared retrieval capability)
+- personal-hub: its ADRs 0001 (a multi-tenant personal hub with local models only) and 0011 (personal data is
+  isolated from the platform)
+
+## ADR-0144: RAG engine, first version: state in the index, tokens per realm, and a server-built filter for the personal space
+{: #adr-0144 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-10 · `homelab-gitops`, `homelab-services`, `personal-hub`, `infra-local`</span>
+
+#### Context
+
+ADR 0143 decided one RAG engine with an `ops` and a `personal` space and left four things open: the source plugin
+interface, the collection and payload schema, how `rag-api` verifies a caller's token (ADR 0029), and where the
+second Qdrant instance runs. The first version of `rag-ingest` and `rag-api` (homelab-services, roadmap Phase 5
+steps 3 and 4) needed the first three answered. Checked on 2026-12-10:
+
+- No service checks a Keycloak client-credentials token yet, although ADR 0029 chose them; no client or audience
+  for a service exists in the `homelab` realm. Callers of LiteLLM use virtual keys because its JWT check is paid.
+- ADR 0012 planned "Re-index now" as a one-off Job created from the CronJob, which needs a caller with rights on
+  the Kubernetes API of `ai`. `rag-ingest` now runs as a service anyway: the personal hub's collector pushes to it.
+- The stubs planned ingestion state in `ai-db` (schema `rag`). Qdrant in `ai` is rebuildable and not backed up
+  (ADR 0011), so a state table can say "indexed" about a collection that was wiped.
+- The personal hub decides who reads a record in Postgres, with row-level security (its `can_read` rule:
+  membership, ownership, a child's rows for the workspace's adults only, workspace and named-member visibility).
+  Memberships and roles exist only in its database.
+
+#### Decision
+
+1. **Source plugins.** A source has a name and three methods: `revision()` (a commit id), `list()` (every
+   document with a hash known without loading it) and `load()`. The first plugin, `git-markdown`, reads a local
+   checkout or a public GitHub repository over the API and uses git blob ids as document hashes. Pull sources
+   index into `ops` only; the `personal` space is filled only by a push API.
+2. **One collection per space, named after it, with one named vector `dense`.** Every point carries the embedding
+   model's name and version. `ops` points carry source, document path, document hash, commit, title, URL and
+   headings. `personal` points carry the record key (`workspace_id`, `source`, `entity`, record id),
+   `owner_user_id`, `visibility`, `visible_to` and the privacy class of the text; `workspace_id` has a tenant
+   payload index (`is_tenant`) and the collection keeps one HNSW graph per workspace and none across them. The
+   field list is homelab-services `docs/rag-engine.md`.
+3. **The index is its own state.** A run is decided by the commit, then the document hash, then the chunk hash.
+   The last indexed commit of a source is a point without a vector in the `ops` collection. There is no ingestion
+   table in `ai-db`.
+4. **"Re-index now" is an authenticated endpoint of `rag-ingest`** (and a CLI). The six-hour run stays a CronJob
+   (ADR 0012) that runs the same code.
+5. **Callers present Keycloak client-credentials tokens** (ADR 0029): RS256 by JWKS, the service as audience, a
+   role. `ops` calls take tokens of the platform realm (`rag-reindex`, `rag-ops-query`); `personal` calls take
+   tokens of the hub realm (ADR 0143, personal-hub ADR 0011), from clients named in the service's settings
+   (`rag-personal-write` for the hub's collector, `rag-personal-query` for the hub API). A token of one realm is
+   nobody in the other space.
+6. **A `personal` query is for one verified user and carries the hub's scope.** The hub API calls `rag-api`
+   server to server with its service token, the user's own access token (verified by `rag-api`: hub realm, the hub
+   API's audience) and a scope it computed under row-level security: the user, one workspace, the child members
+   whose rows the user reads in full, and the child members whose shared rows the user may not read. `rag-api`
+   builds the Qdrant filter from the token's subject and the scope, and applies the same rule again to every
+   returned point. A scope that is missing, incomplete, for another user or holds an unknown field is a 403. The
+   request can't pass a filter.
+7. **`personal` answers are passages only.** The chat model writes an answer for `ops` on request; the hub's
+   assistant writes its own. Nothing of a query is logged for either space, and this version has no cache.
+8. **Each space has its own Qdrant client and gateway key in the code, and `personal` is off unless all its
+   settings are present.** The deployment in `ai` sets none of them. Where the second Qdrant runs is decided with
+   the personal hub's deployment.
+
+#### Considered options
+
+1. **State in the index, an endpoint for "Re-index now", Keycloak tokens per realm, the hub passes its scope**
+   (chosen).
+2. **Ingestion state in `ai-db.rag`**: queryable history of runs, but a second store that can disagree with a
+   rebuildable index, and a database, a role and a migration for a few values per source.
+3. **"Re-index now" as a Job from the CronJob** (ADR 0012 as written): no endpoint to protect, but the portal
+   would need rights on another cluster's Kubernetes API, and the service exists anyway.
+4. **A static bearer key from OpenBao per caller**: nothing to add to Keycloak, but long-lived, not attributable
+   to a client, and what ADR 0029 decided against.
+5. **`rag-api` looks memberships up at the hub, or reads the hub's database**: the engine would depend on the hub
+   on every query, or hold a role in its store.
+6. **Workspaces and roles as token claims**: Keycloak would have to know memberships, and a removed member keeps
+   access until the token expires.
+7. **The hub passes a ready Qdrant filter**: nothing on the server could tell a correct filter from a wide one.
+8. **The hub's service token alone, without the user's token**: simpler, but a leaked credential could read for
+   any user.
+
+#### Consequences
+
+- Good: a wipe or a restore of Qdrant can't leave ingestion believing in an index that isn't there.
+- Good: the first services that check ADR 0029's tokens; the verifier's rules mirror the hub's own.
+- Good: the realm is a second wall between the spaces, on top of the separate store, key and network policy.
+- Good: the `personal` filter has one author, the server, and a second check behind it.
+- Bad: nothing can call the `ops` endpoints until the `homelab` realm has the audiences `rag-api` and
+  `rag-ingest`, the roles, and a client for each caller (infra-local `host/keycloak/configure-realm.sh`). Until
+  then the six-hour run indexes, and queries are refused with 401.
+- Bad: no history of runs beyond the pod's memory, logs and metrics.
+- Bad: `rag-api` trusts the hub for membership and for who is a child. A wrong scope from the hub is a wrong
+  answer; the user's token limits it to that user's reach in a workspace.
+- Bad: three modules (`schema`, `auth`, `embeddings`) exist in both services and are kept equal by a test, not by
+  a shared package.
+- `vllm-embeddings` pins no model revision, so the "version" written to every point is the model id until it does.
+
+#### Related
+
+- [ADR 0011](#adr-0011), [ADR 0012](#adr-0012) (amended),
+  [ADR 0022](#adr-0022), [ADR 0029](#adr-0029),
+  [ADR 0035](#adr-0035) (amended),
+  [ADR 0143](#adr-0143)
+- homelab-services: `docs/rag-engine.md`, `services/rag-ingest`, `services/rag-api`
+- This repo: `apps/rag-ingest`, `apps/rag-api`
+- personal-hub: its ADRs 0001 and 0011, and its architecture document (the personal-db rule, the collector)
+
+#### Amendments
+
+- 2026-12-11, hybrid retrieval, rerank and the `ops` answer cache (homelab-services, personal-hub task 054). Point 2:
+  each collection has a second named vector, `sparse` (BM25 term weights computed by `rag-ingest` without a model,
+  with Qdrant's `idf` modifier so the IDF is counted at query time and the index stays incremental); `ops` chunks
+  carry one and a `sparse_version`, `personal` chunks don't, because the IDF would be counted across workspaces.
+  An existing collection gets the slot in place (Qdrant 1.19 `create_vector_name`) and the next run writes the
+  sparse vectors without re-embedding. `ops` is searched hybrid by default (dense and sparse candidates fused by
+  reciprocal rank in Qdrant), with an optional cross-encoder reranker through the gateway's `/v1/rerank`, off
+  until the owner adds a reranker model; `personal` stays dense. Point 7: "this version has no cache" no longer
+  holds for `ops`: its responses are cached in Redis (ADR 0011 as amended the same day), keyed on the index
+  version that the source state points already hold; `personal` is never cached.
+  Decided on the golden blog set (homelab-services `services/rag-api/tests/golden/blog.yaml`, 28 questions against
+  the whole blog, 2026-12-11): dense recall@5 0.893 and MRR@10 0.768, hybrid 1.000 and 0.896, hybrid with a
+  reranker (bge-reranker-v2-m3 or Qwen3-Reranker-0.6B) 1.000 and 0.982. Serving a reranker on `gpu` is proposed
+  to the owner, not decided here.
+
+## ADR-0145: RAG engine: a reranker on the gpu cluster, an ops debug output and an operator console
+{: #adr-0145 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-10 · `homelab-gitops`, `homelab-services`, `rag-platform`, `infra-local`, `platform-wardens`</span>
+
+#### Context
+
+The RAG engine (homelab-services `rag-ingest` and `rag-api`, ADR 0143 and 0144) is live in `ai` since 2026-12-10:
+dense retrieval with citations over the `ops` space, the blog indexed. Checked on 2026-12-10:
+
+- homelab-services#49 and homelab-gitops#673 (open, personal-hub task 054) add, with ADR 0144 and 0011 amended:
+  - **hybrid retrieval** as the default: BM25 term weights computed in the services (`sparse.py`, IDF left to
+    Qdrant's `modifier: idf`), a named sparse vector `sparse` added to the existing collection in place, 20 dense
+    plus 20 sparse candidates in the same server-built filter, fused by Qdrant's RRF; the move wrote 11,159 sparse
+    vectors with 0 embedding calls in 37 s;
+  - **a reranker client** (`hybrid_rerank`, the gateway's `/v1/rerank`), off because the gateway serves no reranker:
+    adding one to the `gpu` cluster is left to the owner;
+  - **the `ops` answer cache** in `redis-cache` (Redis 8 Query Engine through redis-py, not RedisVL): an exact hit
+    on a hash, then a similar hit at cosine 0.92, scoped by the index version; `personal` never reaches it;
+  - **the golden set** grown to 28 blog questions with recall@5 and MRR@10.
+- Their measurement (whole blog, 11,159 chunks, the real embedding weights, a scratch Qdrant 1.19.1):
+
+  | Mode | recall@5 | MRR@10 |
+  |---|---|---|
+  | dense (live today) | 0.893 | 0.768 |
+  | hybrid (new default) | 1.000 | 0.896 |
+  | hybrid + `BAAI/bge-reranker-v2-m3` | 1.000 | 0.982 |
+  | hybrid + `Qwen/Qwen3-Reranker-0.6B` | 1.000 | 0.982 |
+  | hybrid + `cross-encoder/ms-marco-MiniLM-L-6-v2` (CPU) | 1.000 | 0.938 |
+
+- Every vLLM server runs in `gpu` on the Spark, behind LiteLLM in `ai`; idle ones scale to zero by KEDA (ADR 0010,
+  0022, 0051, 0061). The model arbiter budgets their memory (ADR 0063). ADR 0010 notes that BAAI/bge-small crashed
+  in this vLLM build.
+- Nothing shows an operator what a query did: which passages each stage ranked, how long each took, whether the
+  cache or a fallback answered. The only view of the index is Qdrant's own UI.
+- A RAG review on 2026-12-10 compared the engine with RAG frameworks and all-in-one platforms (considered options
+  below) and kept it.
+
+#### Decision
+
+1. **Serve one reranker: `BAAI/bge-reranker-v2-m3`** as `vllm-rerank` in `gpu`, beside `vllm-embeddings`, scaled to
+   zero like it, admitted by the model arbiter with a measured size, named in LiteLLM for `/v1/rerank`; then
+   `rag-api` runs `hybrid_rerank` for `ops`. It is a plain cross-encoder vLLM serves without a prompt template;
+   Qwen3-Reranker-0.6B scored the same but needs its yes/no template on the server. A reranker that is cold or fails
+   leaves the fused order, as homelab-services#49 built it.
+2. **The reranker stays on only past its gate:** MRR@10 at least as good as hybrid alone on the golden set, and a
+   warm p95 of `POST /query` without an answer under 1.5 s (`rag_api_query_seconds`). Otherwise
+   `RAG_OPS_RETRIEVAL` goes back to `hybrid`.
+3. **Every retrieval change is measured on the golden set before it is deployed**, and the numbers are committed
+   with it: the set grows from 28 to about 50 `ops` questions as ADRs and runbooks are indexed, about a third
+   keyword-heavy, with recall@5 and MRR@10 overall and per tag. A nightly job runs it against the live index, with
+   Ragas faithfulness judged by the local chat model, and sends the scores to Mimir; a drop alerts.
+4. **`"debug": true` is for `ops` only:** each stage's candidates with their ranks and scores (dense, sparse, fused,
+   reranked), per-stage timings, the cache result and any fallback. A `personal` query with it is refused.
+   OpenInference spans (ADR 0093) are emitted for `ops` only.
+5. **An operator console, `rag-console`**, is a service of its own in homelab-services: a backend-for-frontend with
+   its own Keycloak client of the platform realm, so no token reaches the browser, and a `rag-operator` role for its
+   users. It shows a query's stages side by side (from the debug output), the sources and their indexed commits,
+   the evaluation scores, and starts "Re-index now" with `rag-ingest`'s `rag-reindex` role. Of the `personal` space
+   it shows a health light and a total point count, never a passage, key or workspace. It is linked from the portal
+   and a Homarr tile, not built as a portal plugin, because it holds server-side tokens.
+6. **The `personal` space is unchanged:** dense retrieval, passages only, no cache, no rerank, no spans, no debug
+   output.
+7. **No RAG framework and no all-in-one platform** in the engine, unless ADR 0146 (Haystack measured against the
+   custom engine, task 107) decides otherwise. Libraries are taken where they replace commodity
+   code (Docling for parsing, OpenInference for spans, Ragas for faithfulness).
+8. **Later, on a trigger:** a Docling parse job and a `docling` source type when the first PDF or Office source
+   appears; an `access` field on `ops` points and a caller-role filter in `rag-api` before any restricted source
+   enters `ops` (every `ops` source is public or internal today).
+
+#### Considered options
+
+1. **A vLLM reranker behind the gateway, a debug output and a console of its own, every change measured** (chosen):
+   the reranker has the gateway's keys, metrics and scale to zero; the console sees inside a query without a second
+   path into the stores.
+2. **Qwen3-Reranker-0.6B**: the same score, but a prompt template to keep on the server.
+3. **A CPU cross-encoder inside `rag-api` (ms-marco-MiniLM-L-6)**: no GPU slice, but a lower MRR@10 (0.938), and
+   onnxruntime or torch and a model download in the service's image.
+4. **No reranker**: hybrid alone already finds every expected post in the first five; the reranker lifts the first
+   rank (MRR@10 0.896 to 0.982), which is what an answer built from the top passages uses most.
+5. **LlamaIndex, LangChain, Haystack or DSPy**: they hide the query and filter construction behind their own
+   abstractions, where ADR 0144 needs the server to build every filter, and add logging and telemetry paths next to
+   the `personal` space's no-logging rule (Haystack sends usage telemetry unless turned off). The personal push API,
+   the scope filter and the two-space wall would stay our code anyway. Haystack, the closest of them, is measured
+   against the custom engine in task 107 and the choice is recorded in ADR 0146; this ADR is accepted after it.
+6. **All-in-one platforms (RAGFlow, Dify, AnythingLLM, R2R, Onyx)**: each brings its own store, users and logs,
+   outside ADR 0143's wall between the spaces and ADR 0144's tokens.
+7. **OpenSearch for keyword search**: a JVM cluster for one keyword index; Qdrant's sparse vectors do it in the store
+   we run (decided by #673's amendment of ADR 0144).
+8. **The console as a portal plugin, or Qdrant's UI alone**: a plugin would put the console's tokens in the portal's
+   build; Qdrant's UI sees vectors, not a query's stages, and needs the Qdrant key.
+9. **DeepEval beside Ragas**: a second eval framework for the same scores.
+
+#### Consequences
+
+- Good: the first rank of an `ops` search improves (MRR@10 0.896 to 0.982 on the golden set) for one small model.
+- Good: an operator follows a query through every stage and re-indexes from one page, without the Qdrant key.
+- Good: a change that makes retrieval worse is caught by a number before it ships, and by an alert after.
+- Bad: one more model server on the Spark, a cold start on the first rerank after idle (the fused order answers
+  meanwhile), and its memory in the arbiter's budget.
+- Bad: one more service, Keycloak client and role to run.
+- Bad: the golden set must follow the sources, or the gates measure the wrong thing.
+- ADR 0143 point 7 reads through ADR 0144 as amended by #673 and this ADR. If #673 does not merge, this ADR is
+  revised before it is accepted.
+
+#### Related
+
+- [ADR 0010](#adr-0010), [ADR 0011](#adr-0011),
+  [ADR 0051](#adr-0051), [ADR 0063](#adr-0063),
+  [ADR 0093](#adr-0093),
+  [ADR 0143](#adr-0143) (point 7 completed),
+  [ADR 0144](#adr-0144)
+- homelab-services#49 and homelab-gitops#673 (hybrid retrieval, the reranker client, the `ops` cache)
+- rag-platform: epic/10-hybrid-rerank-console (tasks 089 to 107, moved from
+  this repo's phase 80 on 2026-12-10, rag-platform being its own project); this repo: `apps/rag-api`, `apps/rag-ingest`
+  until they move to apps-rag-platform
+- homelab-services: `docs/rag-engine.md`, `services/rag-ingest`, `services/rag-api`
+
+#### Notes
+
+- 2026-12-10, as built (rag-platform#6, not deployed until the apps move, rag-platform task 106 step 5). Decision 4
+  works as written. Three details the decision left open: (a) the debug output names each candidate by point id,
+  path, chunk index and title, never by its text (the text is in `passages`), and `reranked` also gives each
+  candidate's fused rank; (b) the dense and sparse sides are searched on their own only for `debug`, two Qdrant
+  calls more than the query's own fused search, which stays one call; (c) on a cache hit nothing was searched, so
+  `stages` is null (`"no_cache": true` shows them), and the cache never stores the debug output. The spans follow
+  the OpenInference semantic conventions (`CHAIN`, `EMBEDDING`, `RETRIEVER`, `RERANKER`, `LLM`, project `rag`).
+  Unlike decision 7's "OpenInference for spans", they are sent by a small OTLP/HTTP JSON client on httpx, which
+  the service already has, not by the OpenTelemetry SDK: that way the image and `uv.lock` gain no package (about
+  ten, with `requests` and `protobuf`). The SDK can replace that client later without changing a span. Phoenix's
+  own endpoint takes protobuf only, so the spans go to the cluster's collector and then the gateway's
+  `traces/phoenix` pipeline. The personal space's refusals are tested in rag-platform
+  (`test_debug.py`, `test_tracing.py`).
+- 2026-12-10, golden set (rag-platform#5): decision 3's set has 52 questions (24 keyword, 28 semantic, topics
+  as tags, scored per tag). homelab-gitops' ADRs are asked through the blog's published ADR log until rag-platform
+  task 090 indexes `docs/adr`. The baseline run against the gateway is still to be done.
 
 {% endraw %}
 <!-- adr:end -->

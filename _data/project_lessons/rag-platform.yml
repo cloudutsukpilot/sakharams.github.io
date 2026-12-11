@@ -1,0 +1,93 @@
+# Lessons learned while building RAG Platform: one entry per problem that cost real time or would bite again.
+# Written as each problem is solved; rendered by _includes/project-lessons-log.html on the Lessons Learned post.
+# Public: no IDs, tokens, emails or private repo links
+# (check with .claude/skills/cloudutsuk-project/scripts/lessons.py rag-platform).
+#
+# Fields: id (L + 3 digits, never reused), date, step (where in the build), title (the lesson as one
+# sentence), tags, symptom (what was seen), cause (why), fix (what changed), lesson (what to do next
+# time), adrs (optional, related ADR ids).
+lessons:
+  - id: L001
+    date: 2026-12-10
+    step: "Phase 0, step 5: deploy in ai"
+    title: "A CronJob's timeZone depends on the cluster's time zone database; leave it out when the nodes already run in UTC"
+    tags: [kubernetes, k3d, cronjob]
+    symptom: "Argo CD couldn't apply the six-hour index CronJob in the ai cluster: the API server refused `timeZone: Etc/UTC` with `unknown time zone`."
+    cause: "The API server validates `spec.timeZone` against the time zone database available to it, and the ai cluster's server didn't recognise the name. The field was only there to make the schedule explicit."
+    fix: "Removed `timeZone`. Without it the schedule runs in the controller's zone, which is UTC on the k3d nodes, so `17 */6 * * *` means the same thing. A comment in the manifest says why the field is missing."
+    lesson: "Treat `timeZone` on a CronJob as something the cluster must support, not a harmless annotation. If the nodes run in UTC, leave it out and say so in a comment; if you need another zone, check the server accepts the name before relying on it."
+    adrs: ["0144"]
+
+  - id: L002
+    date: 2026-12-10
+    step: "Phase 0, step 3: gateway keys"
+    title: "A script that creates keys which can't be read back must read the secret store first and stop on anything unexpected"
+    tags: [openbao, litellm, secrets, scripting]
+    symptom: "Storing the two new LiteLLM keys in OpenBao failed with 403. The one-liner that created them had already made the keys in LiteLLM, so a retry left orphaned keys behind: keys the gateway knew and no secret held."
+    cause: "The OpenBao admin token had expired, so the write was refused after the keys were created. A LiteLLM key is shown once at creation and can't be read back, so the lost ones could only be deleted."
+    fix: "A script, configure.sh, replaced the one-liner. It asks OpenBao first and stops on any answer other than found or not there (an expired token stops the run before any key is made), leaves a stored key alone, stops when LiteLLM has a key OpenBao doesn't, and offers --check (each stored key lists only its models), --rotate (replace both) and --models (widen a key's models in place, used for the reranker). It never prints a key."
+    lesson: "When a step creates something that can't be read back, check the destination first, then create, then store, and make the rerun safe. An expired admin token is a normal state, not an edge case: test for it before changing anything."
+
+  - id: L003
+    date: 2026-12-10
+    step: "Phase 0, step 4: Keycloak callers"
+    title: "With models that scale to zero, a first call that looks hung is usually a cold start: say so in the tool's output"
+    tags: [keda, vllm, testing, cold-start]
+    symptom: "The first run of smoke.sh printed the token checks and then sat silent on the query step for about a minute, which looked like a hang."
+    cause: "rag-api embeds the question before searching, and the embedding model had scaled to zero. Its cold start on the DGX Spark takes about a minute, and the query waited for it."
+    fix: "Nothing was broken: the query answered once the model was up. The behaviour is now written in the app and script docs (the first run may wait a minute for the embedding model), so the next person waits instead of killing the test."
+    lesson: "Any check that calls a scale-to-zero model should expect a cold start: print that it may wait, use a timeout longer than the model's start, or wake the model first. A silent minute reads as a failure."
+    adrs: ["0051"]
+
+  - id: L004
+    date: 2026-12-11
+    step: "Phase 1, step 1: BM25 sparse vectors"
+    title: "Where a keyword index counts its statistics is both an operations choice and a privacy choice"
+    tags: [qdrant, bm25, hybrid-search, privacy]
+    symptom: "Two problems showed up while designing hybrid search. Computing BM25's IDF in rag-ingest would make every point stale whenever a post was added. And counting IDF over a shared collection would let one workspace's words change another's scores."
+    cause: "IDF depends on the whole collection. Baked into each point's weights, it changes with every new document; counted by Qdrant at query time (its `idf` modifier), it's computed over every point in the collection, across tenants."
+    fix: "rag-ingest writes only BM25's term-frequency part, with a fixed average length, and Qdrant adds the IDF at query time, so adding a post changes no other point and the index stays incremental. The personal space gets no sparse vectors at all and stays dense, inside one workspace, because Qdrant would count IDF across workspaces there."
+    lesson: "Before adding a corpus statistic to an index, ask where it's computed and over which data. Prefer statistics the store computes at query time for incremental indexes, and never let a statistic span tenants that must not see each other."
+    adrs: ["0144"]
+
+  - id: L005
+    date: 2026-12-11
+    step: "Phase 3, step 1: the reranker in gpu"
+    title: "The pinned serving build decides which model you can run; choose the candidate that runs on a code path you already use"
+    tags: [vllm, reranker, dgx-spark, models]
+    symptom: "The reranker the ADR proposed, bge-reranker-v2-m3, couldn't be served safely in the platform's pinned vLLM build."
+    cause: "bge-reranker-v2-m3 is an XLM-RoBERTa model, and in that build it runs on vLLM's BERT encoder code path, the same path that crashed bge-small (a BERT model) in that very image on the DGX Spark."
+    fix: "Served Qwen3-Reranker-0.6B instead, a Qwen3 model on the same code path as the embedding server that already runs there, with vLLM turning it into a sequence classifier at load and applying its prompt template. It scored the same MRR@10 as bge-reranker-v2-m3 offline (0.982 on 28 golden questions), and its first call from zero took 73 s."
+    lesson: "Measure candidates offline, but pick among the equal ones by what your serving build already runs. A leaderboard winner that needs an untested code path is a risk; one that shares a path with a model you already serve is not."
+    adrs: ["0010", "0145"]
+
+  - id: L006
+    date: 2026-12-11
+    step: "Phase 3, step 2: hybrid_rerank as the default"
+    title: "A fallback for a cold dependency is only fast if its timeout is shorter than the cold start, and only useful if the response reports it"
+    tags: [reranker, fallback, latency, observability]
+    symptom: "With the reranker scaled to zero, a hybrid_rerank query waited the full 10 s rerank timeout before answering in the fused order. The response then said `fallback: null`, although the log recorded the fallback."
+    cause: "The 10 s timeout was sized for a slow warm reranker, but a cold start takes over a minute, so every query that meets a cold reranker pays the whole timeout. The fallback was counted and logged but not carried into what the response reports."
+    fix: "Open (task 094). The query does answer, and the waiting request wakes the reranker for the next one. Next: fail fast when the reranker is known to be cold, and report the fallback in the response."
+    lesson: "When designing a fallback for a scale-to-zero dependency, test it with the dependency at zero, not only with it failing fast. Check both the latency of the fallback and what the caller is told about it."
+    adrs: ["0145"]
+
+  - id: L007
+    date: 2026-12-11
+    step: "Phase 6, step 2: the code and its CI"
+    title: "An ARC job that loses its runner fails with no failed step; rerun it before debugging the build"
+    tags: [github-actions, arc, ci]
+    symptom: "Two image builds on the homelab's ARC runners (one for image-gen, one for rag-api) ended as failed with no step marked failed."
+    cause: "The runner pod went away mid-job, so GitHub lost contact with it and marked the job failed without any step's error. Nothing in the build itself was wrong."
+    fix: "A rerun of each passed with no change."
+    lesson: "A failed job whose steps are all green or skipped is a lost runner, not a broken build: rerun once before looking at the code. If it repeats, look at the runner pods and the node, not the workflow."
+
+  - id: L008
+    date: 2026-12-11
+    step: "Phase 2, step 2: the live baseline"
+    title: "When one machine's package proxy access fails, run the measurement where the access works and record which machine ran it"
+    tags: [nexus, uv, golden-set]
+    symptom: "Installing the workspace on the homelab PC for the golden-set run failed: Nexus answered 401 to uv's downloads."
+    cause: "The PC's Nexus credentials weren't accepted at the time. All packages come through Nexus, so nothing could be installed there."
+    fix: "The golden-set run ran on the DGX Spark, which could install, against the same live gateway and index; the numbers don't depend on which machine sends the queries."
+    lesson: "A proxy-only package policy makes credentials part of every machine's setup: keep a quick check (a dry install) for each machine, and record where a measurement ran so it can be repeated."

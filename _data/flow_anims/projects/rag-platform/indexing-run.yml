@@ -1,0 +1,73 @@
+# RAG Platform: Data and Integration, "Data validation and quality"
+# (_posts/projects/rag-platform/2026-12-11-07-data-and-integration.md). One incremental rag-ingest run of a pull source.
+title: An incremental rag-ingest run, decided by commit, then document hash, then chunk hash
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 320]
+
+nodes:
+  - {id: S, label: "Source", sub: "revision()", x: 90, y: 80, w: 140, h: 56, icon: git, color: slate}
+  - {id: CC, label: "Same\ncommit?", x: 280, y: 80, w: 120, h: 90, shape: diamond}
+  - {id: LS, label: "Changed", sub: "blob hash", x: 470, y: 80, w: 150, h: 56, icon: file, color: blue}
+  - {id: CK, label: "Chunk", sub: "by heading", x: 665, y: 80, w: 150, h: 56, icon: code, color: violet}
+  - {id: EM, label: "Embed new", sub: "via LiteLLM", x: 880, y: 80, w: 160, h: 56, icon: cpu, color: violet}
+  - {id: SP, label: "BM25 sparse", sub: "no model", x: 280, y: 250, w: 150, h: 56, icon: search, color: teal}
+  - {id: QW, label: "Write", sub: "Qdrant ops", x: 470, y: 250, w: 150, h: 60, shape: cylinder, icon: database, color: amber}
+  - {id: ST, label: "State point", sub: "the commit", x: 665, y: 250, w: 160, h: 56, icon: check, color: green}
+  - {id: NV, label: "New cache\nscope", x: 880, y: 250, w: 160, h: 56, icon: bolt, color: amber}
+  - {id: NOP, label: "Nothing to do", x: 90, y: 250, w: 150, h: 44, shape: terminal, tone: ok}
+
+edges:
+  - {id: SC, from: S, to: CC}
+  - {id: CL, from: CC, to: LS, label: "no"}
+  - {id: LC, from: LS, to: CK}
+  - {id: CE, from: CK, to: EM}
+  - {id: ES, from: EM, to: SP, points: [[880, 108], [880, 180], [280, 180], [280, 222]]}
+  - {id: SQ, from: SP, to: QW}
+  - {id: QS, from: QW, to: ST}
+  - {id: SN, from: ST, to: NV}
+  - {id: CN, from: CC, to: NOP, points: [[280, 125], [280, 145], [90, 145], [90, 228]], tone: ok, label: "yes", label_at: [185, 135]}
+
+modes:
+  - {id: changed, label: "A new or edited post"}
+  - {id: same, label: "Simulate a run at a commit already indexed"}
+
+steps:
+  - lights: [S]
+    title: Ask for the revision
+    text: Every six hours, or on Re-index now, rag-ingest asks the source for its commit. One API call for the blog.
+  - edges: [SC]
+    title: Compare with the index
+    text: The source's state point in Qdrant holds the last commit, models, chunker and sparse versions. The index is its own state.
+  - edges: [CN]
+    when: same
+    title: Nothing to do
+    text: Same commit and same versions, so nothing is read and nothing is written. Most runs end here.
+  - edges: [CL]
+    when: changed
+    title: Only changed documents
+    text: The source lists every document with its git blob id; only those whose hash differs from their points are loaded.
+  - edges: [LC]
+    when: changed
+    title: Chunk by heading
+    text: Front matter and Liquid are dropped, text is split at headings and packed to 1,500 characters, code blocks kept whole.
+  - edges: [CE]
+    when: changed
+    title: Embed only new chunks
+    text: A chunk whose hash is already in the index keeps its point and vector. Only new chunks call the embedding model.
+  - edges: [ES]
+    when: changed
+    title: Sparse vectors, no model
+    text: Each chunk's BM25 term weights are computed in the service. Qdrant adds the IDF at query time, so no other point goes stale.
+  - edges: [SQ]
+    when: changed
+    title: Write and delete
+    text: New points are upserted by UUIDv5 id; points of chunks or documents that are gone are deleted.
+  - edges: [QS]
+    when: changed
+    title: Record the commit
+    text: Only a finished run writes the state point, so a run that fails is simply done again by the next one.
+  - edges: [SN]
+    when: changed
+    title: Old answers retire
+    text: The index version is part of every cache scope, so no answer from the old index is found again; old entries expire.

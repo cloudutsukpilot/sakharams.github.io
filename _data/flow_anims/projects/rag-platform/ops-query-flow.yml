@@ -1,0 +1,70 @@
+# RAG Platform: User Experience and Design, "User flows" (_posts/projects/rag-platform/2026-12-11-04-user-experience-and-design.md).
+# One ops query with the reranker, and the similar cache hit as the second mode.
+title: An ops query through rag-api, with the answer cache, hybrid search and the reranker
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 440]
+
+nodes:
+  - {id: C, label: "Caller", sub: "portal, agents", x: 90, y: 210, w: 160, h: 56, shape: terminal, icon: user, color: blue}
+  - {id: API, label: "rag-api", sub: "FastAPI", x: 340, y: 210, w: 150, h: 56, icon: api, color: violet}
+  - {id: RD, label: "Redis 8", sub: "answer cache", x: 340, y: 50, w: 150, h: 60, shape: cylinder, icon: bolt, color: amber}
+  - {id: Q, label: "Qdrant", sub: "ops space", x: 340, y: 380, w: 150, h: 60, shape: cylinder, icon: database, color: amber}
+  - {id: LL, label: "LiteLLM", sub: "gateway", x: 630, y: 210, w: 150, h: 56, icon: router, color: teal}
+  - {id: E, label: "Embeddings", sub: "qwen3-embedding", x: 885, y: 80, w: 170, h: 56, icon: cpu, color: violet}
+  - {id: RR, label: "Reranker", sub: "qwen3-reranker", x: 885, y: 210, w: 170, h: 56, icon: cpu, color: violet}
+  - {id: CH, label: "Chat model", sub: "qwen3.6-35b-a3b", x: 885, y: 340, w: 170, h: 56, icon: cpu, color: violet}
+
+edges:
+  - {id: CA, from: C, to: API, proto: HTTPS, port: 443}
+  - {id: AR, from: API, to: RD, kind: data}
+  - {id: AL, from: API, to: LL, proto: HTTPS, port: 443}
+  - {id: LE, from: LL, to: E, kind: request}
+  - {id: LR, from: LL, to: RR, kind: request}
+  - {id: LC, from: LL, to: CH, kind: request}
+  - {id: AQ, from: API, to: Q, kind: data}
+  - {id: AC, from: API, to: C, points: [[295, 238], [295, 285], [90, 285], [90, 238]], kind: request, label: "passages, answer"}
+
+modes:
+  - {id: miss, label: "Cache miss"}
+  - {id: hit, label: "Simulate a similar cache hit (a paraphrase)"}
+
+steps:
+  - lights: [C]
+    title: A question
+    text: A caller with a service token of the platform realm asks the ops space a question, optionally with an answer.
+  - edges: [CA]
+    title: Token checked
+    text: Over HTTPS on 443, rag-api checks the RS256 token by JWKS, the audience rag-api and the role rag-ops-query.
+  - edges: [AR]
+    title: Exact cache lookup
+    text: A hash of the normalised question and the scope (index version, mode, top_k, models) is looked up in Redis on 6379. A hit costs no embedding.
+  - edges: [AL]
+    title: To the gateway
+    text: On a miss, rag-api calls LiteLLM over HTTPS on 443 with its own gateway key, limited to its three models.
+  - edges: [LE]
+    title: Embed the question
+    text: LiteLLM sends the question to the embedding model on the DGX Spark. From zero, the model takes about a minute to start.
+  - edges: [AR]
+    when: hit
+    title: Similar hit
+    text: Redis finds an entry in the same scope at cosine 0.92 or more (paraphrases scored 0.94 to 0.96), so nothing is searched.
+  - edges: [AQ]
+    when: miss
+    title: Hybrid search
+    text: Qdrant on 6333 takes 20 dense and 20 BM25 candidates inside the same filter and fuses them by reciprocal rank.
+  - edges: [AL, LR]
+    when: miss
+    title: Rerank
+    text: The 20 fused candidates go to the reranker through /v1/rerank and the best top_k are kept. A cold or failing reranker leaves the fused order.
+  - edges: [AL, LC]
+    when: miss
+    title: Answer with citations
+    text: When asked, the chat model writes a few sentences citing the passages as [1], [2], using only the passages given.
+  - edges: [AR]
+    when: miss
+    title: Store for 24 hours
+    text: A complete response is stored with its vector and hashes, never the question text. A fallback or failure is not stored.
+  - edges: [AC]
+    title: Response
+    text: Passages with title, URL, heading and score, the answer, the mode that ran and whether the cache answered.

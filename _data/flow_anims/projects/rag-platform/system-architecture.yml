@@ -1,0 +1,65 @@
+# RAG Platform: Technical Architecture, "System context and component architecture"
+# (_posts/projects/rag-platform/2026-12-11-05-technical-architecture.md). The ops space as deployed on 2026-12-11.
+title: RAG Platform system architecture, the ops space as deployed
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 570]
+
+lanes:
+  - {label: "Outside the ai cluster", x: 10, y: 10, w: 210, h: 550}
+  - {label: "ai cluster (homelab PC)", x: 240, y: 10, w: 520, h: 550}
+  - {label: "gpu cluster (DGX Spark)", x: 780, y: 10, w: 210, h: 550}
+
+nodes:
+  - {id: GH, label: "Blog posts", sub: "GitHub API", x: 115, y: 90, w: 160, h: 56, icon: git, color: slate}
+  - {id: KC, label: "Keycloak", sub: "platform realm", x: 115, y: 230, w: 160, h: 56, icon: key, color: rose}
+  - {id: CL, label: "Callers", sub: "portal, agents", x: 115, y: 370, w: 160, h: 56, shape: terminal, icon: user, color: blue}
+  - {id: ING, label: "rag-ingest", sub: "every 6 hours", x: 380, y: 90, w: 160, h: 56, icon: gear, color: violet}
+  - {id: QO, label: "Qdrant", sub: "collection ops", x: 380, y: 230, w: 160, h: 60, shape: cylinder, icon: database, color: amber}
+  - {id: API, label: "rag-api", sub: "POST /query", x: 380, y: 370, w: 160, h: 56, icon: api, color: violet}
+  - {id: RD, label: "Redis 8", sub: "answer cache", x: 380, y: 500, w: 160, h: 60, shape: cylinder, icon: bolt, color: amber}
+  - {id: LL, label: "LiteLLM", sub: "one key each", x: 640, y: 230, w: 160, h: 56, icon: router, color: teal}
+  - {id: GPU, label: "vLLM models", sub: "embed, rerank, chat", x: 885, y: 230, w: 196, h: 64, icon: cpu, color: violet}
+
+edges:
+  - {id: GI, from: GH, to: ING, proto: HTTPS, port: 443}
+  - {id: IQ, from: ING, to: QO, kind: data}
+  - {id: IL, from: ING, to: LL, kind: request}
+  - {id: LG, from: LL, to: GPU, kind: request}
+  - {id: CK, from: CL, to: KC, kind: control}
+  - {id: CA, from: CL, to: API, proto: HTTPS, port: 443}
+  - {id: AQ, from: API, to: QO, kind: data}
+  - {id: AR, from: API, to: RD, kind: data}
+  - {id: AL, from: API, to: LL, kind: request}
+
+steps:
+  - lights: [GH, CL]
+    title: Sources and callers
+    text: The first source is the blog's published posts, read over GitHub's API. Callers are platform services and agents.
+  - edges: [GI]
+    title: An incremental run
+    text: Every six hours a CronJob, or Re-index now, asks for the commit, then the tree, then only the posts whose hash changed.
+  - edges: [IL]
+    title: Through the gateway
+    text: rag-ingest calls LiteLLM with its own key, which may use the embedding model and nothing else.
+  - edges: [LG]
+    title: Embed new chunks only
+    text: Only new chunks are embedded, by qwen3-embedding-0.6b (1024 dimensions) on the Spark; it scales to zero when idle.
+  - edges: [IQ]
+    title: Write the index
+    text: Points get a dense vector and a BM25 sparse vector; a state point records the commit. First run, 1,173 documents, 11,160 chunks.
+  - edges: [CK]
+    title: A token for the caller
+    text: A caller gets a five-minute client-credentials token for the audience rag-api with the role rag-ops-query.
+  - edges: [CA]
+    title: The question
+    text: The caller posts the question over HTTPS on 443; rag-api checks the token against the realm's keys.
+  - edges: [AR]
+    title: Answer cache first
+    text: Redis on 6379 is asked for the exact question, then a similar one at cosine 0.92, inside the current index version.
+  - edges: [AQ]
+    title: Hybrid search
+    text: On a miss, the question is embedded through rag-api's own key, then Qdrant on 6333 fuses 20 dense and 20 BM25 candidates by reciprocal rank.
+  - edges: [AL, LG]
+    title: Rerank and answer
+    text: The reranker orders the 20 candidates and the chat model writes an answer with citations when asked. All models are local.

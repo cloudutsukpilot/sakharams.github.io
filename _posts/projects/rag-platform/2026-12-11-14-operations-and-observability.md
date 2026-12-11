@@ -1,0 +1,142 @@
+---
+layout: post
+title: "RAG Platform: Operations and Observability"
+date: 2026-12-11 00:14:00 +0530
+categories: [projects, rag-platform]
+tags: [Projects, RAG Platform, Operations, Observability]
+description: "How the RAG engine is watched: Prometheus metrics for every fallback, OpenInference spans and a debug output for ops only, and nothing at all from the personal space."
+project: rag-platform
+project_step: 14
+image:
+  path: /assets/img/projects/rag-platform/14-operations-and-observability.webp
+  alt: "RAG Platform: Operations and Observability - Projects hero image"
+---
+
+Observability here has a split personality on purpose. For `ops`, I want to see everything: which side of the hybrid
+search found a chunk, what the reranker did to it, whether the cache answered, and the whole trace in Phoenix. For
+`personal`, the engine must be nearly blind: a count, an outcome, a health light, and never a word of what was asked.
+
+<!-- more -->
+
+{% include project-nav.html %}
+
+## Application and infrastructure monitoring
+{: #application-and-infrastructure-monitoring }
+
+Both services expose `/metrics`, scraped by a ServiceMonitor into Mimir in the `mon` cluster. The models report
+through vLLM's own metrics on the platform's AI dashboards; Qdrant and Redis through their exporters and the
+generic Kubernetes views. The engine's own signals:
+
+| Metric | Labels | Tells me |
+|---|---|---|
+| `rag_api_queries_total` | space, outcome | Traffic and refusals per space |
+| `rag_api_query_seconds` | space | Latency; the reranker gate reads its p95 |
+| `rag_api_retrieval_total` | space, retrieval, fallback | How often hybrid fell back to dense, or rerank to fused |
+| `rag_api_cache_total` | result | Hits, misses, stores and Redis errors |
+| `rag_api_personal_passages_dropped_total` | | Points the second check removed; must stay 0 |
+
+`rag_api_trace_exports_total` counts span exports, so a broken collector shows up without touching a query.
+
+## Logging and log retention
+{: #logging-and-log-retention }
+
+One line per query (space, client, mode, passage count, cache result), one per index run, warnings for every
+fallback with the reason by type, never the text. uvicorn's access log is off because it would be the only line per
+request the code doesn't control. Logs go to Loki through the platform's collectors.
+
+> **TODO:** Loki's retention for the `rag` namespace, and whether it's enough to investigate a quality drop a week
+> later.
+{: .prompt-warning }
+
+## Metrics and dashboards
+{: #metrics-and-dashboards }
+
+There's no engine dashboard yet. What I'd put on it, in this order: queries per minute by space and outcome; p50 and
+p95 latency; fallback rate by kind (`dense`, `fused`); cache hit rate (exact and similar); the last index run's age
+per source; and, from Phase 8, the nightly recall@5, MRR@10 and faithfulness. The console's live-traffic view (task
+108) is the operator's version of the same.
+
+## Distributed tracing
+{: #distributed-tracing }
+
+For `ops` only: with `RAG_OTLP_ENDPOINT` set, one trace per answered query in Phoenix's project `rag`, with spans
+`rag.query`, `rag.embed`, `rag.retrieve`, `rag.rerank` and `rag.generate`, as OpenInference over OTLP/HTTP to the
+cluster's collector. `ops` passage text is in the spans, cut at 4,000 characters, because `ops` sources are public or
+internal. The client is our own on httpx. Built and tested; it deploys with the app move. A `personal` query never
+reads the tracer, and a test proves no personal text reaches the collector even next to `ops` traffic.
+
+The `"debug": true` output is the same record returned in the response: each stage's candidates (named by point id,
+path, chunk index and title, never by text), ranks, scores and milliseconds.
+
+## Health checks
+{: #health-checks }
+
+`/healthz` is liveness: the process answers. `/readyz` is readiness and lists the spaces the pod serves (`ops`, and
+`personal` only when configured). Neither calls Qdrant, Redis or the models: the pod starts and serves 503s rather
+than crash-looping or going unready when Qdrant is down, because a crash loop would hide which dependency failed and
+a store outage is better reported per query. The reranker and models have no health check from the engine's side: a cold or failing model
+shows up as a counted fallback.
+
+## Alerting and escalation
+{: #alerting-and-escalation }
+
+Today: the platform's generic alerts (pod not ready, crash looping) to the homelab alerts channel in Slack. Planned
+(task 100):
+
+| Alert | Fires when |
+|---|---|
+| RAG quality drop | The nightly recall@5 or MRR@10 is below the accepted baseline |
+| Stale source | A source hasn't finished a run for longer than a few schedule periods |
+| Fallback rate | A sustained share of `hybrid_rerank` queries end `fused` (suggested, not yet planned) |
+| Personal drop | `rag_api_personal_passages_dropped_total` above 0, ever |
+
+Escalation is to me; there's no rota.
+
+## Availability and performance targets
+{: #availability-and-performance-targets }
+
+The only target written down is the reranker's gate: warm p95 of `POST /query` without an answer under 1.5 s
+(measured 0.17 s). There's no availability SLO yet.
+
+> **TODO:** An SLO for `rag-api` once the portal chat and agents depend on it, for example 99% of `ops` queries
+> answered (fallbacks count as answered) under 2 s over 28 days.
+{: .prompt-warning }
+
+## Operational runbooks
+{: #operational-runbooks }
+
+| Situation | Do |
+|---|---|
+| Queries 401 | `smoke.sh`; check the caller's client and audience in Keycloak |
+| Queries slow, `retrieval: hybrid` returned | The reranker is cold or down; check `vllm-rerank` scaled up in `gpu` |
+| A new post isn't found | `GET /v1/ops/runs/latest`; then `POST /v1/ops/reindex` with the `rag-reindex` caller |
+| Answers stale after a re-index | Shouldn't happen (new scope); check `rag-api` sees the new state point (30 s cache) |
+| Gateway key problem | `configure.sh --check`; `--rotate` if a key is lost |
+| Qdrant wiped | Re-index; about 12 minutes for the blog |
+
+## Incident and problem management
+{: #incident-and-problem-management }
+
+Every problem that cost real time becomes a lesson in the [Lessons Learned](/posts/projects/rag-platform/lessons-learned/)
+log, in the same change as its fix, and a recurring one becomes a task in the plan. The open one today is the cold
+reranker ([L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006)).
+
+## Capacity and cost monitoring
+{: #capacity-and-cost-monitoring }
+
+Capacity to watch: Qdrant's volume and memory as `ops` grows beyond the blog, Redis's memory against its 1 GB cap,
+and the Spark's unified memory when the reranker, embedding and chat models are loaded together. The model arbiter
+admits a model only when it fits above a free-memory floor; the reranker's reservation is an estimate until measured.
+Cost is electricity, which nobody meters per service.
+
+## Checklist
+{: #checklist }
+
+- [x] Metrics for every fallback and the cache
+- [x] Spans and debug output for `ops`, nothing for `personal`, tested
+- [x] Runbook table for the common failures
+- [ ] Engine dashboard in Grafana
+- [ ] Quality and staleness alerts (task 100)
+- [ ] An SLO once consumers exist
+
+{% include project-nav.html %}
