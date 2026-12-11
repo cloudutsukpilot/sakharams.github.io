@@ -42,7 +42,8 @@ on, and its findings are in [ADR 0010](/posts/projects/cloudutsuk-platform/archi
 {: #test-or-qa-environment }
 
 Testing of the platform's own services runs in CI, not in a standing QA cluster. From Phase 1 the
-self-hosted GitHub Actions runners (ARC, in `platform`) run unit, integration and API tests, then the
+self-hosted GitHub Actions runners (ARC, in `platform` until December 2026, then in a `ci` cluster of
+their own) run unit, integration and API tests, then the
 security gates, before an image reaches Zot. Phase 3a adds Playwright journeys, Schemathesis, a nightly
 ZAP scan and Locust load scenarios
 ([Product Planning](/posts/projects/cloudutsuk-platform/03-product-planning/#phase-3a-steps)).
@@ -84,6 +85,10 @@ Docker network:
 | `platform` | Argo CD, the Velero UI; later Backstage, the lab runner, the SRE agent | 12 GB | 172.30.0.2 | 172.30.0.1:6442 |
 | `mon` | Its bootstrap only; LGTM and Alertmanager arrive in Phase 2 | 10 GB | 172.30.0.3 | 172.30.0.1:6443 |
 | `ai` (GPU image) | 4 time-sliced GPUs; vLLM, the gateway and the RAG stack in Phase 5 | 16 GB | 172.30.0.4 | 172.30.0.1:6444 |
+
+In December 2026 the CI runners and BuildKit moved out of `platform` into a `ci` cluster (16 GB,
+172.30.0.8, API 172.30.0.1:6448), so a busy build day can no longer starve the apps
+(ADR 0146 in the platform's ADR log).
 
 Nothing in production is reachable from the internet. My own devices reach it over a private Tailscale
 network ([ADR 0037](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0037)), and

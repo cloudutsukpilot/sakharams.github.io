@@ -1173,3 +1173,14 @@ lessons:
     fix: "The addresses were removed from the Spark by hand. The model-host install of the boot unit now leaves the address unit out of its dependencies, disables it, and removes any of those addresses it finds."
     lesson: "When a host hands a role to another, look for every unit that pulls the old role's units in, not just the units that are enabled: a disabled unit still runs when another one wants it. A reboot of the old host is part of testing a move."
     adrs: ["0061"]
+
+  - id: L110
+    date: 2026-12-11
+    step: "Phase 1, step 1m"
+    title: "The runners moved to their own cluster, and three best-effort calls quietly lost their target"
+    tags: [ci, arc, kubernetes, networking, migration]
+    symptom: "After the runners moved from the platform cluster to the new ci cluster, every job passed. A look through the shared actions found three steps that called services in platform by their in-cluster names: the Argo CD refresh after a digest commit, the SBOM upload to Dependency-Track, and a lookup on the portfolio dashboard. From ci none of those names resolves, and all three only warn when they fail."
+    cause: "A Kubernetes service name works only inside its own cluster. Those steps were written when the runners sat next to the services, and because they were built to never fail a build, nothing went red when that stopped being true."
+    fix: "The Argo CD webhook and the SBOM upload now go through the services' existing ingresses, checked from a runner pod in ci before the change. The dashboard lookup has no ingress yet and waits on a decision. The scale sets moved one at a time in two pull requests each (remove the old one, then add the new one), because a scale set keeps one GitHub registration by name and the controller deletes it with the old set."
+    lesson: "Before moving CI runners, search the workflows and shared actions for in-cluster service names (svc.cluster.local) and list each one with how it fails. Steps that only warn fail without anyone seeing it, so checking that every job is green doesn't prove the move worked."
+    adrs: ["0146"]
