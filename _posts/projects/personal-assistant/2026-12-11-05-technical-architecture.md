@@ -34,12 +34,12 @@ Two paths, two roles. The collector writes; everything that serves a person read
 |---|---|---|
 | Record contract v1 | JSON Schemas, examples and a strict validator every app's export is checked against | Built |
 | Source apps' exports | `GET /export` in expense-tracker, taskboard, job-hunter and the learning app | Merged, each off until its secrets exist |
-| Collector | Pulls each source by cursor, validates, upserts, applies tombstones, feeds the graph | Built; CronJobs come with the deployment |
-| personal-db | Postgres 17, schema `hub`, forced row-level security, views per domain | Built (migrations), not deployed |
+| Collector | Pulls each source by cursor, validates, upserts, applies tombstones, feeds the graph | Built; its CronJobs run since 2026-12-12 |
+| personal-db | Postgres 17, schema `hub`, forced row-level security, views per domain | Built (migrations), deployed 2026-12-12 |
 | Knowledge graph | A property graph in the same database (migration 0008) | Built from structured records |
 | personal-data MCP server | Read-only tools over the views and the graph, masked results | Built; no pod of its own yet (the API calls it in process) |
 | Assistant | Tool loop on local models with citations and a grounding check | Built |
-| Hub API | FastAPI `/v1`: ask, reveal, timeline, records, entities, workspaces, consents, forget, export | Built, not deployed |
+| Hub API | FastAPI `/v1`: ask, reveal, timeline, records, entities, workspaces, consents, forget, export | Built, deployed 2026-12-12 (sign-in check end to end left) |
 | Front end | flashy's Ask, Timeline, Family and entity screens | Built behind a flag that is off |
 | Text search | The shared RAG engine's `personal` space | Engine live for `ops`; `personal` comes with the hub |
 
