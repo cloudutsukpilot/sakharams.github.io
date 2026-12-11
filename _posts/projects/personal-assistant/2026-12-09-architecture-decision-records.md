@@ -519,6 +519,62 @@ from different users' private data are never merged automatically. Building it f
 - Knowledge graph from app data
 - Knowledge graph from text
 
+## ADR-0013: Calendars come through the hub's own Google app and a copy of the Outlook link
+{: #adr-0013 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-11 · `personal-hub`, `infra-local`, `infra-openbao`, `homelab-gitops`</span>
+
+#### Context
+
+Task 016 brings calendars into the hub as `calendar_event` records. Two kinds of calendar exist today:
+
+- **A published Outlook (ICS) link.** Hermes already reads one for the daily brief (homelab-gitops ADR 0064); the
+  link is in OpenBao `kv/platform/hermes`. Anyone with the link reads the calendar, so it is a secret.
+- **Google Calendar.** Hermes has its own Google sign-in for one person, with its token in Hermes' data volume. The
+  hub needs each family member's calendar, with each member's own consent (a child's through an adult).
+
+Google's testing mode expires refresh tokens after 7 days, so a Google app the hub relies on has to be published.
+The read-only calendar scope is a sensitive scope: a published app either goes through Google's verification
+(a privacy policy page, a homepage, a reason for the scope) or stays unverified, with a consent warning and a cap
+of 100 users.
+
+#### Decision
+
+- **The Outlook link is copied** into the hub's own path, `kv/ai/personal-hub/sources`. The hub's OpenBao role is
+  not given read on `kv/platform/hermes`. Each copy is rotated on its own.
+- **The hub has its own Google app**, a web OAuth client in a Google Cloud project of its own, asking only for
+  `calendar.readonly`, with its redirect URI on the hub's sign-in host. Every member, the owner included, signs in
+  through the hub's consent flow; Hermes' Google sign-in stays Hermes' own and the hub does not reuse it.
+- **The app is published without Google's verification.** Its users are one family, far below the 100-user cap,
+  and the warning shows only at each member's first consent.
+- **Each member's refresh token has its own path**, `kv/ai/personal-hub/google/<member id>`, readable only by the
+  hub's role. The OAuth client id and secret are in `kv/ai/personal-hub/google`. Forgetting a member (task 013)
+  deletes that member's path.
+
+#### Considered options
+
+- Outlook link: the hub's role reads Hermes' path (one copy, but the hub could read all of Hermes' secrets); no
+  Outlook calendar in the hub.
+- Google: reuse Hermes' sign-in (the owner's calendar only, its token outside OpenBao); the hub's own app with
+  Google's verification (no warning, but a privacy policy page, a homepage and a review); no Google calendars.
+- Tokens: one shared path for every member (simpler, but forgetting one member edits a secret all of them share).
+
+#### Consequences
+
+- Good: the hub's secrets stay in its own paths (ADR 0011), and a member's calendar access is removed by deleting
+  one path and revoking one grant.
+- Good: no Google review to wait for.
+- Bad: each member sees Google's "unverified app" warning once at consent, and the app is capped at 100 users. A
+  second family beyond that, or a wish to drop the warning, means going through verification.
+- Bad: the Outlook link exists twice; rotating it means updating both copies.
+- The Google app and every consent wait for the hub's deployment (task 011), since the redirect URI is on the
+  hub's sign-in host.
+
+#### Related
+
+- Calendars from Hermes (task 016)
+- [ADR 0011: personal data is isolated from the platform](#adr-0011)
+
 {% endraw %}
 <!-- adr:end -->
 

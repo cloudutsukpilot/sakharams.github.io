@@ -78,3 +78,53 @@ lessons:
     cause: "The helper reads each `key=value` as YAML before writing it, so `: ` starts a mapping and ` #` starts a comment."
     fix: "Until the helper is fixed, values with a colon or a hash are written by editing the front matter directly and checked with the helper's own `check`. Recorded as a follow-up for the helper."
     lesson: "Anything that writes YAML from free text should quote it as a string. When a status line looks oddly short, read the file, not the tool's success message."
+
+  - id: L008
+    date: 2026-12-11
+    step: "Phase 40, step 017: the learning app's export"
+    title: "A JSON merge-patch can only change a secret that already exists"
+    tags: [openbao, cloudflare-access, scripting]
+    symptom: "The host script that creates Cloudflare Access applications made the service token the hub's collector uses to read the learning app's export, then failed to store it in OpenBao: the write to its path was refused because there was nothing there yet."
+    cause: "The script stored every service token with a merge-patch, so a token's fields could be added next to other values on a shared path. A merge-patch on a KV v2 secret updates an existing secret; it doesn't create one, and this was the first token on a new path."
+    fix: "The script now reads the path's metadata first: if the path exists it still merges into it, and if it doesn't it creates the path with a normal write. Merged in the infra-local repo the same day, then re-run."
+    lesson: "When a script 'adds to' a secret, test it on a path that doesn't exist yet: the first run on a new project always hits that case."
+
+  - id: L009
+    date: 2026-12-11
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "Check every write a script needs before its first side effect"
+    tags: [openbao, github, deploy-keys, scripting]
+    symptom: "The script that gives each apps repo a read-only deploy key for Argo CD added the keys on GitHub, then failed to store their private halves in OpenBao with a 403. The result was a set of deploy keys on GitHub with nothing behind them."
+    cause: "It was run from a machine whose OpenBao token had gone stale. The script only discovered that at its second step, after the GitHub side was already done."
+    fix: "Re-ran it from the machine with a working token, which removed the orphaned keys by title and made new ones. The script now asks OpenBao (`sys/capabilities-self`) whether its token can create or update the path before it generates or uploads anything, and stops with no change if not (infra-local repo)."
+    lesson: "A script that writes to two systems should prove it can write to both before touching either. Asking for its own capabilities costs one call and turns a half-done run into a clean refusal."
+
+  - id: L010
+    date: 2026-12-11
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "A command over non-interactive ssh doesn't get the PATH your login shell has"
+    tags: [ssh, shell, scripting]
+    symptom: "A host script that works in a terminal on the homelab PC failed when started over ssh with `yq: command not found`."
+    cause: "`yq` is installed in `~/.local/bin`, which is added to PATH only by the interactive shell's startup file. A command passed to ssh runs in a non-interactive shell that never reads it."
+    fix: "The ssh command exports PATH with `~/.local/bin` in front before starting the script."
+    lesson: "When a script runs fine by hand but not over ssh, compare `ssh host 'echo $PATH'` with the interactive PATH first. Either export PATH in the command or have the script find its tools itself."
+
+  - id: L011
+    date: 2026-12-11
+    step: "Phase 30, step 011: deploying the hub on the ai cluster"
+    title: "A Terragrunt stack's first apply finds every assumption about where it runs"
+    tags: [terragrunt, argocd, nfs, git-worktree]
+    symptom: "The first apply of the apps repo's Argo CD stack (the AppProject and the root app) failed three times in a row: Terraform looked for a `hashicorp/argocd` provider that doesn't exist, then the Kubernetes provider said `cannot create REST client: no client config`, then Terragrunt's `get_repo_root()` failed. After the first failed run, Terragrunt also skipped init and reported an inconsistent lock file."
+    cause: "Three separate gaps. The stack's common vars listed only the kubernetes provider, so the Argo CD provider had no source and Terraform guessed the hashicorp namespace. The modules defaulted to a kubeconfig path that this host doesn't have. And the run was in a git worktree created on the other machine: a worktree records an absolute path to its git directory, which the second machine, mounting the same folder over NFS at a different path, can't resolve. The lock file error came from Terragrunt's cache of the failed run."
+    fix: "Both providers in the stack's common vars, the kubeconfig set explicitly, and the run from the main checkout on the machine that owns the path. `.terragrunt-cache` deleted after the failed first run. The apps repo's README and the shared library's guide now say all of it. To prove the boundary, a temporary Application aimed at a namespace outside the project was refused by Argo CD with `InvalidSpecError`, as it should be."
+    lesson: "Dry-run a new kind of stack on the machine it will run on, from a plain checkout, and clear the Terragrunt cache after any failed first run. Then test the guard you built (here the AppProject) with something it must refuse."
+
+  - id: L012
+    date: 2026-12-11
+    step: "Phase 20, step 006: the hub's sign-in realm"
+    title: "Rehearse a sign-in realm on a throwaway copy before making the real one"
+    tags: [keycloak, google-sign-in, passkeys, testing]
+    symptom: "Nothing went wrong, which is the point: the realm script creates a new Keycloak realm with Google sign-in, invite-only registration and a passkey step-up, and a mistake there locks out the only user."
+    cause: "A realm's flows and identity providers are hard to inspect by eye, and the first real run is also the first time Google's redirect and the passkey prompt meet."
+    fix: "The script was first run against a trial realm with a throwaway name, and a real Google sign-in and a passkey step-up were tested there. Only then was the real realm created by the same script. Both passed all 21 of the script's checks on the first run."
+    lesson: "When a script builds identity config, give it a realm name parameter and run it once on a disposable realm with a real sign-in, before the run that counts."
