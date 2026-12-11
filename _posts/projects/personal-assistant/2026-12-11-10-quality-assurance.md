@@ -1,0 +1,206 @@
+---
+layout: post
+title: "Personal Assistant: Quality Assurance"
+date: 2026-12-11 00:10:00 +0530
+categories: [projects, personal-assistant]
+tags: [Projects, Personal Assistant, QA, Testing]
+description: "How Personal Assistant is tested: a real Postgres in every privacy test, leak checks, an invented family with known answers, and dated before and after golden-run scores."
+project: personal-assistant
+project_step: 10
+image:
+  path: /assets/img/projects/personal-assistant/10-quality-assurance.webp
+  alt: "Personal Assistant: Quality Assurance - Projects hero image"
+---
+
+Two kinds of wrong matter in Personal Assistant: showing someone data that isn't theirs, and answering confidently
+with the wrong number. The first is tested against a real Postgres with two invented families; the second with a
+golden question set scored so strictly that one extra citation fails an answer. The scores, before and after every
+round of work, are in the [Metrics](#metrics) section at the end of this post.
+
+<!-- more -->
+
+{% include project-nav.html %}
+
+## Unit testing
+{: #unit-testing }
+
+`make test` runs everything that needs no database: the contract and its validator, the collector against a fake
+export app, the assistant with a **scripted model** (the allowlist on request and answer, the round limit, time
+budgets, refused arguments fed back, citations, the grounding check, injected instructions, the redaction hook,
+rate limits, and no personal value in logs), masked answers, the golden scorer on made-up answers, and graph walks
+without a database. One unit test checks that the prompt and the tool descriptions repeat no held-out question (no
+run of four of its words, none of its names), so the held-out set can't leak into tuning by accident.
+
+```bash
+make test                                       # unit tests; database tests skipped with the reason
+uv run pytest tests/test_assistant_unit.py -q   # the assistant with a scripted model
+```
+
+## Integration testing
+{: #integration-testing }
+
+`make test-db` runs the tests that need Postgres 17, started from pinned binaries when no server is given. They
+load the demo family through the real collector and check, as every member of two families:
+
+- every MCP tool returns only what that member may read;
+- every API route, the invite flow, reveal and "sync now";
+- the assistant on fourteen known questions with a scripted model choosing the tools (exact numbers, exact
+  citations), and fourteen more through the newer tools and filters;
+- graph walks: citations, counts whatever `limit` shows, a hidden company in the middle of a walk;
+- placeholders as filters: exactly the rows that share the pseudonym, never "contains".
+
+## Contract testing
+{: #contract-testing }
+
+The record contract is tested from both sides. On the hub's side, every schema and example is validated in strict
+mode in CI. On each app's side, the export's tests record sample pages and check them against a vendored copy of the
+contract's schemas. Then the hub syncs those same recorded pages through the collector in its own tests. A change
+on either side that breaks the other fails a build.
+
+## End-to-end testing
+{: #end-to-end-testing }
+
+There's no end-to-end test over the real screens yet; that's the Playwright leak check over a seeded demo workspace
+(task 034), which can only run once the hub is deployed and the flag is on in a test build. Today the longest tested
+path is the API's: a token made for the test, a route, the database under row-level security, the masker, and the
+assistant with a scripted model, all in one process. The real-model golden run covers the model end of the path.
+
+## Regression testing
+{: #regression-testing }
+
+- **The demo family is byte-stable.** The same arguments always write the same bytes, checked against a SHA-256
+  per file; a deliberate change refreshes the checksums in the same pull request.
+- **The golden questions are the assistant's regression suite.** A run reports ids, outcomes, counts and seconds per
+  question, never text, and can fail below a minimum number of passes.
+- **Every lesson that was a bug gets a test** (the trigger splitter runs the schema twice on SQLite; the note
+  fixtures now expect no warning).
+
+## Performance and load testing
+{: #performance-and-load-testing }
+
+The graph benchmark (not in CI) fills Postgres with 250,000 records, 50,000 entities and about 1,000,000 links with a
+strong skew, then calls the tools 200 times each as an ordinary adult under row-level security. Measured on
+2026-12-10 on the DGX Spark, in milliseconds:
+
+| Call | p50 | p95 |
+|---|---|---|
+| `neighbors`, 1 hop | 5.9 | 29.0 |
+| `neighbors`, 2 hops | 37.7 | 83.0 |
+| `neighbors`, 3 hops | 42.2 | 92.0 |
+| `path_between`, up to 3 hops | 267.5 | 395.4 |
+| `entity_profile` by name | 2.0 | 5.4 |
+| `entity_timeline`, 50 records | 6.2 | 39.2 |
+
+> **TODO:** No load test of the assistant yet: how many people asking at once can one GPU host serve? Tasks 056 and
+> 046 measure it; the invite cap depends on the answer.
+{: .prompt-warning }
+
+## Security testing
+{: #security-testing }
+
+Leak tests are the security suite, and they run in CI on every pull request: every tool as every member, seventeen
+questions through the assistant with a model that repeats everything it sees, and every API route, each searched
+for every value on the demo family's sensitive list, then every token revealed and compared with the real value.
+Isolation tests cover a member of another family, a viewer, a child, a forged user id from the model, and a record
+that carries an instruction. Details in
+[Security and Privacy](/posts/projects/personal-assistant/06-security-and-privacy/#security-testing-and-incident-response).
+
+## Accessibility testing
+{: #accessibility-testing }
+
+Not done yet. The screens are behind a flag and haven't been through a screen reader or an automated check. I'd
+add an axe pass to the same Playwright run as the leak check, on the demo workspace, so every screen is checked for
+both in one go.
+
+## Compatibility testing
+{: #compatibility-testing }
+
+The front end runs in flashy, an installed web app on a phone, and the flag-off build is checked byte for byte
+against the build without the hub. The back end runs on Python 3.12 and Postgres 17 only, the versions the cluster
+will run.
+
+> **TODO:** Which phones and browsers must the hub's screens support (the owner's and the family's)? None has been
+> tested against the real hub yet.
+{: .prompt-warning }
+
+## User acceptance testing
+{: #user-acceptance-testing }
+
+User acceptance is the plan's *Done when* lines that only a person can tick: "an answer streams with citations on
+the phone", "the family view shows shared data only", "a revealed value masks again after 30 s". They wait for the
+deployment. The first round will be the owner on the demo workspace, then on their own data, then the family.
+
+## Test data and test environment management
+{: #test-data-and-test-environment-management }
+
+**Only the demo family is ever used in tests, evaluations, transcripts and screenshots.** It's one workspace, three
+members (two adults, a child), six months of history before a fixed "today" (2026-12-01), and stories that make the
+questions interesting: a house move that makes one month about three times the median, a job search that touches
+every source, a surprise birthday gift shared with one adult only. The hub ends up with 237 records across four
+sources; nine tombstones are of records it never had.
+
+Transcripts of golden runs hold questions and data, so they're refused outside a development environment and
+refused inside the repository's folder, where one could be committed.
+
+## Metrics
+{: #metrics }
+
+The before and after numbers, dated, from the assistant's golden runs over the demo family with the local model
+`qwen3.6-35b-a3b`, one run each unless noted. Owner's rules (2026-12-11): **the strict citation rule stays** (one cited
+record outside the answer's supporting records fails it), and **the held-out set is never tuned on and is reported
+as counts only**. "Right after the reveal" means the masked answer, with its values revealed, is scored by the same
+scorer as an unmasked one. "Read poorly" counts right answers that would still be poor on a masked screen.
+
+**Tuned set, masking off (2026-12-09).** The first build of the tools and the prompt, then two rounds:
+
+| Run | Passed | Median s per question |
+|---|---|---|
+| Baseline | 14 / 46 | 5.7 |
+| Iteration 1 (four new tools, more filters, the tool nudge) | 37 / 46 | 8.5 |
+| Iteration 2 (member filters, clearer descriptions) | 44 / 46 | 9.2 |
+| Held-out, asked once | 12 / 12 | 6.9 |
+| Same code, `gemma-4-26b-a4b` instead | 35 / 46 | 5.3 |
+
+**Tuned set, masking on (2026-12-10).** See [lesson L001](/posts/projects/personal-assistant/lessons-learned/#lesson-l001):
+
+| Run | Right after the reveal | Read poorly |
+|---|---|---|
+| Before (the first placeholder rule) | 37 / 46 | 17 |
+| Iteration 1 (the rule rewritten, one repair) | 38 / 46 | 5 |
+| Iteration 2 (`find` names records) | 43 / 46 | 3 |
+| Order without amounts, after two corrections | 45 / 46 | 3 |
+| Held-out, asked once (masking on and off) | 12 / 12 and 12 / 12 | 0 with masking on |
+
+**Multi-hop questions (2026-12-10).** Graph tools first, then task 061 ([lesson L002](/posts/projects/personal-assistant/lessons-learned/#lesson-l002)):
+
+| Run | Before | After |
+|---|---|---|
+| Held-out multi-hop (nine questions), masking off | 5 / 9 | 7 / 9 |
+| Held-out multi-hop, masking on | 2 / 9 | 8 / 9 |
+| Held-out, the original twelve, masking off and on | 12 / 12 and 12 / 12 | 12 / 12 and 12 / 12 |
+| Tuned, the eleven new multi-hop questions, masking off | 8 / 11 | 11 / 11 |
+| Tuned, the eleven new multi-hop questions, masking on | 8 / 11 | 10 / 11 |
+| Tuned, all 57, masking off and on | | 57 / 57 and 55 / 57 (8 read poorly) |
+| One tuned multi-hop question, five runs, masking off | 2 / 5 | 5 / 5 |
+
+**Graph speed (2026-12-10).** A 2-hop `neighbors` walk on about a million links: p50 305 ms and p95 710 ms with the
+first bounded version, p50 37.7 ms and p95 83 ms after the loose index scan.
+
+What's still open in the numbers: with masking on, a hidden value that the question asked for is sometimes left out
+of the answer (8 of 57 read poorly), and with masking off two of the nine held-out multi-hop answers still cite a
+record outside their supporting records. Next: a judge for text answers, scores exported as metrics, and the golden
+set on a weekly schedule (task 025).
+
+## Checklist
+{: #checklist }
+
+- [x] Privacy tests run on a real Postgres in CI
+- [x] Leak tests cover tools, the assistant and every API route
+- [x] The golden set has a tuned part and a held-out part reported as counts only
+- [x] Every score is dated with its model and its masking mode
+- [ ] The golden set runs on a schedule and its scores reach a dashboard
+- [ ] The Playwright leak check over the real screens (task 034)
+- [ ] An accessibility pass and a phone check on the deployed hub
+- [ ] A load test of the assistant on the GPU host
+
+{% include project-nav.html %}

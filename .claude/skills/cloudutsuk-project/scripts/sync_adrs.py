@@ -154,9 +154,11 @@ def render_body(adrs, report):
     files = {a["file"]: a["id"] for a in adrs}
     out = [BEGIN, "{% raw %}"]
     for a in adrs:
-        out += ["", f"## ADR-{a['id']}: {a['title']}", f"{{: #adr-{a['id']} }}", "",
+        title = scrub(a["title"], f"ADR {a['id']} heading", report)
+        repos = [scrub(r, f"ADR {a['id']} repos", report) for r in a["repos"]]
+        out += ["", f"## ADR-{a['id']}: {title}", f"{{: #adr-{a['id']} }}", "",
                 f"{badge(a['status'])} <span class=\"adr-meta text-muted\">{a['date']} · "
-                + ", ".join(f"`{r}`" for r in a["repos"]) + "</span>"]
+                + ", ".join(f"`{r}`" for r in repos) + "</span>"]
         names = [s for s in SECTIONS if s in a["sections"]] + [s for s in a["sections"] if s not in SECTIONS]
         for name in names:
             text = a["sections"][name]
@@ -175,9 +177,11 @@ def data_file(adrs, source, report):
              f"source: {source}", "adrs:"]
     for a in adrs:
         title = scrub(a["title"], f"ADR {a['id']} title", report)
+        repos = [scrub(r, f"ADR {a['id']} repos", []) for r in a["repos"]]
+        repos = [f'"{r}"' if "[" in r else r for r in repos]   # a scrubbed name would break the flow list
         lines.append(f"  - {{id: \"{a['id']}\", title: {yaml.safe_dump(title, default_style='"', width=1000).strip()}, "
                      f"status: {a['status']}, date: {a['date']}, anchor: adr-{a['id']}, "
-                     f"repos: [{', '.join(a['repos'])}]}}")
+                     f"repos: [{', '.join(repos)}]}}")
     return "\n".join(lines) + "\n"
 
 

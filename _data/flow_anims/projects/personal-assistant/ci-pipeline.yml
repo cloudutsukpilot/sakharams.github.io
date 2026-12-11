@@ -1,0 +1,49 @@
+# Personal Assistant: CI today, and the image and GitOps path that comes with the deployment (dashed).
+# Belongs to the CI/CD and Release Management post of the "Personal Assistant" project playbook
+# (_posts/projects/personal-assistant/2026-12-11-12-cicd-and-release-management.md). Made with the cloudutsuk-flow-anim skill.
+# Mode "fail" shows a leak test failing: the pull request can't merge.
+title: Personal Assistant CI on the homelab runners, and the image path still to come
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 470]
+lanes:
+  - {label: "Every pull request and every commit on main (built)", x: 8, y: 8, w: 984, h: 250}
+  - {label: "Image and GitOps (on hold until the deployment)", x: 8, y: 274, w: 984, h: 188}
+modes:
+  - {id: pass, label: "Checks pass"}
+  - {id: fail, label: "Simulate a leak test failing"}
+nodes:
+  - {id: pr, label: "Pull request", sub: "homelab runner", x: 95, y: 145, w: 150, h: 56, shape: terminal, color: blue, icon: git, icon_pos: corner}
+  - {id: deps, label: "deps", sub: "uv cache, Nexus", x: 290, y: 145, w: 150, h: 56, color: orange, icon: package, icon_pos: corner}
+  - {id: checks, label: "checks", sub: "lint, test, contract", x: 500, y: 70, w: 170, h: 50, color: violet, icon: check, icon_pos: corner}
+  - {id: dbt, label: "db-tests", sub: "Postgres 17", x: 500, y: 145, w: 170, h: 50, color: amber, icon: database, icon_pos: corner}
+  - {id: leaks, label: "gitleaks", sub: "secrets", x: 500, y: 220, w: 170, h: 50, color: rose, icon: shield, icon_pos: corner}
+  - {id: merge, label: "Merge", sub: "squash to main", x: 760, y: 145, w: 150, h: 56, color: blue, icon: git, icon_pos: corner}
+  - {id: blocked, label: "Can't merge", sub: "fix the leak", x: 760, y: 220, w: 150, h: 50, color: red, tone: fail, icon: cross, icon_pos: corner}
+  - {id: build, label: "Build image", sub: "one image", x: 760, y: 370, w: 150, h: 56, color: orange, icon: container, icon_pos: corner}
+  - {id: zot, label: "Zot", sub: "signed, by digest", x: 520, y: 370, w: 150, h: 56, shape: cylinder, color: amber, icon: package, icon_pos: corner}
+  - {id: gitops, label: "GitOps repo", sub: "digest commit", x: 290, y: 370, w: 170, h: 56, color: slate, icon: git, icon_pos: corner}
+  - {id: argo, label: "Argo CD", sub: "ai cluster", x: 95, y: 370, w: 140, h: 56, shape: terminal, color: green, icon: rocket, icon_pos: corner}
+edges:
+  - {id: p_d, from: pr, to: deps}
+  - {id: d_c, from: deps, to: checks, exit: right, enter: left}
+  - {id: d_b, from: deps, to: dbt}
+  - {id: d_l, from: deps, to: leaks, exit: right, enter: left}
+  - {id: c_m, from: checks, to: merge, exit: right, enter: left}
+  - {id: b_m, from: dbt, to: merge}
+  - {id: l_m, from: leaks, to: merge, exit: right, enter: left}
+  - {id: b_x, from: dbt, to: blocked, exit: right, enter: left, tone: fail}
+  - {id: m_b, from: merge, to: build, points: [[835, 145], [930, 145], [930, 370], [835, 370]], dashed: true}
+  - {id: b_z, from: build, to: zot, exit: left, enter: right, dashed: true, kind: data}
+  - {id: z_g, from: zot, to: gitops, exit: left, enter: right, dashed: true}
+  - {id: g_a, from: gitops, to: argo, exit: left, enter: right, dashed: true}
+steps:
+  - {title: "A pull request", text: "Every pull request and every commit on main runs on the homelab's self-hosted runners. CI deploys nothing.", lights: [pr]}
+  - {title: "Packages once", text: "The deps job downloads the locked packages once through the homelab's Nexus proxy into a uv cache; the other jobs install offline from it.", edges: [p_d]}
+  - {title: "Three jobs in parallel", text: "Lint, unit tests and the strict contract validator; the database tests on a throwaway Postgres 17 (leak tests included); gitleaks over the branch's history.", edges: [d_c, d_b, d_l]}
+  - {title: "A leak fails the build", text: "A leak test finds a sensitive demo value in a tool result, an API body or an assistant event. The job fails and the pull request can't merge.", edges: [b_x], when: fail}
+  - {title: "All green, merge", text: "The pull request is squash-merged once all three jobs pass.", edges: [c_m, b_m, l_m], when: pass}
+  - {title: "Build the image", text: "Coming with the deployment: one image for the API, the collector, the MCP server and the migrations, built on main.", edges: [m_b], when: pass}
+  - {title: "Push and sign", text: "The image goes to the homelab's Zot registry, signed with Cosign, and is referred to by digest only.", edges: [b_z], when: pass}
+  - {title: "Digest to GitOps", text: "The digest is committed to the deployment repo, replacing the placeholder digest that blocks a sync today.", edges: [z_g], when: pass}
+  - {title: "Argo CD pulls", text: "Argo CD in the platform cluster syncs the apps to the ai cluster. CI never touches the cluster; this part waits for the project-repo tooling.", edges: [g_a], when: pass}

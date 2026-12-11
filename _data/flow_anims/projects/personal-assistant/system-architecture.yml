@@ -1,0 +1,49 @@
+# Personal Assistant: system context, from the apps' exports to a masked, cited answer on the phone.
+# Belongs to the Technical Architecture post of the "Personal Assistant" project playbook
+# (_posts/projects/personal-assistant/2026-12-11-05-technical-architecture.md). Made with the cloudutsuk-flow-anim skill.
+# Dashed: the text path into the personal space, which comes with the hub's deployment.
+title: Personal Assistant system context, collect and store, then ask
+accent: "#F472B6"
+accent2: "#FACC15"
+viewbox: [1000, 470]
+lanes:
+  - {label: "Collect and store (collector role)", x: 8, y: 8, w: 984, h: 190}
+  - {label: "Ask (as the signed-in person)", x: 8, y: 214, w: 984, h: 248}
+nodes:
+  - {id: apps, label: "Source apps", sub: "GET /export", x: 95, y: 110, w: 150, h: 56, color: slate, icon: api, icon_pos: corner}
+  - {id: coll, label: "Collector", sub: "every 6 h", x: 310, y: 110, w: 150, h: 56, color: violet, icon: clock, icon_pos: corner}
+  - {id: db, label: "personal-db", sub: "Postgres, RLS", x: 525, y: 110, w: 160, h: 66, shape: cylinder, color: amber, icon: database, icon_pos: corner}
+  - {id: ingest, label: "rag-ingest", sub: "personal space", x: 735, y: 110, w: 150, h: 56, color: violet, icon: gear, icon_pos: corner}
+  - {id: qdrant, label: "Qdrant", sub: "personal", x: 915, y: 110, w: 130, h: 66, shape: cylinder, color: amber, icon: search, icon_pos: corner}
+  - {id: phone, label: "flashy", sub: "phone app", x: 95, y: 400, w: 150, h: 56, shape: terminal, color: blue, icon: phone, icon_pos: corner}
+  - {id: kc, label: "Keycloak", sub: "OIDC, passkey", x: 95, y: 280, w: 150, h: 50, color: rose, icon: key, icon_pos: corner}
+  - {id: cf, label: "Cloudflare", sub: "tunnel, Access", x: 310, y: 400, w: 150, h: 56, color: teal, icon: cloud, icon_pos: corner}
+  - {id: api, label: "Hub API", sub: "FastAPI /v1", x: 525, y: 400, w: 150, h: 56, color: violet, icon: api, icon_pos: corner}
+  - {id: asst, label: "Assistant", sub: "tool loop", x: 735, y: 400, w: 150, h: 56, color: violet, icon: message, icon_pos: corner}
+  - {id: tools, label: "MCP tools", sub: "read-only", x: 735, y: 280, w: 150, h: 50, color: violet, icon: function, icon_pos: corner}
+  - {id: llm, label: "Model\ngateway", sub: "local only", x: 915, y: 400, w: 130, h: 66, color: green, icon: cpu, icon_pos: corner}
+edges:
+  - {id: a_c, from: apps, to: coll, kind: request}
+  - {id: c_d, from: coll, to: db, kind: data}
+  - {id: c_i, from: db, to: ingest, kind: data, dashed: true}
+  - {id: i_q, from: ingest, to: qdrant, kind: data, dashed: true}
+  - {id: p_k, from: phone, to: kc, kind: control}
+  - {id: p_c, from: phone, to: cf, kind: request}
+  - {id: c_a, from: cf, to: api, kind: request}
+  - {id: a_s, from: api, to: asst, kind: request}
+  - {id: s_t, from: asst, to: tools, kind: request}
+  - {id: t_d, from: tools, to: db, exit: top, enter: bottom, points: [[735, 255], [735, 225], [560, 225], [560, 143]], kind: data}
+  - {id: s_l, from: asst, to: llm, kind: request}
+steps:
+  - {title: "Two starting points", text: "Data starts in the source apps, each serving its records in one contract. Questions start on the phone, in flashy's Ask tile.", lights: [apps, phone]}
+  - {title: "Pull and check", text: "The collector pulls each source over HTTPS with its bearer token (plus an Access service token where the app sits behind Cloudflare Access) and validates every page.", edges: [a_c]}
+  - {title: "Store under RLS", text: "Rows, the outbox and the cursor go to Postgres in one transaction. The graph builder links people, companies, accounts and places in the same database.", edges: [c_d]}
+  - {title: "Text to the engine", text: "Record text is to go to the shared RAG engine's ingest service for the personal space. This dashed path comes with the deployment.", edges: [c_i]}
+  - {title: "The personal space", text: "It is embedded with a local model into a Qdrant instance of its own, filtered by family on every query and never granted to platform agents.", edges: [i_q]}
+  - {title: "Sign in", text: "flashy signs in to Keycloak with the authorization code flow and PKCE. Revealing a value later needs a passkey step-up.", edges: [p_k]}
+  - {title: "Ask over HTTPS", text: "The question leaves the phone over HTTPS with the bearer access token, to Cloudflare.", edges: [p_c]}
+  - {title: "Through the tunnel", text: "Cloudflare passes it through the homelab tunnel to the hub API. No port on the homelab is open to the internet.", edges: [c_a]}
+  - {title: "One identity", text: "The API verifies the token. Its sub is the hub user; nothing in the request can name another person or workspace.", edges: [a_s]}
+  - {title: "Read-only tools", text: "The assistant calls the MCP tools in process, with the tools' own schemas. No tool takes a user, a workspace or SQL.", edges: [s_t]}
+  - {title: "The database decides", text: "Each call is one read-only transaction as that user, so row-level security decides what comes back, and the result leaves the tools masked.", edges: [t_d]}
+  - {title: "Local model only", text: "The model sees masked results and placeholders. Only allowlisted local models are called; the answer streams back with citations and masked pills.", edges: [s_l]}

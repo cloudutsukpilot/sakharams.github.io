@@ -1,0 +1,64 @@
+# Project playbook card for /tags/personal-assistant/ (see _includes/project-index.html).
+# Created by the cloudutsuk-project skill. `facts` are shown as chips on the index;
+# `brief` is the author's own description and is the source of truth for the posts.
+# Built in phases and kept current: the plan lives in the project's private repo (epic/), and every
+# phase's work updates these posts, the ADR log (sync_adrs.py), the lessons log and the Metrics section.
+name: Personal Assistant
+tag: Personal Assistant
+summary: A private hub for a family's own data, with an assistant that answers questions about the person
+  from their own records, with citations, on local models only. Multi-tenant from the first table, masked by
+  default, and revealed one value at a time.
+status: In progress
+created: '2026-12-11'
+category: ai-automation
+clouds: [agnostic]
+facts:
+- label: Type
+  value: Personal data hub and assistant, multi-tenant (families)
+- label: Stack
+  value: Python 3.12, FastAPI, FastMCP, uv, Postgres 17; React front end in flashy
+- label: Hosting
+  value: Homelab k3d (the ai cluster), Argo CD; not deployed yet
+- label: Models
+  value: Local models only, through the homelab gateway
+- label: Data
+  value: Demo family only in every test, evaluation and screenshot
+- label: Architecture
+  value: System diagram
+  url: /posts/projects/personal-assistant/05-technical-architecture/#system-context-and-component-architecture
+diagrams:
+- {type: system-context, title: "System context, collect and store, then ask", url: /posts/projects/personal-assistant/05-technical-architecture/#system-context-and-component-architecture, diagram: projects/personal-assistant/system-architecture, format: animated}
+- {type: data-model, title: "Records, tenancy and the knowledge graph in personal-db", url: /posts/projects/personal-assistant/05-technical-architecture/#data-architecture-and-data-models, format: mermaid}
+- {type: identity, title: "Revealing one value, with a passkey step-up when needed", url: /posts/projects/personal-assistant/06-security-and-privacy/#authentication-and-authorization, diagram: projects/personal-assistant/reveal-step-up, format: animated}
+- {type: data-flow, title: "One collector run of one source, from consent to the outbox", url: /posts/projects/personal-assistant/07-data-and-integration/#import-and-export-requirements, diagram: projects/personal-assistant/collector-sync, format: animated}
+- {type: network, title: "Network path, from the phone to personal-db, as designed", url: /posts/projects/personal-assistant/11-infrastructure-and-environments/#networking-and-dns, diagram: projects/personal-assistant/network-path, format: animated}
+- {type: cicd, title: "CI on the homelab runners, and the image path still to come", url: /posts/projects/personal-assistant/12-cicd-and-release-management/#build-automation, diagram: projects/personal-assistant/ci-pipeline, format: animated}
+brief: >-
+  Assembled 2026-12-11 from the project's repos (personal-hub README, docs/architecture.md, docs/assistant.md,
+  docs/demo-family.md, docs/knowledge-graph.md, docs/redaction.md, docs/api.md, docs/adr 0001-0012, epic/ with
+  every phase and task, contract/, src/; apps-personal-hub README; flashy's hub front end behind
+  VITE_HUB_ENABLED; the hub exports in expense-tracker, taskboard, job-hunter-agent and the learning app; the
+  workspace's Personal Hub session hand-over), read-only.
+  Owner's request, 2026-12-11: "create a project ... and also document the ADR, learnings, before and after
+  metrics, etc. whatever we find/learn during the implementation, so keep creating/updating it as well. And
+  same goes for Personal Assistant."
+  Name and tag Personal Assistant (the code calls it the personal hub), status In progress, category
+  ai-automation, cloud agnostic, no personal-experience section, all 18 areas plus interview, lessons and ADR
+  posts.
+  Purpose: one place for a family's own data, plus an assistant that answers questions about the person with
+  citations. Tenancy and privacy: multi-tenant (workspaces, members, adults and children); Postgres with forced
+  row-level security; record contract v1 with a strict validator; a collector that pulls each app's export
+  (bearer token or a Cloudflare Access service token, cursor paging, tombstones); redaction on the server with
+  placeholders and AES-SIV field tokens. Knowledge graph: a property graph in Postgres (migration 0008) with
+  MCP tools entity_profile, neighbors, entity_timeline, path_between, mentioned_with and others. Interfaces:
+  the hub API /v1 (timeline filters, records with their entities) and the flashy UI (timeline, family view,
+  entity page), behind a build flag that is off. Engine: the shared RAG engine's personal space (its own
+  playbook, RAG Platform). Models: local only; only demo (fake) family data is ever sent to a model.
+  Status: the hub's deployment (task 011) is blocked on platform-as-code tasks 088/089; backups go to the
+  Spark with the encryption decision open (058, 059); the app exports are merged but stay off until their
+  secrets exist; calendars (016) wait on owner decisions.
+  Metrics (owner decisions: the strict citation rule stays; the held-out set is never tuned on and reports
+  counts only): held-out multi-hop 5/9 to 7/9 with masking off and 2/9 to 8/9 with masking on; original
+  held-out set 12/12; tuned set 57/57 with masking off and 55/57 with masking on.
+  Public-site rules: demo family only (docs/demo-family.md), never the owner's real family names, emails,
+  finances or IDs; no repo links; visible open-question callouts for anything unverified; no invented numbers.
