@@ -133,7 +133,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 |---|---|---|---|---|
 | 1 | `mcp-rag`: the wardens agents' read tool over `ops`, behind `mcp-guard` (task 101) | platform-wardens, wardens-deploy | An agent eval case cites a runbook through it | Not started |
 | 2 | The portal chat answers from `rag-api` with citations (task 102) | self-service-portal | A portal question shows an answer with links | Not started |
-| 3 | Hermes answers platform questions from `rag-api` (task 109) | homelab-gitops | A WhatsApp question gets a cited answer | Not started |
+| 3 | Hermes answers platform questions from `rag-api` (task 109): a caller of its own with the query role only, the `ops` space only, numbered source links, and "I don't know" when the docs have nothing | infra-local, homelab-gitops | A WhatsApp question gets a cited answer | In progress (caller and skill merged 2026-12-13; deploys once the caller's secret is in place) |
 | 4 | Keycloak sign-in in front of the Qdrant dashboard, admins only, the proxy adds the API key (task 110) | infra-local, homelab-gitops | Nobody handles the Qdrant key to open the dashboard | In progress (realm client and gate merged 2026-12-12; the proxy deploys once they are applied) |
 | 5 | Wardens RCAs as an `ops` source (task 103) | rag-platform | An RCA is found by a question about its incident | Not started |
 
