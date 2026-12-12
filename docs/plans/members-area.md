@@ -1,102 +1,84 @@
-# Plan: move cloudutsuk.com to Cloudflare Pages, with a members area
+# Plan: a members site for cloudutsuk.com, hosted on the homelab
 
-**Status:** Planned. Approach, audience and repo layout decided by the owner (2026-12-12); nothing built yet.
+**Status:** Planned. Approach, audience and hosting decided by the owner (2026-12-12); nothing built yet.
 
 ## Goal
 
-1. Host the whole blog on **Cloudflare Pages** instead of GitHub Pages, with the same URLs and no visible change
-   for readers, at **no extra cost**.
-2. On top of that, a members area: pages under `/members/` that only signed-in members see. Everyone else keeps
-   seeing the public blog.
+Pages that only signed-in members can read, next to the public blog, at no extra cost. The public blog stays
+exactly as it is.
 
 ## Decisions (owner, 2026-12-12)
 
 | Question | Answer |
 |---|---|
-| How | Move the whole blog to Cloudflare Pages. Cloudflare Access protects `cloudutsuk.com/members` |
+| Public blog | Stays on GitHub Pages, built from this public repo. Nothing about it moves |
+| Members pages | A separate site at `members.cloudutsuk.com`, from a new private repo `blog-members`, with the same Chirpy theme |
+| Hosting | The homelab `platform` cluster, reached through the Cloudflare tunnel, behind Cloudflare Access |
 | Who | Members of a Keycloak group (new `blog-viewer`; `platform-admins` and `blog-admin` also get in), as in ADR 0078 |
-| Where members pages live | This repo, made private, in a `_members/` folder. GitHub Pages was the only reason it was public; Giscus comments use a separate public repo, so they keep working |
-| Which pages are protected | Everything under `/members/`: one Access rule, so a new members page is protected when it's published. Who may sign in is managed only in Keycloak |
 
-Why it can't stay on GitHub Pages: GitHub Pages can't check a sign-in and its servers can be reached directly,
-and Cloudflare Access only protects what Cloudflare serves. Hiding links with JavaScript is not access control.
+Alternatives considered: moving the whole blog to Cloudflare Pages with `/members` behind Access ($0 with
+Cloudflare builds, but a live hosting and DNS move, and this repo made private), and the members site on
+Cloudflare Pages (always up, no homelab upkeep). The homelab was chosen because the public blog doesn't change
+at all and it reuses the deploy path every homelab app already has.
 
-## Cost: can it run for free?
+Why not in this repo: it's public, so anything committed here can be read on GitHub, and GitHub Pages can't check a
+sign-in.
 
-Yes, if Cloudflare builds the site (proposed below). Checked 2026-12-12:
+## Cost
 
-| Item | Free allowance | This site | Cost |
-|---|---|---|---|
-| Cloudflare Pages hosting | Unlimited requests and bandwidth for static files; 20,000 files a deployment; 25 MiB a file | about 3,200 files, 181 MB, largest file well under 25 MiB | $0 |
-| Cloudflare Pages builds (Git integration) | 500 builds a month, one at a time, 20 min each | about 50 pushes to `main` and 20 pull requests a month; a build and test takes about 4 min | $0 |
-| Custom domain, DNS, TLS | Included (100 custom domains a project) | `cloudutsuk.com`, `www` | $0 |
-| Cloudflare Access (Zero Trust Free) | 50 seats; a seat is anyone who has signed in to any Access app, freed by removing the user or by seat expiry | the owner, family and a few members, shared with the other homelab Access apps | $0 while under 50 (check the seat count before adding members; seat 51 needs Pay-as-you-go, about $7 a user a month) |
-| GitHub Actions | Public repos: free. Private repos: the org's monthly included usage ($12 of compute, about 2,000 Linux minutes) | This repo's workflow used about 1,450 minutes in November; the org's private repos already used about their whole allowance | **Would cost about $8–9 a month** if this repo went private and kept building on GitHub-hosted runners. Avoided by letting Cloudflare build |
-| SonarCloud | Free for public projects only | | Dropped when the repo goes private (a static blog gains little from it) |
+| Item | Cost |
+|---|---|
+| Public blog: GitHub Pages and Actions on a public repo | $0, as today |
+| Members build on the self-hosted ARC runner (`ci` cluster) | $0 today; GitHub postponed its planned $0.002 a minute for self-hosted runners, which would be cents a month for a small build |
+| Zot, Argo CD, Traefik, cert-manager, Kyverno | $0, already running |
+| Cloudflare tunnel, DNS, TLS | $0 |
+| Cloudflare Access | $0 under 50 seats (a seat is anyone who has signed in to any Access app, shared with the other homelab apps; check the count before inviting members) |
+| Electricity, internet | Nothing noticeable: one small container on a PC that already runs 24x7 |
 
-So the plan has Cloudflare Pages build, test and deploy from Git, and this repo's GitHub Actions workflow is
-retired (or kept as a manual-only fallback). Fallback if Cloudflare's build doesn't work out: build on the
-self-hosted `homelab` runner, which is free today (GitHub postponed its planned $0.002 a minute charge for
-self-hosted runners; if it comes, about $3 a month at this usage).
+Checked 2026-12-12.
 
 ## Design
 
-### Part A: hosting move (public content only)
-
 | Part | How |
 |---|---|
-| Pages project | New Cloudflare Pages project connected to this repo through Cloudflare's GitHub app (owner installs it on this repo only). Production branch `main`; every other branch and pull request gets a preview |
-| Build | Build command runs `bundle exec jekyll b` with `JEKYLL_ENV=production`, then the custom tests and `tools/htmlproofer-parallel.rb`. A failed test fails the build, so nothing broken is deployed, as today. `RUBY_VERSION=3.3` in the project settings |
-| Headers and redirects | `_headers` for cache and security headers; `_redirects` for anything GitHub Pages did on its own (`/index.html`, trailing slashes) |
-| Previews | `<project>.pages.dev` and `*.<project>.pages.dev` behind an Access app (admins only), so previews aren't indexed or shared |
-| Domain | `cloudutsuk.com` attached to the project (`infra-local/host/cloudflare/pages-domains.yaml`), apex CNAME (proxied) to `<project>.pages.dev`; `www` redirects to the apex |
-| Switch-off | After the cut-over: GitHub Pages switched off, `CNAME` file and the Pages deploy jobs removed |
-
-What stays the same: posts, URLs, Giscus comments, analytics, AdSense, the htmlproofer checks, the PWA.
-
-### Part B: members area
-
-| Part | How |
-|---|---|
-| Content | Jekyll collection `members` in `_members/` (output under `/members/…`). Not posts, so the home list, `search.json`, feed, sitemap, tags, categories, archives and related posts don't include them |
-| Sign-in | Access app `Blog members` on `cloudutsuk.com/members` (path app), `allow: groups` with `[platform-admins, blog-admin, blog-viewer]`, in `infra-local/host/cloudflare/access.yaml`. The rest of `cloudutsuk.com` has no app and stays public |
-| Menu | The members tab and links show only after sign-in: a script requests `/members/whoami.json`; 200 shows them, a redirect to the login hides them. A "Sign in" link goes to `/members/` |
-| PWA cache | `pwa.cache.deny_paths: ["/members"]`, so the service worker never caches members pages or the login redirect |
-| Search engines | `robots.txt` disallows `/members/`; members pages get `noindex` |
+| Repo | `cloudutsukpilot/blog-members`, private, created through infra-github. Jekyll with the `jekyll-theme-chirpy` gem and the same `_config.yml` look (title, avatar, colours); `url: https://members.cloudutsuk.com`; comments, analytics and AdSense off |
+| Content | Ordinary Chirpy posts and tabs in that repo; the whole site is members-only, so there's no per-page flag |
+| Image | Multi-stage Dockerfile: Ruby builds `_site` and runs htmlproofer, then an unprivileged static server (nginx-unprivileged or similar) on port 8080 with a read-only root filesystem, so it passes Kyverno (digest-pinned, restricted context, requests and memory limit) |
+| CI | homelab-gitops reusable `build-image.yaml` on the ARC runner: build, push to Zot, sign with Cosign, commit the digest to `homelab-gitops/apps/blog-members`. CI never deploys |
+| Deploy | `homelab-gitops/apps/blog-members` on `platform`: Deployment, Service, Ingress `members.cloudutsuk.com` with a Let's Encrypt certificate; Argo CD syncs it |
+| Public access | Tunnel route `members.cloudutsuk.com` to platform's Traefik in `infra-local/host/cloudflared/routes.yaml`; Access app `Blog members` in `host/cloudflare/access.yaml`, `allow: groups` with `[platform-admins, blog-admin, blog-viewer]`. Until that app exists the `*.cloudutsuk.com` catch-all keeps it admins-only |
 | Members | `blog` added to the apps in `host/keycloak/configure-realm.sh`; add a person with `configure-realm.sh --grant blog-viewer <email>` after their first sign-in |
-| Guard | A test fails the build if a post has `members` in its front matter, or if a public page links into `/members/` content by mistake |
+| Link from the blog | A "Members" link in the public blog's sidebar to `https://members.cloudutsuk.com` (shown to everyone; the sign-in happens there) |
+| Search engines | `robots.txt` disallowing everything and `noindex` on the members site |
+| Homarr | A tile for the members site |
 
-Local-only notes in the git-ignored `_posts/private/` stay as they are; one can be moved into `_members/` when it
-should become a members page.
+Local-only notes in this repo's git-ignored `_posts/private/` stay as they are; one can be moved to
+`blog-members` when it should become a members page.
 
 ## Risks
 
-- **The cut-over moves the live site.** Everything is checked on `<project>.pages.dev` first; the DNS change is
-  the last step and is undone by pointing the apex record back to GitHub Pages (kept on until the new site has
-  run for a week).
-- **Repo goes private before any members page is committed**, never after: a page committed while it is public
-  stays in its public history.
-- Cloudflare's build image may need a Ruby or gem tweak to build Chirpy; found in step 2, before anything changes
-  for readers.
-- Access seats are shared with every other homelab Access app; check the count before inviting members.
+- Members pages are offline when the homelab PC, its power or internet is down. The public blog is unaffected.
+  If that becomes a problem, the same repo can deploy to Cloudflare Pages instead.
+- A members page written in this public repo by mistake is public. Members content is written only in
+  `blog-members`.
+- Access seats are shared with every other homelab Access app.
 
-## Progress
+## Steps
+
+Platform repo rules apply: the step goes on the Cloudutsuk Platform roadmap first, with an ADR in homelab-gitops.
 
 | # | Step | Status | PRs | Left |
 |---|---|---|---|---|
-| 1 | Plan, decisions and cost check (this document) | In progress | | Merge |
-| 2 | Cloudflare Pages project with Git builds; build and tests pass on `pages.dev`; Access on `pages.dev` | Planned | | Owner installs Cloudflare's GitHub app on this repo |
-| 3 | `_headers`, `_redirects`; compare every URL of the old and new site (sitemap crawl) | Planned | | |
-| 4 | Cut-over: attach `cloudutsuk.com`, apex and `www` DNS, check | Planned | | Owner go-ahead |
-| 5 | After a week: switch off GitHub Pages, retire the Actions deploy and SonarCloud; update AGENTS.md, README, the workspace inventory | Planned | | |
-| 6 | Make this repo private | Planned | | Before step 7 |
-| 7 | Members collection, menu script, PWA deny path, robots, guard test | Planned | | |
-| 8 | Keycloak `blog-*` groups; Access app on `cloudutsuk.com/members`; seat count check | Planned | | |
-| 9 | Check: public pages, members pages, sign-in and sign-out, menu, search and feed have no members pages | Planned | | |
+| 1 | Plan and decisions (this document) | In progress | | Merge |
+| 2 | Roadmap step and ADR (homelab-gitops) | Planned | | |
+| 3 | Private repo `blog-members` (infra-github), Chirpy site with a sample page, Dockerfile, CI | Planned | | |
+| 4 | `apps/blog-members` in homelab-gitops; Argo CD app on `platform` | Planned | | |
+| 5 | Tunnel route, Access app, Keycloak `blog-*` groups, seat count check | Planned | | Live changes |
+| 6 | Check: signed out gets the login, `blog-viewer` gets in, others are refused; Homarr tile; "Members" link on the public blog | Planned | | |
+| 7 | Docs: workspace inventory, blog playbook and lessons | Planned | | |
 
 ### Waiting on the owner
 
-- Go-ahead to build steps 2–3 and merge their PRs when green.
-- Install Cloudflare's GitHub app on this repo only (step 2; the browser step is prepared, the owner clicks).
-- Go-ahead for step 4 (the live DNS cut-over), and later step 6 (repo private).
+- Go-ahead to build steps 2–7 and merge their PRs when green (step 5 makes live changes to the tunnel, Access and
+  Keycloak).
 - Who to add to `blog-viewer`, once they have signed in once.
