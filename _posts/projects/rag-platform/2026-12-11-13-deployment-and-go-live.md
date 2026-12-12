@@ -82,6 +82,10 @@ token at both (401). It prints pass or fail with the HTTP status and nothing of 
 time, the query step sat silent for about a minute: it was waiting for the embedding model's cold start, not hung
 ([L003](/posts/projects/rag-platform/lessons-learned/#lesson-l003)).
 
+Since the console went live (2026-12-12), `smoke.sh` also checks the console's own caller: it gets a token, reads
+the sources and health views and asks an `ops` question (all 200), and `rag-ingest` refuses the re-index caller at
+those read views (403). Thirteen checks, all passing on the first full run.
+
 ## Monitoring and alert validation
 {: #monitoring-and-alert-validation }
 

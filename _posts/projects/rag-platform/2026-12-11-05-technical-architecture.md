@@ -39,7 +39,7 @@ its own gateway keys and a different Keycloak realm; it's drawn in
 | Redis 8.10.2 | `ai` (`redis-cache`) | The `ops` answer cache, with its Query Engine for vector search |
 | LiteLLM | `ai` | The model gateway: one virtual key per service, limited to its models |
 | vLLM | `gpu` on the DGX Spark | `qwen3-embedding-0.6b`, `qwen3-reranker-0.6b`, `qwen3.6-35b-a3b`, all scaled to zero when idle |
-| `rag-console` | planned | An operator's view of one query through every stage |
+| `rag-console` | `ai`, namespace `rag`, one pod (live 2026-12-12) | An operator's view of one query through every stage, sources and runs, "Re-index now"; signs in through Keycloak and keeps every token server-side |
 
 ## Technology and framework selection
 {: #technology-and-framework-selection }

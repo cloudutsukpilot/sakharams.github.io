@@ -62,7 +62,12 @@ backend.client.query_points(
 `rag-api` is one FastAPI app with one real route, `POST /query`, split inside into `ops_query` and
 `personal_query`, which share no state: the cache, the tracer and the debug record exist only on the `ops` path.
 The reranker is called with the 20 fused candidates and must return exactly 20 scores; anything else (an error, a
-timeout, a wrong count) keeps the fused order. There's no UI yet: the console is Phase 7.
+timeout, a wrong count) keeps the fused order.
+
+The UI is `rag-console` (Phase 7, live since 2026-12-12): a small FastAPI backend-for-frontend and one static
+page. It signs the operator in through Keycloak, keeps the session server-side with only a random id in the
+cookie, and calls `rag-api` and `rag-ingest` with its own service token. The page has a playground that shows one
+`ops` query through every stage, the sources with "Re-index now", the runs and a health overview.
 
 ## Database and infrastructure implementation
 {: #database-and-infrastructure-implementation }

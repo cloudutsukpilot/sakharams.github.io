@@ -113,8 +113,8 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 1 | Read-only `rag-ingest` endpoints: sources with their state, documents and chunks, and of `personal` only a count (task 095) | rag-platform, infra-local | The console can list a source's documents | Done (2026-12-12) |
-| 2 | `rag-console`, a backend-for-frontend with its own Keycloak client; `rag-operator` and `rag-reindex` come from the groups claim (task 096) | rag-platform | No token reaches the browser | Built (2026-12-12); live with step 3 |
-| 3 | The console app, its client, a portal link and a Homarr tile (task 097) | rag-platform, infra-local, homelab-gitops | An operator follows one query and starts a re-index | In progress: page, realm script and deploy written; image, realm run and deploy next |
+| 2 | `rag-console`, a backend-for-frontend with its own Keycloak client; `rag-operator` and `rag-reindex` come from the groups claim (task 096) | rag-platform | No token reaches the browser | Done (2026-12-12, live in `ai` with step 3; the Evaluation view waits for Phase 8) |
+| 3 | The console app, its client, a portal link and a Homarr tile (task 097) | rag-platform, infra-local, homelab-gitops, self-service-portal | An operator follows one query and starts a re-index | In progress: live in `ai` since 2026-12-12 (Argo CD Healthy, the full smoke test passes, Homarr tile, a link in the portal's catalog); left: my own sign-in, following one query through every stage and a re-index from the console |
 | 4 | Live traffic: sources into `ops`, cache, rerank and fallbacks in real time (task 108) | rag-platform | The view moves while queries run | Not started |
 
 ### Phase 8 steps
