@@ -60,10 +60,13 @@ on either side that breaks the other fails a build.
 ## End-to-end testing
 {: #end-to-end-testing }
 
-There's no end-to-end test over the real screens yet; that's the Playwright leak check over a seeded demo workspace
-(task 034), which can only run once the hub is deployed and the flag is on in a test build. Today the longest tested
-path is the API's: a token made for the test, a route, the database under row-level security, the masker, and the
-assistant with a scripted model, all in one process. The real-model golden run covers the model end of the path.
+The leak check runs end to end over a seeded demo workspace (task 034): the family is loaded with the same commands
+a deployment uses, the hub API and the MCP server start as real processes configured only from their environment,
+and small local stand-ins play the sign-in keys, the model gateway (a model that repeats everything it's shown) and
+the notes search. Every route, every assistant event, every tool answer and every log line is searched for the
+family's real values, as each member, in about a minute of CI. Four planted leaks prove it can fail. There's no
+test over the real screens yet: a Playwright walk of them over the same workspace would add what the browser
+shows and caches. The real-model golden run covers the model end of the path.
 
 ## Regression testing
 {: #regression-testing }
@@ -209,7 +212,8 @@ set on a weekly schedule (task 025).
 - [x] The golden set has a tuned part and a held-out part reported as counts only
 - [x] Every score is dated with its model and its masking mode
 - [ ] The golden set runs on a schedule and its scores reach a dashboard
-- [ ] The Playwright leak check over the real screens (task 034)
+- [x] The leak check end to end over a seeded demo workspace, with planted leaks (task 034)
+- [ ] A Playwright walk of the real screens over the same workspace
 - [ ] An accessibility pass and a phone check on the deployed hub
 - [ ] A load test of the assistant on the GPU host
 
