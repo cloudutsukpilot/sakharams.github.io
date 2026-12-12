@@ -205,6 +205,14 @@ stage earns its place.
 semantic ones; 14 answers scored under 1, the lowest 0.571. The run took 11 minutes, most of it the chat model
 starting from zero and writing 51 answers, then 51 more passes as the judge.
 
+**How much a number moves on its own:** a second run an hour later, with nothing changed, gave `hybrid_rerank`
+MRR@10 0.920 (0.933 before), `hybrid` 0.858 (0.852) and faithfulness 0.955 (0.95): about a point of noise from the
+reranker and the judge. The alert's margins (0.05 for retrieval, 0.10 for faithfulness) sit well above it.
+
+**The forced regression:** a drill run that narrows every query to a source that doesn't exist scored 0 in every
+mode; the regression alert went pending, fired five minutes later in Alertmanager and Slack (one alert per mode,
+measure and tag: 18), and resolved when the next normal run pushed the usual scores.
+
 The nightly job adds to this from now on; I'll add a row here when a number moves, not every night.
 
 ## Checklist
