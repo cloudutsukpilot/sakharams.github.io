@@ -388,7 +388,8 @@ histogram_quantile(0.95, sum by (le) (rate(rag_api_query_seconds_bucket{space="o
 sum by (fallback) (rate(rag_api_retrieval_total{space="ops"}[1h]))
 ```
 
-Gap: no availability SLO yet, and the cold-reranker path costs 10 s per query and isn't reported correctly.
+Gap: no availability SLO yet, and a query after the embedding model scaled to zero waits about 75 s (the cold reranker
+now costs one query, not every one).
 
 </div>
 

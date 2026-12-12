@@ -94,10 +94,11 @@ minutes. The CronJob first carried a `timeZone` the cluster refused
 | Debt | Why it exists | Paid by |
 |---|---|---|
 | Four modules duplicated in both services | No internal package to version | A shared package if they grow |
-| A cold reranker holds a query for 10 s and reports `fallback: null` | The timeout covers cold starts too | Task 094: fixed in code (a cooldown after a failure, and `fallback: fused` in the response), live with the app move ([L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006)) |
+| A cold reranker holds a query for 10 s and reports `fallback: null` | The timeout covers cold starts too | Paid 2026-12-12 (task 094): a cooldown after a failure and `fallback: fused` in the response, checked live ([L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006), [L009](/posts/projects/rag-platform/lessons-learned/#lesson-l009)) |
 | The model arbiter's size for the reranker is an estimate (10 GB) | Not measured from a real memory drop yet | Task 093 |
 | Golden-set baseline report not committed | The run needs the cluster | Phase 2 step 2 |
 | Workloads still deployed from the platform's GitOps repository | Waiting for build-image to promote to a project's apps repository | Phase 6 step 3 |
+| A query after the embedding model scaled to zero waits about 75 s | Scale to zero saves GPU memory; the reranker's fallback can't cover the embedding step | Task 115: keep the query embedding warm or fall back to BM25 alone ([L003](/posts/projects/rag-platform/lessons-learned/#lesson-l003)) |
 | The embedding server pins no model revision | So the "version" on every point is the model id | A pinned revision |
 
 ## Code reviews
@@ -121,7 +122,7 @@ the golden-set instructions. The Argo CD app READMEs say what the first sync cre
 - [x] Each stage built behind a setting with a fallback
 - [x] No new framework; redis-py is the only package a later stage added
 - [x] Debt listed with who pays it
-- [ ] Cold reranker fallback fixed
+- [x] Cold reranker fallback fixed
 - [ ] Arbiter size measured
 - [ ] Baseline report committed
 

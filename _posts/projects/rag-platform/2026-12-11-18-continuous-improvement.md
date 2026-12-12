@@ -59,7 +59,8 @@ worth remembering:
 What I'd review each phase: the fallback rates (how often rerank fell back, how often hybrid did), the cache's error
 count, how long since each source last finished a run, and any non-zero `personal` drop count. The first review's
 finding is already known: a cold reranker cost every query 10 seconds and was reported wrongly; the fix (a cooldown
-and the fallback in the response) makes it one query, and the review checks that live.
+and the fallback in the response) makes it one query, checked live on 2026-12-12 (the second cold query answered in 0.06 s). The next one: a query
+after the embedding model scaled to zero still waits about 75 s.
 
 ## Cost optimization
 {: #cost-optimization }
