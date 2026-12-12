@@ -69,7 +69,7 @@ The gap I'd own: the assistant is single-turn; conversation history isn't built.
 From the DevOps side the project is one image and two repos. One `Dockerfile` builds the API, the MCP server, the collector and the migrations. The deployment repo holds two kustomize apps for the homelab's `ai` cluster: personal-db (its own Postgres 17) and the hub (the API, two collector CronJobs, a migration Job as an Argo CD sync hook), with default-deny network policies and one ExternalSecret per process.
 
 - **CI:** GitHub Actions on self-hosted homelab runners; `deps` builds a uv cache through Nexus, then `checks`, `db-tests` and gitleaks.
-- **GitOps:** Argo CD in the platform cluster will sync; CI never deploys.
+- **GitOps:** Argo CD in the platform cluster syncs both apps from the deployment repo; CI never deploys.
 - **Secrets:** OpenBao through External Secrets.
 - **Policy:** Kyverno requires digest-pinned images, restricted security contexts and limits.
 
@@ -77,7 +77,9 @@ From the DevOps side the project is one image and two repos. One `Dockerfile` bu
 kubectl --context k3d-ai -n personal-hub get externalsecret,job,cronjob,deploy,pod,networkpolicy
 ```
 
-The honest gap: it isn't deployed. The owner chose to wait for the platform's tooling for project repos instead of hand-wiring an Argo CD application, and the image digest is a placeholder that the repo's check refuses to deploy.
+It's been running there since 2026-12-12: personal-db, the API, the two CronJobs and the migration Job, every pod admitted by Kyverno with no exceptions. The owner chose to wait for the platform's tooling for project repos instead of hand-wiring an Argo CD application, so it went live later but with nothing to redo.
+
+The honest gap: running isn't finished. The owner's end-to-end sign-in check, the hub's own Qdrant, real data sources and backups are still to come.
 
 </div>
 
@@ -144,7 +146,7 @@ On the DevOps side I owned the CI, the deployment manifests and the first-deploy
 python3 scripts/ci_postgres.py make test-db
 ```
 
-The decision I'd describe is D2: mounting personal-db's host folder recreates the `ai` cluster. The owner chose one planned recreation after a backup, with the vector store's folder in the same change, so there's one outage instead of two.
+The decision I'd describe is D2: mounting personal-db's host folder recreates the `ai` cluster. The owner chose one planned recreation after a backup, so there's one outage and the database's data lives outside the node. The hub's own Qdrant didn't make that change: its index will stay inside the node and be rebuilt by re-ingest, since it's derived data.
 
 </div>
 
@@ -251,7 +253,7 @@ The sinks are the extension point I like: the graph builder is just the outbox's
 uv run python -m personal_hub.collector graph-rebuild --workspace ws_demo_family
 ```
 
-The gap: the embedding sink does nothing yet; it arrives with the deployment.
+The gap: the embedding sink does nothing yet; it arrives with the hub's own Qdrant, which isn't deployed even though the rest of the hub runs since 2026-12-12.
 
 </div>
 
@@ -328,7 +330,7 @@ Four I rejected:
 | Masking in the UI only | The model and any transcript would hold real values. Masking happens on the server (ADR 0003) |
 | Sharing the platform's databases and vector store | Personal data next to the platform's superusers. It got its own realm, Qdrant and Postgres (ADR 0011) |
 
-I also turned down a hand-wired Argo CD application to deploy sooner: waiting for the platform's tooling means nothing to redo later.
+I also turned down a hand-wired Argo CD application to deploy sooner: waiting for the platform's tooling meant nothing to redo later, and the hub went live through it on 2026-12-12.
 
 Deeper: [ADRs](/posts/projects/personal-assistant/architecture-decision-records/)
 
@@ -381,7 +383,7 @@ One image keeps versions in lock-step: the collector and the API can't disagree 
 kubectl --context k3d-ai -n personal-hub get deploy,cronjob,job
 ```
 
-The gap: no image is built yet; the image job's pull request waits for the deployment tooling.
+This runs on the `ai` cluster since 2026-12-12. The gotcha from the first start: the API's settings check refused the model gateway's in-cluster `http` Service URL, because the code allowed plain http only for loopback ([L018](/posts/projects/personal-assistant/lessons-learned/#lesson-l018)). Now I load the deployed configuration through the app's own settings loader before a first deploy.
 
 </div>
 
@@ -523,7 +525,7 @@ deps:
   uses: <platform repo>/.github/workflows/uv-cache.yaml@main   # the platform's reusable uv-cache workflow
 ```
 
-The trade-off: reusing the platform's deployment pattern meant waiting for its tooling (platform-as-code 088/089), which is why the hub isn't deployed.
+The trade-off: reusing the platform's deployment pattern meant waiting for its tooling (platform-as-code 088/089), so the hub went live later than its code was ready, on 2026-12-12, through Argo CD from the deployment repo. The pay-off showed on the first start: both issues were fixed in code and manifests the same night, with no exception added to any platform policy.
 
 </div>
 
@@ -651,7 +653,7 @@ Gap: no performance budget is measured on a real phone yet.
 
 For an SRE the front end's health is the hub's: the user feels the time to first streamed token and the answer's total time. The assistant's median on the golden runs is about 9 seconds per question with the default model, so the stream matters: people see tool progress while it works.
 
-What I'd watch once deployed: the API's latency for `/v1/ask` until `final`, 429s per user (the rate limit biting), 401 `step_up_required` rates (too many means the window is too short), and errors by code. The front end logs nothing and caches nothing, so all signals come from the server side.
+What I'd watch now that it runs (since 2026-12-12, demo data only): the API's latency for `/v1/ask` until `final`, 429s per user (the rate limit biting), 401 `step_up_required` rates (too many means the window is too short), and errors by code. The front end logs nothing and caches nothing, so all signals come from the server side.
 
 ```bash
 curl -s "https://<hub-api-host>/readyz"
@@ -834,7 +836,7 @@ Background work is two CronJobs from the same image as the API, each with the co
 
 | CronJob | Schedule | Runs |
 |---|---|---|
-| `sync` | Every 6 hours | Every source in the sources file |
+| `sync` | 47 minutes past every sixth hour, UTC | Every source in the sources file |
 | `run-requests` | Every 2 minutes | Waiting "sync now" rows |
 
 One run per source at a time is an advisory lock in Postgres, so overlapping CronJob runs skip a busy source rather than double-writing. The sources file holds names of environment variables, and the collector's ExternalSecret is added with the first real source: an ExternalSecret that can't sync would hold the whole app's sync wave.
@@ -843,7 +845,9 @@ One run per source at a time is an advisory lock in Postgres, so overlapping Cro
 kubectl --context k3d-ai -n personal-hub create job --from=cronjob/<sync-cronjob> sync-now-manual
 ```
 
-The gap: these CronJobs are written and not running; they come with the deployment.
+They run on the `ai` cluster since 2026-12-12. The first sync failed to apply: the homelab's k3s API servers refuse a CronJob's `timeZone`, so the field went and the schedule is written in UTC with the local time in a comment ([L020](/posts/projects/personal-assistant/lessons-learned/#lesson-l020)).
+
+The gap: no real source is connected yet, so `sync` has nothing to pull.
 
 </div>
 
@@ -951,7 +955,7 @@ kubectl --context k3d-ai -n personal-hub exec deploy/personal-db -- psql -U post
 
 That check is in the runbook's smoke tests. The trade-off: the host folder means mounting it into the `ai` node, which recreates the cluster once; the owner chose that over a volume inside the node that a recreation would lose.
 
-Gap: no backup yet (task 058); until then only the demo family goes in.
+It runs there since 2026-12-12, deployed with the rest of the hub. Gap: no backup yet (task 058); until then only the demo family goes in.
 
 </div>
 
@@ -1233,7 +1237,7 @@ Gotcha: forgetting the transaction-local flag would make the user stick to a poo
 
 <div class="iq-role" data-role="sre" markdown="1">
 
-- **Connection budget:** one API pod and two CronJobs against one Postgres; small numbers, but worth a limit per role once deployed.
+- **Connection budget:** one API pod and two CronJobs against one Postgres; small numbers, but worth a limit per role before real use.
 - **Statement timeout:** every graph walk and tool query is bounded by it; the graph's slowest call (an entity with tens of thousands of records) is the one that could hit it.
 - **Concurrency limits:** one answer in flight per user; the collector's advisory lock skips a busy source (`skipped`, `busy`).
 - **Signals:** connection count, statement timeouts, lock waits.
@@ -1435,7 +1439,7 @@ The gap: these codes aren't metrics yet; task 014 turns them into counters and a
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-Two schedules and a request queue, all in the collector's process: `sync` every 6 hours over every source, `run-requests` every 2 minutes for "sync now" rows. Coordination is in Postgres: an advisory lock per source so two runs never overlap, one waiting request per source, and the outbox for the sinks.
+Two schedules and a request queue, all in the collector's process: `sync` every 6 hours (at 47 past, in UTC) over every source, `run-requests` every 2 minutes for "sync now" rows. Coordination is in Postgres: an advisory lock per source so two runs never overlap, one waiting request per source, and the outbox for the sinks.
 
 Retention and forget-by-operator are commands of the same CLI, so they run with the collector's role and leave the same audit trail. The graph builder runs as a sink, and a full rebuild is a separate command for when rules change.
 
@@ -1472,7 +1476,7 @@ kubectl --context k3d-ai -n personal-hub create job --from=cronjob/<sync-cronjob
 kubectl --context k3d-ai -n personal-hub logs job/sync-manual-<n>
 ```
 
-The gap: none of this runs yet, and the embedding sink (text into the `personal` space) comes with the deployment.
+Both CronJobs run since 2026-12-12, with their schedules in UTC because the k3s API servers here refuse `timeZone` ([L020](/posts/projects/personal-assistant/lessons-learned/#lesson-l020)). The gap: no real source is connected yet, and the embedding sink (text into the `personal` space) waits for the hub's own Qdrant.
 
 </div>
 
@@ -1739,7 +1743,7 @@ Deeper: [scalability](/posts/projects/personal-assistant/05-technical-architectu
 kubectl --context k3d-ai -n personal-hub scale deploy/<hub-api> --replicas=2   # only after the limiter is shared
 ```
 
-The gap: none of this is tested; the hub isn't deployed.
+The gap: none of this is tested. The hub runs as one API replica since 2026-12-12, and scaling waits for real users.
 
 </div>
 
@@ -2067,7 +2071,7 @@ Gotcha: one paged-timeline test is flaky on ordering ties (L006); it's noted, no
 gh pr checks <number>
 ```
 
-The gap: the image build job isn't merged yet, so "ship" gates are designed, not running.
+The image is built and pinned by digest in the deployment repo, and Argo CD deployed it on 2026-12-12. The gap: the first start showed the checks don't load the deployed configuration; a settings rule and the manifests disagreed until the pod started ([L018](/posts/projects/personal-assistant/lessons-learned/#lesson-l018)).
 
 </div>
 
@@ -2081,7 +2085,7 @@ The gap: the image build job isn't merged yet, so "ship" gates are designed, not
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-On the homelab, in the `ai` cluster (k3d on the always-on homelab PC), next to the model gateway, the shared RAG engine and the hub's own Qdrant. Why there: the data must stay at home (ADR 0001), the models are local, and the platform already gives identity, secrets, GitOps and policy.
+On the homelab, in the `ai` cluster (k3d on the always-on homelab PC), next to the model gateway and the shared RAG engine, running there since 2026-12-12; the hub's own Qdrant joins it next. Why there: the data must stay at home (ADR 0001), the models are local, and the platform already gives identity, secrets, GitOps and policy.
 
 Two source apps keep their data in Cloudflare D1 (ADR 0009), read through Cloudflare Access. The public path for the phone is a Cloudflare tunnel to the homelab with Access in front (task 027).
 
@@ -2096,14 +2100,16 @@ Deeper: [hosting](/posts/projects/personal-assistant/11-infrastructure-and-envir
 - **Cluster:** `ai` (k3d), apps by Argo CD from the deployment repo.
 - **Namespace:** `personal-hub`, default deny, one ExternalSecret per process.
 - **Database:** personal-db, Postgres 17, its data in its own host folder.
-- **Vectors:** the hub's own Qdrant (`personal`), its folder in the same planned cluster recreation.
+- **Vectors:** the hub's own Qdrant (`personal`), not deployed yet; its index stays on a volume inside the node and is rebuilt by re-ingest after a recreation (ADR 0014).
 - **Edge:** Cloudflare tunnel and Access (planned).
 
 ```bash
 kubectl --context k3d-ai -n personal-hub get all,externalsecret,networkpolicy
 ```
 
-The gap: not deployed; waiting for the platform's project-repo tooling.
+Deployed 2026-12-12 through the platform's project-repo tooling: personal-db, the API, the collector CronJobs and the migration Job, every pod admitted by Kyverno with no exceptions. `/readyz` answers and a call without a token gets 401.
+
+The gap: the owner's end-to-end sign-in check, the hub's own Qdrant, the tunnel, and backups.
 
 </div>
 
@@ -2113,7 +2119,7 @@ From SRE's view the hosting decisions set the failure domains:
 
 - **One site:** power or network at home takes it down. Accepted for now.
 - **Shared GPU:** the hub competes with the platform's other model users; per-user limits and a queue protect fairness.
-- **Shared cluster:** `ai` hosts other services; a recreation of the cluster (planned once, for the host folders) affects all of them.
+- **Shared cluster:** `ai` hosts other services; a recreation of the cluster (done once, on 2026-12-11, for personal-db's host folder) affects all of them, and the hub's Qdrant index would have to be rebuilt after one.
 - **Edge:** Cloudflare's tunnel; if the tunnel is down, the phone can't reach the hub, the tailnet still can.
 
 > **TODO:** An availability target for the family isn't agreed.
@@ -2128,7 +2134,7 @@ From SRE's view the hosting decisions set the failure domains:
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-Two environments: development (a laptop or the Spark with a local Postgres from the test helper and the demo family) and production (the `ai` cluster). No staging: the demo family is the staging data, and the first production deployment is demo-only.
+Two environments: development (a laptop or the Spark with a local Postgres from the test helper and the demo family) and production (the `ai` cluster). No staging: the demo family is the staging data, and the first production deployment (2026-12-12) is demo-only, with no real source connected.
 
 Local is close to production where it matters: the same Postgres major version, the same migrations, the same roles and policies, the same tools, the real local model through the gateway for golden runs. It differs in identity (development token signing for tests) and the edge.
 
@@ -2164,7 +2170,7 @@ Gotcha: the CLI bypasses the token check, which is why it refuses to run unless 
 python3 scripts/ci_postgres.py make test-db   # the same in CI and on a laptop
 ```
 
-The gap: there's no pre-production cluster; the demo-only first deployment plays that role.
+The gap: there's no pre-production cluster; the demo-only first deployment plays that role. It caught what local runs couldn't: a settings rule that refused the in-cluster gateway URL ([L018](/posts/projects/personal-assistant/lessons-learned/#lesson-l018)) and a CronJob `timeZone` the k3s API servers refuse ([L020](/posts/projects/personal-assistant/lessons-learned/#lesson-l020)).
 
 </div>
 
@@ -2175,7 +2181,7 @@ The gap: there's no pre-production cluster; the demo-only first deployment plays
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-The cluster itself is code in the platform's IaC (k3d config, Terragrunt); the hub's workloads are kustomize apps in the deployment repo; the Argo CD application for that repo will come from the platform's project-repo tooling (owner decision D1). Host-side pieces (the database's host folder, secrets, the realm) are scripts run once by the owner, as with the rest of the platform.
+The cluster itself is code in the platform's IaC (k3d config, Terragrunt); the hub's workloads are kustomize apps in the deployment repo; the Argo CD application for that repo comes from the platform's project-repo tooling (owner decision D1), which deployed the hub on 2026-12-12. Host-side pieces (the database's host folder, secrets, the realm) are scripts run once by the owner, as with the rest of the platform.
 
 Deeper: [IaC](/posts/projects/personal-assistant/11-infrastructure-and-environments/#infrastructure-as-code)
 
@@ -2183,7 +2189,7 @@ Deeper: [IaC](/posts/projects/personal-assistant/11-infrastructure-and-environme
 
 <div class="iq-role" data-role="devops" markdown="1">
 
-- **Cluster:** k3d config in the platform's IaC; changing a node's mounts recreates the cluster, hence one planned recreation for both host folders.
+- **Cluster:** k3d config in the platform's IaC; changing a node's mounts recreates the cluster, hence one planned recreation, done on 2026-12-11 for personal-db's host folder only; the hub's Qdrant stays inside the node (ADR 0014).
 - **Workloads:** kustomize, two apps (personal-db, personal-hub), images pinned by digest.
 - **Secrets:** a host script writes OpenBao paths; ExternalSecrets read them.
 - **Realm:** a host script, trial first.
@@ -2193,7 +2199,7 @@ Deeper: [IaC](/posts/projects/personal-assistant/11-infrastructure-and-environme
 kubectl kustomize apps/personal-hub | kubectl --context k3d-ai apply --dry-run=server -f -
 ```
 
-The gap: the image digest is a placeholder that the deployment repo's check refuses to deploy.
+The gap: the first start showed that dry runs don't catch what the API server and the app refuse at run time: the CronJobs' `timeZone` ([L020](/posts/projects/personal-assistant/lessons-learned/#lesson-l020)) and the app's own settings check ([L018](/posts/projects/personal-assistant/lessons-learned/#lesson-l018)).
 
 </div>
 
@@ -2209,7 +2215,7 @@ The gap: the image digest is a placeholder that the deployment repo's check refu
 
 Commit → pull request → CI (`deps`, `checks`, `db-tests`, gitleaks) → review → merge to `main` → the image job builds, signs and pushes to Zot, then commits the digest to the deployment repo → Argo CD syncs the `ai` cluster: the migration Job first, then the API and CronJobs.
 
-CI never deploys; a deployment is a commit. The image job and the Argo CD application aren't live yet.
+CI never deploys; a deployment is a commit. Both ends are live: the first image was built, signed and promoted, and Argo CD deployed it on 2026-12-12.
 
 Deeper: [pipeline](/posts/projects/personal-assistant/12-cicd-and-release-management/#build-automation)
 
@@ -2221,7 +2227,7 @@ Deeper: [pipeline](/posts/projects/personal-assistant/12-cicd-and-release-manage
 - **`checks`:** `uv sync --frozen`, `make lint`, `make test`, `make validate-contract` through `ci-make.sh`.
 - **`db-tests`:** Postgres from pinned binaries, `make test-db`.
 - **gitleaks.**
-- **Image job (planned):** the platform's build workflow, Cosign, digest to the deployment repo.
+- **Image job:** the platform's build workflow on `main`, Cosign, digest to the deployment repo.
 
 {% raw %}
 ```yaml
@@ -2231,7 +2237,7 @@ Deeper: [pipeline](/posts/projects/personal-assistant/12-cicd-and-release-manage
 ```
 {% endraw %}
 
-The gap: the image job needs write access to the deployment repo, an owner step in the runbook.
+The gotcha from the first deploy: after I pushed a fixed image, Argo CD's running sync kept retrying the old revision, waiting for a pod that would never get healthy; ending the operation let the next sync take the fix ([L019](/posts/projects/personal-assistant/lessons-learned/#lesson-l019)).
 
 </div>
 
@@ -2261,7 +2267,7 @@ Deeper: [rollback](/posts/projects/personal-assistant/12-cicd-and-release-manage
 git revert <digest-commit> && git push   # in the deployment repo; Argo CD does the rest
 ```
 
-The gap: not exercised; the first deployment hasn't happened.
+The gap: a rollback isn't exercised yet. Roll-forward was, on the first night: two fixes went out as new commits, and one lesson was that a stuck sync must be ended before it picks them up ([L019](/posts/projects/personal-assistant/lessons-learned/#lesson-l019)).
 
 </div>
 
@@ -2376,7 +2382,7 @@ The gap: the placeholder digest of 64 zeros is the only image today, refused by 
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-Today, honestly, by tests and runbook checks, because it isn't deployed. The design: health and readiness routes, the collector's status (last sync per source, outbox), one log line per request or run with counts and codes only, audit events for every data access, and metrics and alerts in task 014 on the platform's monitoring stack.
+Today, honestly, by the runbook's checks: the hub runs on the `ai` cluster since 2026-12-12, `/readyz` answers, and an unauthenticated call is refused with 401, but there's no real data and no hub metrics yet. The design: health and readiness routes, the collector's status (last sync per source, outbox), one log line per request or run with counts and codes only, audit events for every data access, and metrics and alerts in task 014 on the platform's monitoring stack.
 
 The rule that shapes all of it: nothing personal in logs, traces, metrics or caches.
 
@@ -2453,7 +2459,7 @@ Gotcha: an exception's text from httpx can include an address, so only its class
 - **Routing:** the homelab's alert channel, with the source name and reason code only.
 - **Each alert fired once on purpose** before real data.
 
-> **TODO:** Thresholds need real numbers from the deployed hub.
+> **TODO:** Thresholds need real numbers from the hub with real sources; it runs since 2026-12-12 with demo data only.
 {: .prompt-warning }
 
 </div>
@@ -2528,7 +2534,7 @@ Deeper: [cost](/posts/projects/personal-assistant/11-infrastructure-and-environm
 kubectl --context k3d-ai -n personal-hub top pod
 ```
 
-The gap: no resource numbers for the hub's pods yet.
+The gap: the pods run since 2026-12-12, but no resource numbers from real use yet.
 
 </div>
 
@@ -2561,7 +2567,7 @@ Deeper: [support](/posts/projects/personal-assistant/16-support-and-maintenance/
 - **Updates:** pull requests through CI; images rebuilt from `main` and signed.
 - **Secrets rotation:** in OpenBao, picked up by External Secrets.
 - **Backups:** nightly with a restore test (planned).
-- **Runbooks:** first deploy now; one per alert with task 014.
+- **Runbooks:** first deploy (used on 2026-12-12); one per alert with task 014.
 
 ```bash
 uv lock --upgrade-package <pkg> && make test && make test-db
@@ -2676,7 +2682,7 @@ The lesson: benchmark as the app role with a user set, never as the owner.
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-I'd write the golden set before the assistant, not after: the first baseline (14 of 46) would have shaped the tools earlier. And I'd agree the deployment path with the platform before building, so the hub wouldn't be finished and waiting.
+I'd write the golden set before the assistant, not after: the first baseline (14 of 46) would have shaped the tools earlier. And I'd agree the deployment path with the platform before building: the hub was finished and waiting well before it went live on 2026-12-12.
 
 I'd keep: multi-tenant from day one, masking on the server, the demo family.
 
@@ -2692,8 +2698,11 @@ I'd keep: multi-tenant from day one, masking on the server, the demo family.
 
 <div class="iq-role" data-role="devops" markdown="1">
 
-- Ask for the deployment path early; the hub waits on the platform's tooling.
-- Plan host folders together, so one cluster recreation covers personal-db and Qdrant.
+- Ask for the deployment path early; the hub waited on the platform's tooling until 2026-12-12.
+- Decide what needs a host folder before the cluster recreation: only personal-db got one; the hub's Qdrant index is derived data, kept inside the node and rebuilt by re-ingest.
+- Before a first deploy, load the manifests' real configuration through the app's own settings loader ([L018](/posts/projects/personal-assistant/lessons-learned/#lesson-l018)).
+- After pushing a fix for a pod that never got healthy, check which revision Argo CD's running sync is on, and end it if it's the old one ([L019](/posts/projects/personal-assistant/lessons-learned/#lesson-l019)).
+- No `timeZone` on a CronJob here: schedules in UTC, the local time in a comment ([L020](/posts/projects/personal-assistant/lessons-learned/#lesson-l020)).
 - Check scripts that edit plan files with real values (L007: a value with a colon broke the task file).
 
 </div>
@@ -2721,7 +2730,7 @@ Deeper: [technical debt](/posts/projects/personal-assistant/09-implementation/#t
 
 - The flaky paged-timeline test (ordering ties).
 - A test fixture still using a schema-less entity type in unit tests.
-- The embedding sink is a no-op until the deployment.
+- The embedding sink is a no-op until the hub's own Qdrant is deployed.
 
 ```bash
 python3 scripts/ci_postgres.py make test-db   # run it a few times to see the flaky ordering test
@@ -2731,7 +2740,8 @@ python3 scripts/ci_postgres.py make test-db   # run it a few times to see the fl
 
 <div class="iq-role" data-role="devops" markdown="1">
 
-- The image job and the Argo CD application.
+- The owner's end-to-end sign-in check on the deployed hub.
+- The hub's own Qdrant on the `ai` cluster.
 - Backups and their restore test.
 - Hub metrics and alerts (014).
 - A shared rate limiter before a second replica.
@@ -2749,7 +2759,7 @@ gh pr list --state open
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-Next: deploy demo-only, then backups, then the owner's own sources one at a time, then the family. After that: embeddings into the `personal` space for text questions, Google Calendar and Gmail, the corrections table, and the golden set on a schedule. The architecture supports it because each new source is just an export in the contract, each new question type a tool, and isolation and masking come with both for free.
+Next: the hub runs demo-only on the `ai` cluster since 2026-12-12, so the owner's sign-in check end to end and the hub's own Qdrant come first, then backups, then the owner's own sources one at a time, then the family. After that: embeddings into the `personal` space for text questions, Google Calendar and Gmail, the corrections table, and the golden set on a schedule. The architecture supports it because each new source is just an export in the contract, each new question type a tool, and isolation and masking come with both for free.
 
 Deeper: [roadmap](/posts/projects/personal-assistant/03-product-planning/#product-roadmap)
 
