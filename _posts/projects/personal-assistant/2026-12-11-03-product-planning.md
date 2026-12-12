@@ -185,11 +185,11 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 70 steps
 {: #phase-70-steps }
 
-*Flashy as the hub* · In progress. Left: Turning the flag on after the deployment (026, 028), the timeline and family view (029), the entity page on the new routes (030), the public hostname (027)
+*Flashy as the hub* · In progress. Left: the public hostname (027), then turning the flag on (026, 028): two people sign in on the installed app and an invite is joined for real; live checks of the timeline, family view and entity page (029, 030)
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 026 | Sign-in and workspace switcher in flashy | personal-hub, flashy | The owner and a second adult sign in on the installed app (+2 more) | In progress |
+| 026 | Sign-in and workspace switcher in flashy | personal-hub, flashy | The owner and a second adult sign in on the installed app (+2 more) | In progress: sign-in, the workspace switcher, create, invite links and join, and a "hub can't be reached" state built and tested against a mocked hub (2026-12-12), behind the flag that is off; the live sign-in on the installed app waits on the public hostname (027) |
 | 027 | The hub API on the homelab tunnel | personal-hub, flashy, infra-local | A request without the service token is refused at Cloudflare (+1 more) | In progress: built 2026-12-12 ([ADR 0015](/posts/projects/personal-assistant/architecture-decision-records/#adr-0015)): the tunnel route for `/v1` and `/healthz` only, Access with one service token, the public Ingress; live once the scripts run, then flashy's forwarder |
 | 028 | The Ask tab with streamed answers | personal-hub, flashy | An answer streams with citations on the phone | In progress |
 | 029 | Timeline and family view | personal-hub, flashy | The family view shows shared data only | In progress |
