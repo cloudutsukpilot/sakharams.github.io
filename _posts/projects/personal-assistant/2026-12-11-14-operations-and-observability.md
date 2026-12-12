@@ -4,7 +4,7 @@ title: "Personal Assistant: Operations and Observability"
 date: 2026-12-11 00:14:00 +0530
 categories: [projects, personal-assistant]
 tags: [Projects, Personal Assistant, Operations, Observability]
-description: "Observing a system full of personal data without copying any of it: counts-only logs and audit events, health checks, and the metrics still to build."
+description: "Observing a system full of personal data without copying any of it: counts-only logs and audit events, health checks, metrics whose labels are codes, and alerts for a source that stops syncing."
 project: personal-assistant
 project_step: 14
 image:
@@ -14,8 +14,8 @@ image:
 
 Observability is awkward for Personal Assistant because the usual instinct (log the request, trace the query, keep
 the answer for debugging) is exactly what it must never do. Every signal it emits is designed to say *what happened
-and how much* without saying *what the data was*: counts, codes, names of tools and sources, durations. The metrics
-and alerts themselves aren't built yet; this post is the design they'll follow.
+and how much* without saying *what the data was*: counts, codes, names of tools and sources, durations. The metrics,
+the dashboard and the alerts were built with task 014 (December 2026); this post says what they are and why.
 
 <!-- more -->
 
@@ -25,7 +25,7 @@ and alerts themselves aren't built yet; this post is the design they'll follow.
 {: #application-and-infrastructure-monitoring }
 
 The homelab already monitors its clusters (metrics, logs and traces flow to the `mon` cluster), so the hub's pods,
-its Postgres and the `ai` node are covered from day one by the platform. What the hub adds (task 014, not started):
+its Postgres and the `ai` node are covered from day one by the platform. What the hub adds (task 014):
 
 | Signal | Why |
 |---|---|
@@ -33,7 +33,12 @@ its Postgres and the `ai` node are covered from day one by the platform. What th
 | Sync outcomes by status and reason | `failed` with `no-token` vs `contract-errors` mean different fixes |
 | Outbox depth per sink | A growing outbox means the graph or embeddings fell behind |
 | Questions, answer latency, `grounded` rate, "not found" rate | The assistant's health as a person feels it |
-| Reveals per minute | An unusual spike is worth a look |
+| Reveals per minute | An unusual spike is worth a look (not a metric yet: the audit table has them) |
+
+The two halves report differently. The API is a long-running process, so it serves Prometheus `/metrics` on a port
+of its own that no Ingress routes, and the monitoring pack scrapes it. The collector runs as CronJobs whose process
+lives for one run: there is nothing to scrape, so at the end of each run it pushes a handful of OTLP gauges to the
+cluster's OpenTelemetry agent, and a failed push never changes the run's result.
 
 ## Logging and log retention
 {: #logging-and-log-retention }
@@ -55,9 +60,24 @@ The audit table is the durable record (append-only); logs go to the platform's l
 ## Metrics and dashboards
 {: #metrics-and-dashboards }
 
-Planned with task 014: one dashboard with each source's last sync, the outbox, sync outcomes, the assistant's
-latency and grounded rate, and (from task 025) the golden set's scores as metrics, so a regression in answer quality
-shows up the same way a latency regression does. The dashboard is provisioned from code like the platform's others.
+One dashboard, provisioned from code like the platform's others: a table with each source's last sync and its age,
+runs by status and reason, records per run, keys handed to the embedding and graph sinks and still waiting, the
+collector's heartbeat; the assistant's questions by outcome, answer time, tool calls and their time; the API's
+requests by route template.
+
+The hard part was naming a source. A source is one member's connection to one app, and its name in the sources file
+says whose it is. So a metric names a source by its app and a *key*: the first 12 hex digits of a hash of the name.
+The collector's status command prints each source's key next to its name, so I can tell which source an alert means
+without the name ever leaving the cluster. Every other label value is a code of the codebase (a route's template, an
+outcome, a tool's name, a model of the allowlist), and anything else becomes `other`, whatever a caller passes.
+
+The check is a test, not a promise: it loads the demo family through a real sync, asks every scripted demo question
+with redaction **off** and a model that repeats every value it was shown, and then searches every log line, the
+metrics page and the collector's push for any of the family's 735 known sensitive values. The answers are full of
+them; the telemetry has none.
+
+Still planned: the golden set's scores (task 025) as metrics, so a regression in answer quality shows up the same
+way a latency regression does.
 
 ## Distributed tracing
 {: #distributed-tracing }
@@ -65,7 +85,8 @@ shows up the same way a latency regression does. The dashboard is provisioned fr
 Tracing is where a personal-data system leaks most easily, because spans love attributes. The rule from the
 architecture: **nothing personal goes into traces, logs or the answer cache**. Spans can carry tool names, row counts
 and durations; never arguments, questions or results. The request id that every error already carries is the
-correlation id. There's no answer cache on the `personal` space at all.
+correlation id. There's no answer cache on the `personal` space at all. The hub exports no spans yet; when it does,
+the same test that greps logs and metrics for the demo family's values will grep the spans.
 
 ## Health checks
 {: #health-checks }
@@ -82,17 +103,24 @@ uv run python -m personal_hub.collector status --json
 ## Alerting and escalation
 {: #alerting-and-escalation }
 
-Alert on what the person would notice:
+Alert on what the person would notice. The rules are Prometheus rules with unit tests, like the platform's others:
 
-- a source not synced for more than two of its intervals;
-- every sync of a source failing;
-- the assistant's error rate or latency over a threshold;
-- the outbox growing for an hour.
+| Alert | Fires when |
+|---|---|
+| A source is stale | It hasn't been read to its end for 24 hours (four scheduled runs), unless its member withdrew consent |
+| A source is failing | Two failed runs in 13 hours |
+| A sink is failing | The embeddings or the graph failed for a source twice in 13 hours |
+| The scheduled sync isn't succeeding | No successful run for 13 hours (two runs), from the cluster's own CronJob status |
+| The collector's metrics are missing | No push for 30 minutes, though "sync now" runs every 2 minutes |
+| The API is down | Its scrape target is down or gone for 5 minutes |
+| The assistant is failing | Over half of at least 5 questions in 30 minutes end in an error |
 
-Escalation is short (it's me), so alerts go to the homelab's existing alert channel, with the source's name and a
-reason code and nothing else.
+A stopped source is the case the unit test pins down: its collector pushes its last sync, then nothing more, and the
+stale alert fires at 24 hours from that sync, because the rule reads the last value over a week rather than the
+latest sample. Escalation is short (it's me), so alerts go to the homelab's existing alert channel with the app, the
+source's key and a reason code, and nothing else.
 
-> **TODO:** The thresholds (how stale is stale, what latency is too slow) need real numbers from the deployed hub.
+> **TODO:** The latency threshold (what answer time is too slow) still needs real numbers from family use.
 {: .prompt-warning }
 
 ## Availability and performance targets
@@ -110,7 +138,7 @@ the first questions to a cold model ran out of their 120 s budget once.
 ## Operational runbooks
 {: #operational-runbooks }
 
-Written: the first deployment. To write with task 014, one per alert:
+Written: the first deployment. Each alert's description says its first steps; the longer form:
 
 | Runbook | First steps |
 |---|---|
@@ -143,8 +171,9 @@ and latency, the assistant's rate-limit refusals (429s) per user, and the databa
 - [x] Logs and audit events are designed and tested to hold no personal value
 - [x] Health and readiness checks exist
 - [x] The collector has a status command that never prints a secret
-- [ ] Metrics and a dashboard (task 014)
-- [ ] Alerts, each fired once on purpose, each with a runbook
+- [x] Metrics and a dashboard (task 014)
+- [x] Alerts, each with unit tests and first steps in its description (task 014)
+- [ ] Each alert fired once on purpose on the live hub (needs the first real source)
 - [ ] Golden scores as metrics
 - [ ] A retention rule for logs and audit events
 
