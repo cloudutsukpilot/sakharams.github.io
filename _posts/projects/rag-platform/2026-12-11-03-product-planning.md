@@ -51,6 +51,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 3 | Gateway keys: one LiteLLM key per service, limited to its models, stored in OpenBao by a re-runnable script | infra-local | `configure.sh --check` passes | Done (2026-12-10) |
 | 4 | Keycloak callers: audiences `rag-ingest` and `rag-api`, roles `rag-reindex` and `rag-ops-query`, one service-account caller each, and a smoke test | infra-local | `smoke.sh` passes: 200 with the right token, 401 with the wrong audience or none | Done (2026-12-10) |
 | 5 | Deploy in `ai`, namespace `rag`, `ops` only; the six-hour CronJob | homelab-gitops | The first run indexes the blog and a query answers | Done (2026-12-10: 1,173 documents, 11,160 chunks, 694 s) |
+| 6 | The `personal` space on in the deployment: the hub's own Qdrant and its key, a gateway key per service limited to the embedding model with message logging off, the hub realm's callers; `rag-ingest` admits the hub's collector | homelab-gitops, infra-local | Both services log `spaces: ops, personal` | Done (2026-12-12); a first real record from the hub and a query from the hub API are left to the Personal Assistant project |
 
 ### Phase 1 steps
 {: #phase-1-steps }

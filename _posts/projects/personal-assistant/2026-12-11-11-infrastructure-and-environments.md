@@ -65,7 +65,7 @@ data comes only after the backups (task 058) exist.
 | Hub API, collector CronJobs, migration Job | The same namespace, one image |
 | Keycloak realm for hub users | Keycloak on the `core` cluster (a realm of its own) |
 | Secrets | OpenBao on `core`, through External Secrets |
-| Qdrant for the `personal` space | `ai`, an instance of its own (comes with the embeddings) |
+| Qdrant for the `personal` space | `ai`, an instance of its own (deployed 2026-12-12: Qdrant 1.19.1 on a 10 GiB volume inside the node, no backup, rebuilt by re-ingest; only the two RAG services hold its key) |
 | Models | The homelab's model gateway; chat and embedding models on the DGX Spark |
 | Two source apps' data | Cloudflare D1 (ADR 0009) |
 
