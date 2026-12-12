@@ -2071,7 +2071,7 @@ Gotcha: one paged-timeline test is flaky on ordering ties (L006); it's noted, no
 gh pr checks <number>
 ```
 
-The image is built and pinned by digest in the deployment repo, and Argo CD deployed it on 2026-12-12. The gap: the first start showed the checks don't load the deployed configuration; a settings rule and the manifests disagreed until the pod started ([L018]({L}18)).
+The image is built and pinned by digest in the deployment repo, and Argo CD deployed it on 2026-12-12. The gap: the first start showed the checks don't load the deployed configuration; a settings rule and the manifests disagreed until the pod started ([L018](/posts/projects/personal-assistant/lessons-learned/#lesson-l018)).
 
 </div>
 
@@ -2199,7 +2199,7 @@ Deeper: [IaC](/posts/projects/personal-assistant/11-infrastructure-and-environme
 kubectl kustomize apps/personal-hub | kubectl --context k3d-ai apply --dry-run=server -f -
 ```
 
-The gap: the first start showed that dry runs don't catch what the API server and the app refuse at run time: the CronJobs' `timeZone` ([L020]({L}20)) and the app's own settings check ([L018]({L}18)).
+The gap: the first start showed that dry runs don't catch what the API server and the app refuse at run time: the CronJobs' `timeZone` ([L020](/posts/projects/personal-assistant/lessons-learned/#lesson-l020)) and the app's own settings check ([L018](/posts/projects/personal-assistant/lessons-learned/#lesson-l018)).
 
 </div>
 
