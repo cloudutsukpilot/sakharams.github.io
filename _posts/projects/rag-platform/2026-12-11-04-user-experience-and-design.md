@@ -34,8 +34,8 @@ A response is organised the way a reader checks an answer: the answer first (whe
 | `embedding_model` | The model and version that indexed and searched |
 | `debug` | (`ops`, on request) each stage's candidates, ranks, scores and timings |
 
-The console, when it's built, follows the same order: a playground (question, answer, passages), then the stages
-side by side, then sources and evaluation.
+The console follows the same order: a playground (question, answer, passages), then the stages side by side, then
+sources and runs.
 
 ## User flows
 {: #user-flows }
@@ -49,24 +49,31 @@ the hub's scope.
 ## Wireframes and prototypes
 {: #wireframes-and-prototypes }
 
-There are none yet, and I'd rather not draw the console before the engine choice (Phase 5), because its stage view
-reads the debug output, whose shape could change with Haystack. What exists is the API contract and the debug
-output's shape, which is the console's real prototype: every view planned (playground, overview, sources,
-evaluation, live traffic) is a rendering of a field that already exists.
+I skipped the wireframe and built the console's first version straight on the debug output, on 2026-12-12, before
+the engine choice: the owner chose to build it now, and the stage view only reads field names that any engine kept
+behind the same API would have to produce. It has four views:
 
-> **TODO:** A first wireframe of the console's stage view (dense, sparse, fused, reranked columns) once ADR 0146
-> is accepted.
-{: .prompt-warning }
+- **Playground**: one `ops` question with the retrieval mode, top k, answer and cache switches. Below it the four
+  stages side by side (dense, sparse, fused, reranked), each candidate with its rank and score, and a reranked one
+  with its fused rank. Clicking a candidate highlights it in every column, which is the whole point: you see a
+  passage climb from sparse #2 to reranked #1. Then the stage timings, the passages and, when asked, the answer.
+- **Overview**: rag-api and rag-ingest ready or not, the `ops` point count, the latest run, and the `personal` space
+  as a light and a count.
+- **Sources**: each source's indexed commit, when it finished, documents and chunks; its documents page by page and
+  one document's chunks with the vectors each has; "Re-index now" for those allowed to.
+- **Runs**: the runs the console has seen.
+
+Evaluation (the nightly scores) and live traffic come with their own steps.
 
 ## Visual design and design system
 {: #visual-design-and-design-system }
 
-The console is planned as a small app of its own, linked from the portal and a Homarr tile, not as a Backstage
-plugin, because it holds server-side tokens. It should borrow the portal's look rather than invent one. The
+The console is a small app of its own, linked from the portal and a Homarr tile, not a Backstage plugin, because it
+holds server-side tokens. It is plain HTML, CSS and JavaScript served by its own backend: no build step, nothing
+loaded from another origin, a strict Content-Security-Policy, and every value from the engine written as text, never
+as HTML, because passages are untrusted. Neutral greys and one accent colour, close to the portal's. The
 portal chat (task 102) lives inside Backstage and uses its design system.
 
-> **TODO:** Which UI stack for the console: the wardens console's stack, or plain server-rendered pages?
-{: .prompt-warning }
 
 ## Interaction patterns
 {: #interaction-patterns }

@@ -102,3 +102,13 @@ lessons:
     fix: "Built the image by hand from the fixed main branch, pinned it in the GitOps repository until the move, and checked again with the reranker at zero: the first query answered with `fallback: fused` after the rerank timed out, the second answered in 0.06 s with `fallback: fused` while the reranker was skipped, and `rag_api_retrieval_total{fallback=\"fused\"}` counted both. The first query still took 76.8 s, but most of that was the embedding model's own cold start (it had scaled to zero too, see L003), which the rerank fallback can't cover; keeping the query embedding warm or falling back to BM25 alone is its own task now."
     lesson: "Before a live check, find the running image and trace it to a commit that contains the change; \"merged\" says nothing when promotion is off. And when a check meets two scale-to-zero models, read each model's start time, so the wait is blamed on the right one."
     adrs: ["0051", "0145"]
+
+  - id: L010
+    date: 2026-12-12
+    step: "Phase 7, step 3: the console's realm script"
+    title: "In jq, everything after a pipe reads the new input: bind a field to a variable before you compare it with another value"
+    tags: [jq, keycloak, scripting, testing]
+    symptom: "The realm script's new filters, meant to keep a caller's audience mappers and roles that are in a list and remove the rest, failed on sample data with `Cannot index string with \"name\"`."
+    cause: "Inside `select($list | contains(\" \" + .name + \" \"))`, the pipe makes `$list` the input, so `.name` is read from the string, not from the mapper. Run against the realm, a version that happened not to error could have kept or removed the wrong mappers on a write path."
+    fix: "Bound the field first, `.name as $n | select($list | contains(\" \" + $n + \" \"))`, and ran each filter against a small JSON sample of mappers and roles (one to keep, one to remove, one of another kind) before the script went near Keycloak."
+    lesson: "Every jq filter in a script that deletes or grants something gets a sample-data check in the PR, and any comparison that crosses a pipe uses `as $var`. A shell script's `bash -n` says nothing about the jq inside it."

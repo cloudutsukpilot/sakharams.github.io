@@ -37,7 +37,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 4. Debug output and spans | `"debug": true` for `ops`; OpenInference spans to Phoenix, `ops` only | 1 | In progress (built, deploys with the app move) |
 | 5. Engine choice | Haystack rebuilt on the same Qdrant, models and set; one engine kept (ADR 0146) | 2, 3 | Not started |
 | 6. Own project and moves | Three repositories; code, plan, workloads and secrets moved | none | In progress |
-| 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | Not started |
+| 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | In progress |
 | 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | Not started |
 | 9. Consumers | `mcp-rag` for the wardens agents, the portal chat, Hermes, wardens RCAs as a source; Keycloak in front of the Qdrant dashboard | 5 | Not started |
 
@@ -112,9 +112,9 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 1 | Read-only `rag-ingest` endpoints: sources with their state, documents and chunks (task 095) | rag-platform | The console can list a source's documents | Not started |
-| 2 | `rag-console`, a backend-for-frontend with its own Keycloak client and a `rag-operator` role (task 096) | rag-platform | No token reaches the browser | Not started |
-| 3 | The console app, its client, a portal link and a Homarr tile (task 097) | apps-rag-platform, infra-local | An operator follows one query and starts a re-index | Not started |
+| 1 | Read-only `rag-ingest` endpoints: sources with their state, documents and chunks, and of `personal` only a count (task 095) | rag-platform, infra-local | The console can list a source's documents | Done (2026-12-12) |
+| 2 | `rag-console`, a backend-for-frontend with its own Keycloak client; `rag-operator` and `rag-reindex` come from the groups claim (task 096) | rag-platform | No token reaches the browser | Built (2026-12-12); live with step 3 |
+| 3 | The console app, its client, a portal link and a Homarr tile (task 097) | rag-platform, infra-local, homelab-gitops | An operator follows one query and starts a re-index | In progress: page, realm script and deploy written; image, realm run and deploy next |
 | 4 | Live traffic: sources into `ops`, cache, rerank and fallbacks in real time (task 108) | rag-platform | The view moves while queries run | Not started |
 
 ### Phase 8 steps
