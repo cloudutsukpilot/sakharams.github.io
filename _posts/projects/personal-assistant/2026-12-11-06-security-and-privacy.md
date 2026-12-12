@@ -90,8 +90,9 @@ refused. Users' Google and WhatsApp tokens will also go to OpenBao, never to per
 
 The hub's namespace starts from deny. Only the hub's three processes reach personal-db; only the hub and the RAG
 services reach the `personal` Qdrant; nothing from the agents' cluster reaches either. The public hostname is a
-Cloudflare tunnel with Access in front, using a service token held by flashy's server-side functions (task 027, not
-built), so no port is open on the home network. The collector never follows a redirect, so neither its token nor an
+Cloudflare tunnel with Access in front, using a service token held by flashy's server-side functions (task 027,
+[ADR 0015](/posts/projects/personal-assistant/architecture-decision-records/#adr-0015): one token, production only,
+only the `/v1` routes), so no port is open on the home network. The collector never follows a redirect, so neither its token nor an
 Access header can reach another host. The full path is drawn in
 [Infrastructure and Environments](/posts/projects/personal-assistant/11-infrastructure-and-environments/#networking-and-dns).
 

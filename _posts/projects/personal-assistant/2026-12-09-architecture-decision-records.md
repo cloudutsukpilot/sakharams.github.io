@@ -423,6 +423,11 @@ realm; Qdrant in the `ai` cluster has one API key; the plan had the systems grap
   by id. Nothing in the `wardens` cluster has a network path to personal-db or the personal Qdrant.
 - **Tokens:** users' Google tokens, calendar links and WhatsApp sessions are in OpenBao, not in personal-db.
 - **Telemetry and cache:** no personal text in traces, logs or metrics; `personal` queries are never cached.
+- **Noted 2026-12-12 (owner): who holds the personal Qdrant's key.** Nothing outside the hub reaches personal-db.
+  The personal Qdrant's API key (OpenBao `kv/ai/personal-hub/qdrant`) is held only by the hub's Qdrant itself and
+  by the RAG engine's `rag-api` and `rag-ingest` (namespace `rag` in `ai`), its only clients; nothing else outside
+  the hub may hold it (homelab-gitops ADR 0144, amended the same day; its task 109 wires the two services). The
+  Qdrant's network policy admits only those two.
 
 #### Considered options
 
@@ -625,6 +630,81 @@ The personal Qdrant stays a separate instance, as ADR 0011 decided. Its storage 
 - [0008](#adr-0008): Qdrant is rebuilt by re-ingest.
 - [0011](#adr-0011): the separate personal Qdrant.
 - Runbook first-deploy.md, decision D2.
+
+## ADR-0015: The hub API's public name admits only flashy's service token, for its /v1 routes
+{: #adr-0015 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-12 · `personal-hub`, `infra-local`, `apps-personal-hub`, `flashy`, `infra-cloudflare`</span>
+
+#### Context
+
+Flashy runs on Cloudflare Pages and the hub API runs in the homelab's `ai` cluster, on a name that exists only on
+the tailnet (`hub.ai.home.cloudutsuk.com`). ADR 0007 already settled the shape: the site is public with Keycloak as
+the only gate, and the API's tunnel hostname keeps Cloudflare Access with a service token held by flashy's Pages
+Functions. The first-deploy runbook ("Still missing for a public hostname") described the pieces. Building them
+(task 027) left a few choices open. The owner asked on 2026-12-12 for the task to be built start to finish without
+asking, taking the most restrictive option wherever the design left a choice. This ADR records those choices,
+taken under that standing go-ahead.
+
+#### Decision
+
+- **The name** is `hub.cloudutsuk.com`, a route on the existing `homelab` tunnel to the `ai` cluster's Traefik
+  (`https://172.30.0.4:443`, `originServerName: hub.cloudutsuk.com`), the same pattern as `auth.cloudutsuk.com` and
+  `llm.cloudutsuk.com` (infra-local `host/cloudflared/routes.yaml`).
+- **Only the API's routes** go through: the tunnel sends `/v1/…` and `/healthz` to the origin and answers every other
+  path with 404 (`/readyz`, the API docs). The second Ingress, `hub-api-public` (apps-personal-hub), has the same two
+  paths and its own certificate, so a path the tunnel let through by mistake would still not reach the API.
+- **Access: one service token and nothing else.** The application "Personal Hub API" (infra-local
+  `host/cloudflare/access.yaml`) has a single Service Auth policy for the token `flashy-hub`. There's no
+  identity-provider sign-in and no admins' bypass. A browser, the owner included, gets 403 from Cloudflare, so the
+  only caller is flashy's Pages Functions. The token's client id and secret are kept in OpenBao `kv/host/flashy`
+  (`hub_access_client_id`, `hub_access_client_secret`), next to flashy's other Pages secrets.
+- **One token, for production only.** It's set on the Pages project's production deployments only. Preview
+  deployments (`*.flashy-cards.pages.dev`) don't get it, so a branch preview can't reach personal data.
+- **The user's Keycloak token is still required.** The Function forwards the user's `Authorization` header
+  unchanged, and the API checks it on every `/v1` route (hub realm, audience `personal-hub-api`). The service token
+  only says that the request comes from flashy, never who the user is.
+- **CORS stays at flashy's origin only** (`PERSONAL_HUB_API_CORS_ORIGINS=https://flashy.cloudutsuk.com`, never `*`)
+  until flashy's same-origin forwarder is live. Then it is removed, because the browser never calls the hub
+  directly.
+- **Rate limit at the edge: the zone's existing rule.** The Free plan allows one rate-limiting rule, which matches on
+  the path only and so already covers every proxied name, this one included (infra-cloudflare `waf`, 150 requests in
+  10 seconds per IP and data centre). A rule for this name alone isn't possible on that plan, so nothing changes in
+  infra-cloudflare. The API's own limits (questions per user, body size) stay.
+- **Rotation**: `access.sh` creates the token for a year and prints its expiry on every run. To rotate it, re-run
+  `access.sh` after removing `hub_access_client_id` from `kv/host/flashy`, then flashy's `scripts/set-secrets.sh`, and
+  write the next expiry in the calendar.
+
+#### Considered options
+
+1. **Service token only, `/v1` and `/healthz` only** (chosen): the smallest surface the design allows. Only flashy
+   can reach the API, and only the routes it calls.
+2. **Service token or the admins' Keycloak group**: the owner could call the API from a browser for debugging, but it
+   adds a second way in. The tailnet name already serves that purpose.
+3. **The whole host to the origin**: simpler routes, but it would publish `/readyz` and anything added to the app
+   later without a decision.
+4. **A rate-limit rule for this name**: not possible on the Free plan (one rule, path-only expressions). The
+   zone-wide rule covers it.
+
+#### Consequences
+
+- Good: without the service token Cloudflare refuses the request before it reaches the homelab. With it, the API
+  still wants a valid hub-realm token. A new route needs an edit in two places (tunnel and Ingress), which is a
+  deliberate step.
+- Good: until the Access application exists, the catch-all (`*.cloudutsuk.com`, admins only) keeps the name private,
+  so the order the scripts run in can't open it.
+- Bad: debugging over the public name needs the service token. Use the tailnet name instead.
+- Bad: every user's calls come from the Pages Function's egress, so the per-IP edge limit counts them together. With
+  a few families that stays far below 150 requests in 10 seconds, and the API's per-user limits do the real work.
+- To build in flashy: the forwarder under a prefix of flashy's own `/api`, which adds the two `CF-Access-Client-*`
+  headers, passes `Authorization` and the body through unchanged, and streams `/v1/ask`'s events without buffering.
+  The service token stays on the server, and the browser never sees it.
+
+#### Related
+
+- Flashy as the hub, task 027
+- [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
+- First deploy runbook, "Public hostname"
 
 {% endraw %}
 <!-- adr:end -->
