@@ -112,3 +112,13 @@ lessons:
     cause: "Inside `select($list | contains(\" \" + .name + \" \"))`, the pipe makes `$list` the input, so `.name` is read from the string, not from the mapper. Run against the realm, a version that happened not to error could have kept or removed the wrong mappers on a write path."
     fix: "Bound the field first, `.name as $n | select($list | contains(\" \" + $n + \" \"))`, and ran each filter against a small JSON sample of mappers and roles (one to keep, one to remove, one of another kind) before the script went near Keycloak."
     lesson: "Every jq filter in a script that deletes or grants something gets a sample-data check in the PR, and any comparison that crosses a pipe uses `as $var`. A shell script's `bash -n` says nothing about the jq inside it."
+
+  - id: L011
+    date: 2026-12-12
+    step: "Phase 7, step 5: the console on a phone"
+    title: "A page I'll open from my phone needs a phone-width check in its done-when, not only a desktop one"
+    tags: [ui, css, testing, console]
+    symptom: "The first time I used the console from my phone, the header ran off the right edge (the last tab and my user name were cut off) and the query summary and the tables could only be read by zooming out."
+    cause: "Every check of the page, the headless browser run included, used a desktop window. The header was a single flex row that never wrapped, the summary was a fixed six-column grid, and the tables had no box of their own to scroll in, so the whole page scrolled sideways."
+    fix: "The header wraps and puts the tabs on their own row under 600 px, the summary becomes name and value, the stages stack, and each wide table sits in an `overflow-x: auto` wrapper. The same headless check now runs at 390 px and 1280 px on all four views and asserts that the page is no wider than the screen."
+    lesson: "Any page I might open away from my desk gets a phone-width line in its done-when, checked with a number (`scrollWidth <= clientWidth` at 390 px) rather than a look, and wide tables get their own scroll box from the start."

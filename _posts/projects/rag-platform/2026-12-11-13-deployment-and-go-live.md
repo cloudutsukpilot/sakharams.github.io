@@ -86,6 +86,11 @@ Since the console went live (2026-12-12), `smoke.sh` also checks the console's o
 the sources and health views and asks an `ops` question (all 200), and `rag-ingest` refuses the re-index caller at
 those read views (403). Thirteen checks, all passing on the first full run.
 
+The console's go-live check was a person, not a script: on 2026-12-12 I signed in over Tailscale, followed one
+`ops` query through every stage (`hybrid_rerank`, no fallback, five passages, answered) and started a re-index,
+which succeeded and skipped every source as unchanged. I did it from my phone, which is how the sideways overflow
+was found; the fix (Phase 7 step 5) is now checked at phone width on every view.
+
 ## Monitoring and alert validation
 {: #monitoring-and-alert-validation }
 
