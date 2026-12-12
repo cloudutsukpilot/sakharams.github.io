@@ -32,6 +32,7 @@ The order the pieces actually landed in:
 | 2026-12-09 | Plan and two reviews; the record contract v1 and project scaffold; CI; personal-db with row-level security; the demo family; the collector; the MCP server's first nine tools; the assistant's tool loop; server-side masking and reveal; the hub API; the first-deploy runbook; flashy's sign-in, Ask and the eye behind the flag |
 | 2026-12-10 | Masked answers that read well; forget, export and retention; the collector's extra headers; "order without amounts"; the knowledge graph (schema, builder, four tools); expense-tracker's tenant columns and export; multi-hop answers |
 | 2026-12-11 | Timeline, family and entity API and screens (flag off); every remaining app export; the published-calendar reader; the RAG explorer folded into the RAG Platform plan |
+| 2026-12-13 | Links read from text by the local model (each cites its note), automatic entity resolution with a split that stays split, and the evals for both |
 
 ## Feature development
 {: #feature-development }
@@ -45,6 +46,14 @@ The features, each in a sentence and with what makes it interesting:
 - **Knowledge graph:** resolution by exact keys only (member id, email, phone, domain, account number, URL); people
   and accounts are never matched by name. A merge is a row counted from the records that assert it, and what is "one
   thing" is decided per reader (ADR 0012), so one member's private fact can't merge two things for another.
+- **Links from text:** a nightly stage asks the local chat model for the people, places and organisations a note names
+  and how they link, as JSON. Every link must quote the note, both ends must be named in it, and a family tie between
+  two members is dropped (the workspace already knows those). Each kept link cites its note and disappears with it.
+  On 16 invented notes kept apart from tuning: precision 0.94, recall 0.82.
+- **Entity resolution:** two entries of one member's data are joined when their names match by words, or when their
+  name embeddings are close and the local model, shown both entries' context, says they are the same. Two members'
+  private entries are never joined. A member can split a wrong join, and it stays split on every later run. In a probe
+  with the real model, 5 of 5 true pairs were joined and 0 wrong.
 - **Assistant:** at most six model calls, citations built by the server from the tool results, a grounding check on
   every number, date and time.
 - **Redaction:** masks, pseudonyms, field tokens, reveal, per-user settings, and placeholders that work as filters.

@@ -199,6 +199,21 @@ re-indexed into the `personal` space, and one member's job-search records forgot
 | Forget of one member's job-search records: records removed, deletes handed to the vector and graph stores | 24, and 24 + 24 |
 | Points left in the collection | 213 (237 - 24) |
 
+**Links read from text (2026-12-13).** The local model's answers on 24 invented notes with hand-written links: 8 to
+tune the prompt on, 16 kept apart. The answers are recorded once, and CI scores the recording on every change:
+
+| Run | Precision | Recall | Right / wrong / missed |
+|---|---|---|---|
+| Held-out notes, first run | 0.895 | 0.824 | 34 / 4 / 6 |
+| Held-out notes, after the member rule (a family tie between two members is dropped, found on a tuning note) | 0.944 | 0.824 | 34 / 2 / 6 |
+| Tuning notes, with the rule | 0.960 | 0.947 | 24 / 1 / 1 |
+| Entity resolution probe, real model (pairs to join, joined; wrong joins) | | | 5 of 5; 0 |
+
+Five held-out multi-hop questions follow links that only the notes state (the clinic of a child's doctor, the
+company of a friend's son, and so on). The graph tools reach all five link by link with only the notes as citations.
+The assistant, asked once with masking off, answered all five from the records and passed 2 of 5: the other three
+also cited records beside the notes, such as a payment to the same academy.
+
 What's still open in the numbers: with masking on, a hidden value that the question asked for is sometimes left out
 of the answer (8 of 57 read poorly), and with masking off two of the nine held-out multi-hop answers still cite a
 record outside their supporting records. Next: a judge for text answers, scores exported as metrics, and the golden

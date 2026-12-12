@@ -239,3 +239,24 @@ lessons:
     cause: "The demo loader runs the real collector, but built it without the embedding sink, so the do-nothing sink accepted every record. The outbox only keeps what a sink failed to take; a sink that takes everything and does nothing leaves no trace to pick up later."
     fix: "A full re-index (queue every live record, then send) embedded all 237 in 71 seconds. The loader now passes the collector's configured embedding sink when its settings are present, and says plainly when they aren't, so a re-index has to follow."
     lesson: "A shortcut path into a pipeline (a seed, an import, a backfill) must use the same sinks the scheduled path uses, or say loudly that it doesn't. An outbox only protects against failures, not against a stage that was never wired in."
+
+  - id: L024
+    date: 2026-12-13
+    step: "Phase 85, step 036: links read from text"
+    title: "A security gate in the image build refused SQL that the tests and the linter passed"
+    tags: [semgrep, ci, sql, psycopg]
+    symptom: "The pull request was green, but the first build on main failed before the image was made. The static analysis gate had two blocking findings in the graph builder, so the new stage never reached the cluster."
+    cause: "Two queries were built as f-strings around a shared join fragment, to avoid writing it twice. The fragment was a constant, but the rule for raw SQL passed to execute cannot tell a constant from user input, and the gate runs only in the image job on main, not on pull requests."
+    fix: "Both queries are now plain string literals with the join written out in each. The same scanner, with the same rules and severity, was run locally on the changed folders before pushing."
+    lesson: "Build SQL from literals only, even when the joined pieces are constants, and run the image job's scanner locally before merging any change to code that sends queries. A gate that only runs after merge turns a style choice into a failed deploy."
+
+  - id: L025
+    date: 2026-12-13
+    step: "Phase 85, step 038: precision and multi-hop evals"
+    title: "A function under forced row-level security returned nothing, and only an end-to-end test noticed"
+    tags: [postgres, rls, security-definer, testing]
+    symptom: "The extraction prompt was meant to list the workspace's members, so a member named in a note would be linked as that member. In the multi-hop test, a walk from \"me\" along the doctor link found nothing, though the link had been extracted."
+    cause: "The function that lists members runs as the schema owner and joined the users table. That table forces row-level security and, on purpose, gives the owner no policy, so the join returned no rows. The prompt listed no members, and the model's member became a person known only by name. The unit tests used a fixed member list, so they never called the function."
+    fix: "The owner now has a read policy on the users table that holds only while a setting is on. The function turns it on for its own query and back off, so the owner still reads no users anywhere else, which an existing test checks. A database test now checks that the members come back with names."
+    lesson: "A SECURITY DEFINER function bypasses nothing when the table forces row-level security, so test every such function against the real database, not through a stub. Give each data path an end-to-end check that starts from what a user asks: that is how this one was found."
+
