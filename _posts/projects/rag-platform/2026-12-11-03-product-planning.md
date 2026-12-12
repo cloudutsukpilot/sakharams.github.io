@@ -84,7 +84,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 1 | `"debug": true` for `ops`: dense, sparse, fused and reranked candidates with ranks, scores and timings; refused for `personal` (task 091) | rag-platform | A debug query shows every stage; a `personal` one is a 400 | In progress (built 2026-12-10, deploys with phase 6 step 3) |
+| 1 | `"debug": true` for `ops`: dense, sparse, fused and reranked candidates with ranks, scores and timings; refused for `personal` (task 091) | rag-platform | A debug query shows every stage; a `personal` one is a 400 | Done (2026-12-12: a live `ops` debug query showed the dense, sparse, fused and reranked stages with timings, and a cache hit with no stages) |
 | 2 | OpenInference spans for `ops` to Phoenix through the OTLP gateway | rag-platform | One `ops` query visible in Phoenix | In progress (built, deploys with phase 6 step 3) |
 | 3 | ADR 0145 accepted with the measured numbers (task 092) | homelab-gitops | The ADR's status is accepted | In progress (proposed; accepted after ADR 0146) |
 
