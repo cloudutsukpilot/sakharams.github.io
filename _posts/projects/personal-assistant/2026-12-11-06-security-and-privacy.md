@@ -154,9 +154,12 @@ Three leak tests run in CI's database job, over the demo family and its list of 
 | Tools | Calls every tool as each member and fails if any sensitive value is in a result; then reveals every token and compares with the real values |
 | Assistant | Asks seventeen questions through the assistant with a scripted model that repeats everything it's shown, and searches every event |
 | API | Calls every route as each member and searches every body, header, error and stream event |
+| End to end | Seeds the demo workspace the way a deployment does, starts the API and the MCP server as real processes from their configuration, runs the API sweep and every tool call against them, then searches both services' logs too |
 
 In the masked golden runs no sensitive value was in any answer before the reveal: the model never holds one. The
-Playwright leak check over the real screens is task 034.
+end-to-end check also proves it can fail: a planted leak (a class shown in the settings, masking switched off in
+the MCP server or the assistant, a value in a log line) is found every time. A Playwright walk of the screens
+themselves is still to come.
 
 > **TODO:** There's no incident response procedure for personal data yet (who is told, how fast, under DPDP's
 > breach notification). It belongs in the data-handling policy (task 003).

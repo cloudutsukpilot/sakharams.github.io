@@ -199,14 +199,14 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 75 steps
 {: #phase-75-steps }
 
-*Redaction and the eye* · In progress. Left: Keycloak step-up in the realm, personal details inside free text (032), turning the flashy flag on (033), the leak check over the real screens (034)
+*Redaction and the eye* · In progress. Left: Keycloak step-up in the realm, personal details inside free text (032), turning the flashy flag on (033), a Playwright walk of the screens on top of the leak check (034 done end to end)
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 031 | Masked values and reveal behind a passkey | personal-hub | No API response holds a real value with redaction on (tested) (+1 more) | In progress |
 | 032 | Masking in assistant answers | personal-hub | "How much did I spend on food in October?" shows a masked amount (+1 more) | In progress |
 | 033 | The eye, auto re-mask and demo mode | personal-hub, flashy | A revealed value masks again after 30 s (+1 more) | In progress |
-| 034 | Leak check over a demo workspace | personal-hub | The check runs in CI and fails on a planted leak | Not started |
+| 034 | Leak check over a demo workspace | personal-hub | The check runs in CI and fails on a planted leak | Done (2026-12-12) |
 
 ### Phase 80 steps
 {: #phase-80-steps }
@@ -286,7 +286,7 @@ day one, with only the owner signed in. Built as a thin line first:
 | Slice | Steps | State |
 |---|---|---|
 | One source end to end | 002 contract, 009 store, 055 demo family, 010 collector, 015 first export, 023 and 024 tools and assistant, 026 to 028 sign-in, tunnel and Ask, 031 and 033 masking and the eye | Code merged except the tunnel (027); the hub API and personal-db deployed (2026-12-12), no source connected yet |
-| Text and safety | 004 and 005 minimal RAG, 011 and 012 deploy and CI, 052 hidden-instruction guard, 032 and 034 masked answers and leak check, 025 golden set, 014 metrics | RAG live for `ops`; the hub and its personal Qdrant deployed 2026-12-12 (sign-in check left); guard and leak check over the screens not started |
+| Text and safety | 004 and 005 minimal RAG, 011 and 012 deploy and CI, 052 hidden-instruction guard, 032 and 034 masked answers and leak check, 025 golden set, 014 metrics | RAG live for `ops`; the hub and its personal Qdrant deployed 2026-12-12 (sign-in check left); leak check done end to end over the running API, MCP server and their logs (2026-12-12); guard and a walk of the screens not started |
 | Widen | 006 and 007 realm and workspaces, 053 tokens in OpenBao, 016 calendars, 013 forget, 057 expense-tracker tenancy | Schema, forget and 057 done; realm live with one user; calendars wait on owner decisions |
 
 I like this shape because the MVP isn't a feature list, it's a vertical path: if one question can go from an app's
