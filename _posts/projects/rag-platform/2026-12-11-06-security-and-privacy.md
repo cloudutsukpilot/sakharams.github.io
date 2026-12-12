@@ -33,10 +33,12 @@ line, a query from the portal. Each of those has its own wall, and the design as
 | Prompt injection in indexed text | the answer | The prompt says passages are reference text, not instructions; agents treat passages as untrusted |
 | A stolen hub service credential | `rag-api` `personal` | Also needs a live user token, and then reaches only that user's reach in one workspace |
 | A leaked gateway key | LiteLLM | Each key is limited to its service's models; `configure.sh --rotate` replaces both |
-
-> **TODO:** A STRIDE pass on the planned `rag-console`, which will hold server-side tokens with the `rag-reindex`
-> role, before task 096 starts.
-{: .prompt-warning }
+| Someone signs in to the console who shouldn't (spoofing) | `rag-console` sign-in | Keycloak's gate admits only the console's groups; the code flow uses PKCE, a one-time `state` and a `nonce`, and the ID token's issuer, audience and expiry are checked on the server |
+| A stolen browser session becomes a token (information disclosure) | the console's cookie | The cookie is a random session id, HttpOnly, Secure, SameSite=Lax; tokens are dropped after sign-in and the service token never leaves the server |
+| Another site makes the console act (tampering) | `POST /api/*` | Every POST needs the session's CSRF token in a header, on top of SameSite |
+| A passage carries script (tampering) | the console's page | Engine data is written as text, never HTML; links only for http(s); a strict CSP with no inline script |
+| A viewer re-indexes (elevation of privilege) | "Re-index now" | Only the admin and editor groups get `rag-reindex`; the console's service account can re-index, so the console checks the person's role before every call |
+| The console shows personal data | the overview | Of `personal` it keeps a status and a count, cut down to those two fields whatever rag-ingest answers; no console route takes a space |
 
 ## Authentication and authorization
 {: #authentication-and-authorization }
@@ -164,7 +166,7 @@ the source of truth.
 - [x] No personal text in logs, cache or spans, proven by tests
 - [ ] Disk encryption confirmed for the `personal` store
 - [ ] Log retention agreed for audit
-- [ ] Threat model of the console
+- [x] Threat model of the console
 - [ ] Qdrant dashboard behind Keycloak (task 110)
 
 {% include project-nav.html %}
