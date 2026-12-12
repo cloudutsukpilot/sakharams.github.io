@@ -229,3 +229,13 @@ lessons:
     cause: "The script keeps its options as true/false words and tests them with `if $flag; then`, which runs the word as a command. Inside the loop that creates keys, the variable behind one option was reused to hold the text listing each key's models. Afterwards `if $flag` ran that text as a command; the command failed, so the condition was simply false. `set -e` does not stop on a failing `if` condition, so nothing else showed it."
     fix: "The text got a variable of its own and the option's variable holds only true or false. A check showed nothing had been skipped: that option cannot be combined with a run that goes through the key loop, so the block was meant to be skipped on those runs anyway."
     lesson: "When a script tests flags as `if $flag`, never assign anything but true or false to a flag's variable, and give display text its own name. Read every \"command not found\" line in a script's output as a bug even when it exits 0: under `set -e` an `if` condition that fails is just false."
+
+  - id: L023
+    date: 2026-12-12
+    step: "Phase 30, step 010: the collector with embeddings into the personal space"
+    title: "A loader that runs the pipeline with a do-nothing sink leaves the index empty and nothing waiting"
+    tags: [embeddings, collector, outbox, demo-data]
+    symptom: "After the demo family's 237 records were loaded into the deployed hub, the embedding command that sends whatever waits for the vector store said it had queued nothing, and the personal collection stayed empty."
+    cause: "The demo loader runs the real collector, but built it without the embedding sink, so the do-nothing sink accepted every record. The outbox only keeps what a sink failed to take; a sink that takes everything and does nothing leaves no trace to pick up later."
+    fix: "A full re-index (queue every live record, then send) embedded all 237 in 71 seconds. The loader now passes the collector's configured embedding sink when its settings are present, and says plainly when they aren't, so a re-index has to follow."
+    lesson: "A shortcut path into a pipeline (a seed, an import, a backfill) must use the same sinks the scheduled path uses, or say loudly that it doesn't. An outbox only protects against failures, not against a stage that was never wired in."

@@ -107,12 +107,12 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 30 steps
 {: #phase-30-steps }
 
-*Personal store and collector* · In progress. Left: the sign-in check end to end (011), a first real record through the embedding sink and a forget that removes its vectors (010), the hub API querying the `personal` space, backups to the Spark (058), monitoring
+*Personal store and collector* · In progress. Left: the sign-in check end to end (011), the hub API querying the `personal` space, a real source's records (phase 40), backups to the Spark (058), monitoring
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 009 | personal-db with row-level security per workspace and visibility | personal-hub | A query as one user never returns another workspace's rows (tested) (+1 more) | Done (2026-12-09) |
-| 010 | The collector with embeddings into the personal space | personal-hub | Running a sync twice changes nothing (+1 more) | In progress: the embedding sink built and switched on (2026-12-12); a one-off re-index ran clean with nothing to send, since no source has collected records yet; a real record through it and a forget removing its vectors left |
+| 010 | The collector with embeddings into the personal space | personal-hub | Running a sync twice changes nothing (+1 more) | Done (2026-12-12, [L023](/posts/projects/personal-assistant/lessons-learned/#lesson-l023)): the demo family's 237 records loaded into the deployed hub and embedded into the `personal` space in 71 seconds (237 points); forgetting one member's 24 job-search records left 213 points, so a forget removes the vectors too. Loading the demo now feeds the embedding sink directly |
 | 011 | Deploy the hub on the ai cluster | personal-hub, apps-personal-hub, homelab-gitops, infra-local, platform-as-code | Argo CD shows the apps Synced and Healthy (+1 more) | In progress: deployed 2026-12-12 (the database and the hub Synced and Healthy, every pod admitted by the policies, two first-start fixes); the `personal` Qdrant deployed the same day (a 10 GiB volume inside the node, no backup, rebuilt by re-ingest); the sign-in check end to end left |
 | 012 | CI, images and signing for personal-hub | personal-hub, apps-personal-hub, job-hunter-agent, homelab-gitops, platform-wardens | A PR runs lint, tests and the validator (+1 more) | Done (2026-12-11) |
 | 013 | Forget across rows, vectors and graph | personal-hub, homelab-gitops | After a forget no row, point, graph item or token for it remains (+1 more) | In progress |

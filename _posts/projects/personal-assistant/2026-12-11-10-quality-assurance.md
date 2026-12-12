@@ -186,6 +186,16 @@ scorer as an unmasked one. "Read poorly" counts right answers that would still b
 **Graph speed (2026-12-10).** A 2-hop `neighbors` walk on about a million links: p50 305 ms and p95 710 ms with the
 first bounded version, p50 37.7 ms and p95 83 ms after the loose index scan.
 
+**The deployed hub, first records (2026-12-12).** The demo family loaded into the hub on the `ai` cluster, then
+re-indexed into the `personal` space, and one member's job-search records forgotten:
+
+| Check | Result |
+|---|---|
+| Records loaded, from 12 sources (one per member and app) | 237 |
+| Re-index: records sent and embedded, points in the `personal` collection | 237, in 71 s |
+| Forget of one member's job-search records: records removed, deletes handed to the vector and graph stores | 24, and 24 + 24 |
+| Points left in the collection | 213 (237 - 24) |
+
 What's still open in the numbers: with masking on, a hidden value that the question asked for is sometimes left out
 of the answer (8 of 57 read poorly), and with masking off two of the nine held-out multi-hop answers still cite a
 record outside their supporting records. Next: a judge for text answers, scores exported as metrics, and the golden
