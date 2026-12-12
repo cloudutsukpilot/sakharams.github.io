@@ -51,10 +51,23 @@ request the code doesn't control. Logs go to Loki through the platform's collect
 ## Metrics and dashboards
 {: #metrics-and-dashboards }
 
-There's no engine dashboard yet. What I'd put on it, in this order: queries per minute by space and outcome; p50 and
-p95 latency; fallback rate by kind (`dense`, `fused`); cache hit rate (exact and similar); the last index run's age
-per source; and, from Phase 8, the nightly recall@5, MRR@10 and faithfulness. The console's live-traffic view (task
-108) is the operator's version of the same.
+The engine has its own Grafana dashboard since 2026-12-12 (AI / RAG engine, written as JSON in the platform's
+GitOps repository like every other). Top to bottom: queries per second by space and outcome; p50 and p95 latency
+per space; searches by mode and fallback (`dense`, `fused`); the `ops` answer cache's hits, misses and stores; the
+p50 and p95 of each stage of an `ops` query (cache lookups, embedding, Qdrant, rerank, the answer), which rag-api
+now times on every query, not only when tracing is on; the nightly eval: when it last ran, recall@5, MRR@10 and
+faithfulness per mode beside the committed baseline (dashed), a per-tag table and the run's facts (index version,
+judge model); and each source's age since its last successful index run. The console's Evaluation view shows the
+same latest run with the question numbers it missed, and its live-traffic view (task 108) will be the operator's
+version of the rest.
+
+The nightly eval is a CronJob in the `ai` cluster at 21:30 UTC, between two index runs. It asks the 52 golden
+questions in every retrieval mode, past the answer cache, with its own service identity; then asks each once more
+for an answer, and the local chat model, through the gateway with the job's own key that reaches no other model,
+splits each answer into statements and checks each against the passages (the Ragas method, written in about a
+hundred lines rather than installing the library). It pushes its scores once, as gauges, through the cluster's
+OTLP collector, and writes the result for the console. No question or answer text goes into a label, the result
+or the log: missed questions are named by their number in the set.
 
 ## Distributed tracing
 {: #distributed-tracing }
@@ -80,15 +93,20 @@ shows up as a counted fallback.
 ## Alerting and escalation
 {: #alerting-and-escalation }
 
-Today: the platform's generic alerts (pod not ready, crash looping) to the homelab alerts channel in Slack. Planned
-(task 100):
+The platform's generic alerts (pod not ready, crash looping) and, since 2026-12-12, the engine's own, all to the
+homelab alerts channel in Slack:
 
-| Alert | Fires when |
-|---|---|
-| RAG quality drop | The nightly recall@5 or MRR@10 is below the accepted baseline |
-| Stale source | A source hasn't finished a run for longer than a few schedule periods |
-| Fallback rate | A sustained share of `hybrid_rerank` queries end `fused` (suggested, not yet planned) |
-| Personal drop | `rag_api_personal_passages_dropped_total` above 0, ever |
+| Alert | Fires when | Status |
+|---|---|---|
+| `RagEvalRegression` | The night's recall@5 or MRR@10 of a mode is 0.05 or more under the committed baseline, or faithfulness 0.10 under it, over the whole set or its keyword or semantic questions | Live |
+| `RagEvalStale` | No eval result for 36 hours | Live |
+| `RagSourceStale` | A source has had no successful index run for 13 hours (two six-hour cycles and an hour) | Live |
+| Fallback rate | A sustained share of `hybrid_rerank` queries end `fused` | Suggested, not planned |
+| Personal drop | `rag_api_personal_passages_dropped_total` above 0, ever | Planned |
+
+Topic tags (a handful of questions each) don't alert: one question moves them by a third. A drill job, kept
+suspended, narrows every query to a source that doesn't exist so every score drops to zero; it's how the
+regression alert was shown to fire, and the next normal run clears it.
 
 Escalation is to me; there's no rota.
 

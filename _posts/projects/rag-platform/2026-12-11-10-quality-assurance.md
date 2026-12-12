@@ -135,6 +135,9 @@ the expected post within the first ten.
 | 2026-12-11 | same | 28 | `hybrid` + Qwen3-Reranker-0.6B | 1.000 | 0.982 |
 | 2026-12-11 | Live, through the gateway | 52 questions | `hybrid` | 0.942 | 0.848 |
 | 2026-12-11 | Live, through the gateway | 52 | `hybrid_rerank` (Qwen3-Reranker-0.6B) | 0.981 | 0.933 |
+| 2026-12-12 | First nightly eval job, live index (12,168 chunks): **the baseline** | 52 | `dense` | 0.827 | 0.736 |
+| 2026-12-12 | same | 52 | `hybrid` | 0.962 | 0.852 |
+| 2026-12-12 | same | 52 | `hybrid_rerank` (deployed) | 0.981 | 0.933 |
 
 ```mermaid
 xychart-beta
@@ -176,9 +179,33 @@ KV cache 5.17 GiB.
 missed. The margin is thin: two questions on the same topic that differ in one detail could share an answer, so
 `RAG_OPS_CACHE_SIMILARITY` goes up if that's ever seen.
 
-> **TODO:** Commit the live run's report as the accepted baseline (Phase 2 step 2), then let the nightly job add a
-> row here per week.
-{: .prompt-warning }
+**The nightly eval's first run** (2026-12-12, the job in the cluster, started by hand before its first scheduled
+night). Its result is now the committed baseline the nightly runs and the regression alert compare with.
+
+| Mode | recall@5 | MRR@10 | hit@1 | MRR@10 `keyword` | MRR@10 `semantic` |
+|---|---|---|---|---|---|
+| `dense` | 0.827 | 0.736 | 0.692 | 0.972 | 0.533 |
+| `hybrid` | 0.962 | 0.852 | 0.769 | 1.000 | 0.724 |
+| `hybrid_rerank` | 0.981 | 0.933 | 0.885 | 1.000 | 0.875 |
+
+```mermaid
+xychart-beta
+    title "MRR@10 on 52 golden questions, live (2026-12-12)"
+    x-axis ["dense", "hybrid", "hybrid_rerank"]
+    y-axis "MRR@10" 0.6 --> 1.0
+    bar [0.736, 0.852, 0.933]
+```
+
+The live hybrid and rerank numbers match the previous day's manual run to the third decimal, so the job measures
+what the manual run did. Keyword questions are solved by every mode past dense; the semantic ones are where each
+stage earns its place.
+
+**Faithfulness** of the deployed mode's answers, judged by the local chat model (`qwen3.6-35b-a3b`): **0.95** over
+51 answers, one declined because the passages didn't hold the answer. 0.967 on keyword questions, 0.936 on
+semantic ones; 14 answers scored under 1, the lowest 0.571. The run took 11 minutes, most of it the chat model
+starting from zero and writing 51 answers, then 51 more passes as the judge.
+
+The nightly job adds to this from now on; I'll add a row here when a number moves, not every night.
 
 ## Checklist
 {: #checklist }

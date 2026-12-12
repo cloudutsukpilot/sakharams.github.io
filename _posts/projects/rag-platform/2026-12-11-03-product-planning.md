@@ -32,13 +32,13 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 |---|---|---|---|
 | 0. First version | `rag-ingest` and `rag-api` with two spaces, dense retrieval with citations, `ops` live in `ai` | Qdrant, LiteLLM, Keycloak | Done (2026-12-10) |
 | 1. Hybrid and cache | BM25 sparse vectors added in place, RRF, hybrid as default; the `ops` answer cache in Redis | 0 | Done (2026-12-11) |
-| 2. Golden set and baseline | About 50 `ops` questions tagged and scored per tag; the live baseline; platform docs as sources | 1 | In progress |
+| 2. Golden set and baseline | About 50 `ops` questions tagged and scored per tag; the live baseline; platform docs as sources | 1 | In progress (baseline committed 2026-12-12) |
 | 3. Reranker | `vllm-rerank` in `gpu` behind LiteLLM; `hybrid_rerank` the `ops` default past its gate | 2 | Done (default since 2026-12-11; two follow-ups open) |
 | 4. Debug output and spans | `"debug": true` for `ops`; OpenInference spans to Phoenix, `ops` only | 1 | In progress (built, deploys with the app move) |
 | 5. Engine choice | Haystack rebuilt on the same Qdrant, models and set; one engine kept (ADR 0146) | 2, 3 | Not started |
 | 6. Own project and moves | Three repositories; code, plan, workloads and secrets moved | none | In progress |
 | 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | In progress |
-| 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | Not started |
+| 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | In progress (both live 2026-12-12) |
 | 9. Consumers | `mcp-rag` for the wardens agents, the portal chat, Hermes, wardens RCAs as a source; Keycloak in front of the Qdrant dashboard | 5 | Not started |
 
 ### Phase 0 steps
@@ -68,7 +68,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 1 | The golden set grown from 28 to 52 questions, tagged `keyword` or `semantic` plus topics, scored per tag (task 089) | rag-platform | `evaluate()` reports every tag | Done (2026-12-10) |
-| 2 | The live baseline: the set through the gateway against the live index, per mode, the report committed | rag-platform | `golden/baseline.yaml` committed | In progress (2026-12-11: measured, see [the metrics](/posts/projects/rag-platform/10-quality-assurance/#metrics-before-and-after)) |
+| 2 | The live baseline: the set through the gateway against the live index, per mode, the report committed | rag-platform | `golden/baseline.yaml` committed | Done (2026-12-12: the nightly job's first run, see [the metrics](/posts/projects/rag-platform/10-quality-assurance/#metrics-before-and-after)) |
 | 3 | Platform ADRs, runbooks and READMEs as `ops` sources (task 090) | homelab-gitops | Runbook questions join the golden set and score | Not started (waits on the owner: the read path for a private repository) |
 
 ### Phase 3 steps
@@ -123,8 +123,8 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 1 | Nightly eval job: the golden set against the live index and Ragas faithfulness, judged by the local chat model, to Mimir, and the console's Evaluation view (task 099) | rag-platform, apps-rag-platform | Scores appear in Grafana every morning | Not started |
-| 2 | Alerts: a score below the accepted baseline, a source not indexed for too long (task 100) | homelab-gitops | A forced regression fires the alert | Not started |
+| 1 | Nightly eval job: the golden set against the live index and Ragas faithfulness, judged by the local chat model, to Mimir, and the console's Evaluation view (task 099) | rag-platform, apps-rag-platform | Scores appear in Grafana every morning | In progress (first run 2026-12-12; the first scheduled night next) |
+| 2 | Alerts: a score below the accepted baseline, a source not indexed for too long (task 100) | homelab-gitops | A forced regression fires the alert | In progress (rules and dashboard live 2026-12-12) |
 
 ### Phase 9 steps
 {: #phase-9-steps }
