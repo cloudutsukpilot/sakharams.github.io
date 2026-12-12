@@ -1,6 +1,6 @@
 # Plan: a members site for cloudutsuk.com, hosted on the homelab
 
-**Status:** Draft for the owner's review (2026-12-12). Nothing is built until the owner approves this plan.
+**Status:** Approved by the owner 2026-12-12 with the recommended answers to D1–D4; implementation in progress.
 
 ## Goal
 
@@ -26,7 +26,7 @@ and DNS move, the repo made private, about $8–9 a month of Actions minutes unl
 on Cloudflare Pages (always up, but Access seats); Cloudflare Access in front of the homelab site (50 seats shared with
 every other homelab app).
 
-## Decisions for the owner's review
+## Decisions D1–D4 (owner approved the recommendations, 2026-12-12)
 
 | # | Question | Recommendation | Other option |
 |---|---|---|---|
@@ -175,7 +175,7 @@ memory limit). Check after the merge: Argo CD synced and healthy; on the interna
 
 | # | Step | Status | PRs | Left |
 |---|---|---|---|---|
-| 0 | This plan | In review | #195 | Owner's review, D1–D4 |
+| 0 | This plan | Done | #195 | |
 | 1 | Roadmap, ADR, epic phase | Planned | | |
 | 2 | Repos (infra-github) | Planned | | |
 | 3 | Members site, image, `build-image.yaml` `submodules` input | Planned | | |
@@ -187,6 +187,5 @@ memory limit). Check after the merge: Argo CD synced and healthy; on the interna
 
 ### Waiting on the owner
 
-- Review this plan and answer D1–D4.
-- Then: go-ahead to build steps 1–8 and merge their PRs when green (steps 4 and 6 make live changes).
+- Given 2026-12-12: build steps 1–8 and merge their PRs when green.
 - Who to add to `blog-viewer`, once they have signed in once.
