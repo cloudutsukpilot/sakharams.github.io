@@ -122,3 +122,24 @@ lessons:
     cause: "Every check of the page, the headless browser run included, used a desktop window. The header was a single flex row that never wrapped, the summary was a fixed six-column grid, and the tables had no box of their own to scroll in, so the whole page scrolled sideways."
     fix: "The header wraps and puts the tabs on their own row under 600 px, the summary becomes name and value, the stages stack, and each wide table sits in an `overflow-x: auto` wrapper. The same headless check now runs at 390 px and 1280 px on all four views and asserts that the page is no wider than the screen."
     lesson: "Any page I might open away from my desk gets a phone-width line in its done-when, checked with a number (`scrollWidth <= clientWidth` at 390 px) rather than a look, and wide tables get their own scroll box from the start."
+
+  - id: L012
+    date: 2026-12-12
+    step: "Phase 8, step 2: alerts"
+    title: "A gauge a CronJob sets is never scraped: a short-lived process pushes its result when it ends"
+    tags: [metrics, cronjob, otlp, alerts]
+    symptom: "Writing the stale-source alert, the last-success gauge in Mimir had moved only when I had pressed \"Re-index now\" in the console. The six-hourly index runs, all successful, left no trace, so the alert as planned would have fired on a healthy engine."
+    cause: "The gauge is set in the index code, which both the long-running service and the CronJob run. Only the service is scraped; the CronJob's pod starts, indexes, exits, and its metrics endpoint is gone before any scrape could reach it."
+    fix: "The index command pushes the success time of each source that succeeded through the cluster's OTLP collector when it ends, even when another source failed, under its own job name. The alert takes the newest of both series per source, and its unit test covers a source that only the service reported."
+    lesson: "Before alerting on a metric, find which process sets it and whether anything scrapes that process while the value is there. A batch job reports by pushing once at the end, with a fixed instance so each run continues the same series, and the rule reads it with last_over_time."
+    adrs: ["0145"]
+
+  - id: L013
+    date: 2026-12-12
+    step: "Phase 8, step 1: the nightly eval"
+    title: "An eval against scale-to-zero models has to wait for each one, or it measures cold starts"
+    tags: [evals, keda, vllm, cold-start]
+    symptom: "The first design ran the golden set in each mode in a row. With the reranker at zero, the first rerank queries fell back to the fused order and the run scored `hybrid_rerank` as if it were `hybrid`; with the chat model at zero, the first answers came back as model_unavailable."
+    cause: "rag-api is built to answer while a model wakes: a rerank failure keeps the fused order, an unavailable chat model returns the passages with an error. That's right for a person asking a question and wrong for a measurement."
+    fix: "The job notices both: a query that comes back with a fallback is asked again after the reranker's cooldown, up to a limit, and any left are counted as a gauge; an answer that says model_unavailable is retried every 30 seconds while the model starts (about four minutes from zero). The job's deadline covers both."
+    lesson: "An eval of a system with graceful fallbacks must read the fallback flags in every response and either wait or report them; otherwise the scores quietly measure the degraded path."
