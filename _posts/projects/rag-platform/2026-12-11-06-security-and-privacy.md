@@ -100,8 +100,10 @@ At rest: Qdrant and Redis sit on local volumes of the homelab PC without applica
 - Qdrant and Redis admit only the `rag` namespace (and the monitoring pack).
 - `rag-api`'s own network policy admits Traefik and the monitoring pack.
 - The `personal` Qdrant gets its own network policy, and nothing in the `wardens` cluster has a path to it.
-- The Qdrant dashboard is planned behind Keycloak with oauth2-proxy, admins only, the proxy adding the API key
-  (task 110), so nobody handles the key to open it.
+- The Qdrant dashboard sits behind Keycloak with oauth2-proxy, admins only (a realm gate, then the proxy's group
+  check), and the proxy adds the API key to each signed-in request and drops any key the browser sends (task 110),
+  so nobody handles the key to open it. Callers that bring their own key, and the health probes, still reach Qdrant
+  directly, and Qdrant still checks the key.
 
 ## Input validation and secure coding
 {: #input-validation-and-secure-coding }
