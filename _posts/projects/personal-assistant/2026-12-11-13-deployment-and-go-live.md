@@ -34,7 +34,7 @@ The questions I'd ask before real data goes in, and where each stands on 2026-12
 | Is it encrypted at rest? | **No.** Decided before any outside family (task 059) |
 | Is it monitored? | **No.** Metrics and alerts are task 014 |
 | Is the identity provider configured? | The realm script is written, not run |
-| Is the public path in place? | No (task 027) |
+| Is the public path in place? | Yes, since 2026-12-12 (task 027): the hub's public name admits only flashy's service token, and flashy's hub screens are on in production behind Cloudflare Access |
 
 So the first deployment is a **demo-only** go-live: it proves the platform pieces work together, with data that can
 be thrown away.
