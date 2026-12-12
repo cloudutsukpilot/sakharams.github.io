@@ -190,7 +190,7 @@ A step is `Done (date)` only when its check is verified.
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 026 | Sign-in and workspace switcher in flashy | personal-hub, flashy | The owner and a second adult sign in on the installed app (+2 more) | In progress |
-| 027 | The hub API on the homelab tunnel | personal-hub, flashy, infra-local | A request without the service token is refused at Cloudflare (+1 more) | Not started |
+| 027 | The hub API on the homelab tunnel | personal-hub, flashy, infra-local | A request without the service token is refused at Cloudflare (+1 more) | In progress: built 2026-12-12 ([ADR 0015](/posts/projects/personal-assistant/architecture-decision-records/#adr-0015)): the tunnel route for `/v1` and `/healthz` only, Access with one service token, the public Ingress; live once the scripts run, then flashy's forwarder |
 | 028 | The Ask tab with streamed answers | personal-hub, flashy | An answer streams with citations on the phone | In progress |
 | 029 | Timeline and family view | personal-hub, flashy | The family view shows shared data only | In progress |
 | 030 | The entity page | personal-hub, flashy | Opening a company shows its application, meetings and expenses | In progress |

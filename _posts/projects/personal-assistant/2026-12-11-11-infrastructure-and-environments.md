@@ -87,13 +87,14 @@ has the placeholder. Kyverno would refuse the pods anyway, since every image on 
 ## Networking and DNS
 {: #networking-and-dns }
 
-As designed (the public hostname is task 027, not built):
+As built (the public hostname, task 027, is built and goes live once its scripts run; [ADR 0015](/posts/projects/personal-assistant/architecture-decision-records/#adr-0015)):
 
 {% include flow-anim.html id="projects/personal-assistant/network-path" %}
 
 - The API's internal name is on the `ai` cluster's ingress, reachable on the tailnet only.
 - The public path is a Cloudflare tunnel with Access in front, using a service token held by flashy's server-side
-  functions, so no port is open on the home network.
+  functions, so no port is open on the home network. Only the API's `/v1` routes and `/healthz` go through; the
+  user's Keycloak token is still checked on every `/v1` route.
 - Inside, the namespace's network policies start from deny: the hub's three processes to personal-db, the API to
   the model gateway, the collector to its sources; nothing from the agents' cluster.
 
