@@ -185,12 +185,12 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 70 steps
 {: #phase-70-steps }
 
-*Flashy as the hub* · In progress. Left: the public hostname (027), then turning the flag on (026, 028): two people sign in on the installed app and an invite is joined for real; live checks of the timeline, family view and entity page (029, 030)
+*Flashy as the hub* · In progress. Left: the owner's first sign-in from flashy, where the hub screens are on in production since 2026-12-12 with Cloudflare Access still in front (026, 027); then two people sign in on the installed app, an invite is joined for real and Access comes off the site (026, 028); live checks of the timeline, family view and entity page (029, 030)
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 026 | Sign-in and workspace switcher in flashy | personal-hub, flashy | The owner and a second adult sign in on the installed app (+2 more) | In progress: sign-in, the workspace switcher, create, invite links and join, and a "hub can't be reached" state built and tested against a mocked hub (2026-12-12), behind the flag that is off; the live sign-in on the installed app waits on the public hostname (027) |
-| 027 | The hub API on the homelab tunnel | personal-hub, flashy, infra-local | A request without the service token is refused at Cloudflare (+1 more) | In progress: built 2026-12-12 ([ADR 0015](/posts/projects/personal-assistant/architecture-decision-records/#adr-0015)): the tunnel route for `/v1` and `/healthz` only, Access with one service token, the public Ingress; live once the scripts run, then flashy's forwarder |
+| 026 | Sign-in and workspace switcher in flashy | personal-hub, flashy | The owner and a second adult sign in on the installed app (+2 more) | In progress: sign-in, the workspace switcher, create, invite links and join, and a "hub can't be reached" state built and tested against a mocked hub; since 2026-12-12 the flag is on in production, with Cloudflare Access still in front of the site. Waits for the owner's live sign-in from flashy, then a second person, flashcards offline and Access coming off |
+| 027 | The hub API on the homelab tunnel | personal-hub, flashy, infra-local | A request without the service token is refused at Cloudflare (+1 more) | In progress: live 2026-12-12 ([ADR 0015](/posts/projects/personal-assistant/architecture-decision-records/#adr-0015)): without the service token Cloudflare answers 403; with it the health check answers, the API asks for a sign-in and every other path stops at the tunnel (first check done). Flashy's same-origin forwarder is live; its ask reaching the hub waits for the owner's sign-in |
 | 028 | The Ask tab with streamed answers | personal-hub, flashy | An answer streams with citations on the phone | In progress |
 | 029 | Timeline and family view | personal-hub, flashy | The family view shows shared data only | In progress |
 | 030 | The entity page | personal-hub, flashy | Opening a company shows its application, meetings and expenses | In progress |
