@@ -209,3 +209,23 @@ lessons:
     cause: "The API server checks `spec.timeZone` against the time zone database it has, and the k3s servers here have none. The same refusal had already hit the RAG Platform's index CronJob (RAG Platform lesson L001) and a platform CronJob; it recurred because the manifests were written from a general Kubernetes habit."
     fix: "The field was removed and the schedules written in UTC: the sync runs at 47 minutes past every sixth hour UTC, the same four runs as 17 past every six hours in India time."
     lesson: "On this platform a CronJob has no timeZone. Write the schedule in UTC, and put the local time it means in a comment next to it."
+
+  - id: L021
+    date: 2026-12-12
+    step: "Phase 30, step 071: retry the first database connection of a new pod"
+    title: "A new pod can start before its network policy lets it through: retry the first connection"
+    tags: [kubernetes, networkpolicy, k3s, postgres, cronjob]
+    symptom: "New pods of the collector sometimes failed at once with \"the database is not reachable\", and the Job's next pod worked seconds later. It happened to the first scheduled run after the deploy and to the first pod of a one-off re-index Job; the second pod of that Job succeeded 15 seconds after the first had failed."
+    cause: "The cluster's network-policy controller programs a new pod's allow rules (here: the hub to its database) a moment after the container has started. A short-lived job connects as its first action, so it can knock before the door is open. The database was up the whole time."
+    fix: "The collector and the migration open their first connection through one helper that tries again after 1, 2, 3, 5 and 8 seconds (about 20 seconds in all) when the connection fails, then gives up with the same error as before. Each failed attempt prints one fixed line with the attempt number, the error's class and the wait, never the connection string. The API needed nothing: it connects per request and its readiness probe already waits."
+    lesson: "In a namespace with default-deny network policies, a Job or CronJob that connects first thing needs a short, bounded retry on its first connection. Job retries hide the problem as a failed pod per run; a retry in the code removes it, and keeping the log lines to fixed text keeps secrets out of them."
+
+  - id: L022
+    date: 2026-12-12
+    step: "Phase 10: the personal space's gateway keys"
+    title: "A shell flag reused to hold text quietly turned `if $flag` false"
+    tags: [bash, shell, scripts, litellm]
+    symptom: "The script that creates the RAG services' gateway keys finished with exit 0 but printed one stray line, \"command not found\", naming the embedding model followed by a note about message logging."
+    cause: "The script keeps its options as true/false words and tests them with `if $flag; then`, which runs the word as a command. Inside the loop that creates keys, the variable behind one option was reused to hold the text listing each key's models. Afterwards `if $flag` ran that text as a command; the command failed, so the condition was simply false. `set -e` does not stop on a failing `if` condition, so nothing else showed it."
+    fix: "The text got a variable of its own and the option's variable holds only true or false. A check showed nothing had been skipped: that option cannot be combined with a run that goes through the key loop, so the block was meant to be skipped on those runs anyway."
+    lesson: "When a script tests flags as `if $flag`, never assign anything but true or false to a flag's variable, and give display text its own name. Read every \"command not found\" line in a script's output as a bug even when it exits 0: under `set -e` an `if` condition that fails is just false."

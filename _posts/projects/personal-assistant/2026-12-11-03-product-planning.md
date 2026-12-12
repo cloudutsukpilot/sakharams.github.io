@@ -30,10 +30,10 @@ in the project's repo. Status is the plan's own on 2026-12-12.
 | Phase | Delivers | Status |
 |---|---|---|
 | 00 | Decisions and the personal record contract | In progress (the data policy is left) |
-| 10 | The shared RAG engine with `ops` and `personal` spaces | In progress: live for `ops`; the `personal` space comes with the hub |
+| 10 | The shared RAG engine with `ops` and `personal` spaces | In progress: live for `ops`; the `personal` space switched on 2026-12-12, waiting for its first records |
 | 15 | RAG explorer and its consumers | Folded into the RAG Platform plan on 2026-12-11 |
 | 20 | Accounts, family workspaces and consent | In progress |
-| 30 | Personal store and collector | In progress: the hub deployed on the `ai` cluster (2026-12-12); the sign-in check, the personal Qdrant, backups and monitoring left |
+| 30 | Personal store and collector | In progress: the hub and its `personal` Qdrant deployed on the `ai` cluster, the embedding path wired end to end (2026-12-12); the sign-in check, a first real record through it, backups and monitoring left |
 | 35 | Every source app serves every family | Not started |
 | 40 | Connectors for the apps | In progress: every export merged, all off until their secrets exist |
 | 45 | Knowledge graph from app data | Done |
@@ -70,7 +70,7 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 10 steps
 {: #phase-10-steps }
 
-*Shared RAG engine with ops and personal spaces* · In progress. Left: The personal space (with the hub deployment), Re-index now and an answer with citations checked live, hybrid retrieval, rerank and the cache (054)
+*Shared RAG engine with ops and personal spaces* · In progress. Left: The personal space's first records and a query from the hub API (switched on 2026-12-12: both services serve `ops` and `personal`, each with its own gateway key limited to the embedding model and message logging off), Re-index now and an answer with citations checked live, hybrid retrieval, rerank and the cache (054)
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
@@ -107,18 +107,19 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 30 steps
 {: #phase-30-steps }
 
-*Personal store and collector* · In progress. Left: Deployment (011: deployed 2026-12-12; the sign-in check end to end and the personal Qdrant left), embeddings into the personal space, backups to the Spark (058), the retention and sync CronJobs, monitoring
+*Personal store and collector* · In progress. Left: the sign-in check end to end (011), a first real record through the embedding sink and a forget that removes its vectors (010), the hub API querying the `personal` space, backups to the Spark (058), monitoring
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 009 | personal-db with row-level security per workspace and visibility | personal-hub | A query as one user never returns another workspace's rows (tested) (+1 more) | Done (2026-12-09) |
-| 010 | The collector with embeddings into the personal space | personal-hub | Running a sync twice changes nothing (+1 more) | In progress |
-| 011 | Deploy the hub on the ai cluster | personal-hub, apps-personal-hub, homelab-gitops, infra-local, platform-as-code | Argo CD shows the apps Synced and Healthy (+1 more) | In progress: deployed 2026-12-12 (the database and the hub Synced and Healthy, every pod admitted by the policies, two first-start fixes); the sign-in check end to end and the personal Qdrant left |
+| 010 | The collector with embeddings into the personal space | personal-hub | Running a sync twice changes nothing (+1 more) | In progress: the embedding sink built and switched on (2026-12-12); a one-off re-index ran clean with nothing to send, since no source has collected records yet; a real record through it and a forget removing its vectors left |
+| 011 | Deploy the hub on the ai cluster | personal-hub, apps-personal-hub, homelab-gitops, infra-local, platform-as-code | Argo CD shows the apps Synced and Healthy (+1 more) | In progress: deployed 2026-12-12 (the database and the hub Synced and Healthy, every pod admitted by the policies, two first-start fixes); the `personal` Qdrant deployed the same day (a 10 GiB volume inside the node, no backup, rebuilt by re-ingest); the sign-in check end to end left |
 | 012 | CI, images and signing for personal-hub | personal-hub, apps-personal-hub, job-hunter-agent, homelab-gitops, platform-wardens | A PR runs lint, tests and the validator (+1 more) | Done (2026-12-11) |
 | 013 | Forget across rows, vectors and graph | personal-hub, homelab-gitops | After a forget no row, point, graph item or token for it remains (+1 more) | In progress |
 | 014 | Sync, ingest and assistant metrics with alerts | personal-hub, homelab-gitops | The dashboard shows each source's last sync (+2 more) | Not started |
 | 055 | A seeded demo family with known answers | personal-hub, expense-tracker, taskboard | `make seed-demo` fills an empty hub with the demo family (+1 more) | Done (2026-12-09) |
 | 058 | Nightly backups of personal-db to the Spark | personal-hub | Last night's dump is on the Spark, and 14 copies are kept (+3 more) | Not started |
+| 071 | Retry the first database connection of a new pod | personal-hub | A first connection refused while the network policy catches up is tried again for about 20 s | Done (2026-12-12, [L021](/posts/projects/personal-assistant/lessons-learned/#lesson-l021)) |
 
 ### Phase 35 steps
 {: #phase-35-steps }
@@ -285,7 +286,7 @@ day one, with only the owner signed in. Built as a thin line first:
 | Slice | Steps | State |
 |---|---|---|
 | One source end to end | 002 contract, 009 store, 055 demo family, 010 collector, 015 first export, 023 and 024 tools and assistant, 026 to 028 sign-in, tunnel and Ask, 031 and 033 masking and the eye | Code merged except the tunnel (027); the hub API and personal-db deployed (2026-12-12), no source connected yet |
-| Text and safety | 004 and 005 minimal RAG, 011 and 012 deploy and CI, 052 hidden-instruction guard, 032 and 034 masked answers and leak check, 025 golden set, 014 metrics | RAG live for `ops`; the hub deployed 2026-12-12 (sign-in check and personal Qdrant left); guard and leak check over the screens not started |
+| Text and safety | 004 and 005 minimal RAG, 011 and 012 deploy and CI, 052 hidden-instruction guard, 032 and 034 masked answers and leak check, 025 golden set, 014 metrics | RAG live for `ops`; the hub and its personal Qdrant deployed 2026-12-12 (sign-in check left); guard and leak check over the screens not started |
 | Widen | 006 and 007 realm and workspaces, 053 tokens in OpenBao, 016 calendars, 013 forget, 057 expense-tracker tenancy | Schema, forget and 057 done; realm live with one user; calendars wait on owner decisions |
 
 I like this shape because the MVP isn't a feature list, it's a vertical path: if one question can go from an app's
