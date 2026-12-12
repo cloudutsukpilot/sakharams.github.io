@@ -39,8 +39,9 @@ are written to make that second sentence testable.
 {: #non-functional-requirements }
 
 - **Latency.** A warm `POST /query` without an answer has a p95 under 1.5 s with the reranker on (ADR 0145's gate).
-  Measured: 0.17 s. A cold reranker must never hold the passages back for long: today it holds them for the
-  10-second rerank timeout, which is a known gap ([lesson L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006)).
+  Measured: 0.17 s. A cold reranker must never hold the passages back for long: after a failure it is
+  skipped for a cooldown, so one query waits the rerank timeout and the next ones answer at once ([lesson L006](/posts/projects/rag-platform/lessons-learned/#lesson-l006)).
+  A cold embedding model still holds a query for about 75 s (task 115).
 - **Quality.** MRR@10 with the reranker at least as good as hybrid alone; any change measured on the golden set.
 - **Privacy.** `personal` text never in a log line, a span, a metric label or a cache entry; local models only.
 - **Isolation.** A `personal` query is refused without a complete scope; a platform token is nobody on the

@@ -91,3 +91,14 @@ lessons:
     cause: "The PC's Nexus credentials weren't accepted at the time. All packages come through Nexus, so nothing could be installed there."
     fix: "The golden-set run ran on the DGX Spark, which could install, against the same live gateway and index; the numbers don't depend on which machine sends the queries."
     lesson: "A proxy-only package policy makes credentials part of every machine's setup: keep a quick check (a dry install) for each machine, and record where a measurement ran so it can be repeated."
+
+  - id: L009
+    date: 2026-12-12
+    step: "Phase 3, step 2: the cold fallback's live check"
+    title: "A fix merged in a repository that deliberately doesn't deploy isn't live: check what the running image was built from before a live check"
+    tags: [deploy, gitops, reranker, cold-start, testing]
+    symptom: "The first live check of the cold-reranker fallback, with the reranker scaled to zero, gave queries of 73 s and 10 s and no `fallback` field in the response, as if the fix had never been written."
+    cause: "It hadn't reached the cluster. The fix was merged in the project's new repository, whose workflow on purpose builds and promotes nothing until the apps move there, so rag-api still ran an image built before the fix. The check tested the old code."
+    fix: "Built the image by hand from the fixed main branch, pinned it in the GitOps repository until the move, and checked again with the reranker at zero: the first query answered with `fallback: fused` after the rerank timed out, the second answered in 0.06 s with `fallback: fused` while the reranker was skipped, and `rag_api_retrieval_total{fallback=\"fused\"}` counted both. The first query still took 76.8 s, but most of that was the embedding model's own cold start (it had scaled to zero too, see L003), which the rerank fallback can't cover; keeping the query embedding warm or falling back to BM25 alone is its own task now."
+    lesson: "Before a live check, find the running image and trace it to a commit that contains the change; \"merged\" says nothing when promotion is off. And when a check meets two scale-to-zero models, read each model's start time, so the wait is blamed on the right one."
+    adrs: ["0051", "0145"]

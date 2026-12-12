@@ -74,7 +74,7 @@ portal chat (task 102) lives inside Backstage and uses its design system.
 - **Ask, then inspect.** A question gives an answer; a toggle shows how it was found (the debug output).
 - **Citations are links.** Every `[n]` opens the post at its section.
 - **Fallbacks are visible.** If the reranker was cold, the response says `hybrid` instead of `hybrid_rerank`. It
-  also names the fallback, `fallback: fused` (task 094; live with the app move).
+  also names the fallback, `fallback: fused` (task 094; checked live on 2026-12-12).
 - **Re-index is an explicit action** with its own role, never a side effect of a query.
 
 ## Responsive behavior
@@ -115,7 +115,7 @@ The answer prompt asks the model to cite only the passages given and to say when
 - [x] Response shape puts the answer first and the evidence next
 - [x] Error codes are specific and leak no input
 - [x] The query flow is drawn, cache hit included
-- [ ] Response names the fallback when the reranker was cold
+- [x] Response names the fallback when the reranker was cold
 - [ ] Console wireframe after ADR 0146
 - [ ] Console UI stack chosen
 - [ ] A usability check of the console with someone other than the owner

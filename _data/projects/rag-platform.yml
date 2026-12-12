@@ -71,8 +71,12 @@ brief: >-
   before changing anything (--check, --rotate, --models), and the admin token had expired; the smoke test looked
   hung while the embedding model started from zero (about a minute); bge-reranker-v2-m3 not served because
   XLM-RoBERTa runs on the BERT code path that crashed bge-small in the pinned vLLM build (ADR 0010), Qwen3-Reranker
-  runs on the embedding model's path with the same MRR; a cold reranker makes a query wait the full 10 s timeout
-  and the response then says fallback null although the log records the fallback (open, task 094); sparse IDF is
+  runs on the embedding model's path with the same MRR; a cold reranker made a query wait the full 10 s timeout
+  and the response then said fallback null although the log recorded the fallback (fixed by a cooldown and the
+  fallback in the response, checked live 2026-12-12: 76.8 s then 0.06 s, both fallback fused and counted);
+  the first live check of that fix tested the old image because the new repository's workflow promotes nothing,
+  so check what the running image was built from first; a query after the embedding model scaled to zero waits
+  about 75 s (task 115); sparse IDF is
   left to Qdrant so adding a post doesn't make every other point stale, and the personal space gets no sparse
   vectors because Qdrant counts IDF over the whole collection; ARC image builds lost their runner twice
   (image-gen, rag-api), no failed step, a rerun passed; Nexus refused the homelab PC's uv downloads (401), so the
