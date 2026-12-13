@@ -269,3 +269,13 @@ lessons:
     cause: "The extraction stage added new relations (works at, family, teaches, treated by), but the prompt and the graph tool's description still listed only the relations from app records. The model can pick only from the names it is shown, so it took the nearest one it knew. On a step that returned several people it also went on from the first one only."
     fix: "Six new tuning questions, kept apart from the held-out set, showed both causes in their transcripts. The tool description and the prompt now name every relation with the words a question uses for it, and a rule says to take the next step for each candidate and cite only the ones that answer. The tuning set went from 9 to 16 of 18, and the held-out text questions, asked once, from 2 to 5 of 5."
     lesson: "When a pipeline adds new kinds of data, update what the model is told about them in the same change. A tool's schema can accept a value that its description never mentions. Find the cause on a separate tuning set with transcripts, and ask the held-out set only once at the end."
+
+  - id: L027
+    date: 2026-12-13
+    step: "Phase 85, step 072: tuned multi-hop questions"
+    title: "A new data source made the expected answers wrong, not the assistant"
+    tags: [llm, evals, knowledge-graph, golden-set]
+    symptom: "After the links read from notes joined the evaluation's graph, four multi-hop questions that used to pass failed on every run, and a tuning round on other questions did not move them."
+    cause: "Three things, none in the model. The expected answers were still computed from the apps' records alone, while a note now said the asker had met another person from the company. The path tool connected two things through the asker, and any two things in someone's records are connected through that person. And a test stand-in for the resolver split place names at their commas, so every place in one city became one place."
+    fix: "Read the transcripts before changing the prompt. The path tool no longer walks through the asker unless the asker is one end. The expected answers read the notes' hand-written truth the same way they read the records, and one counting question now names the kinds of record it counts. The stand-in compares a place's whole name. The four questions went from 0 to 12 of 12, and the tuned set from 58 to 60 of 63."
+    lesson: "When a new source joins the data an evaluation runs on, recompute the expected answers over it in the same change, and check every truth that the new source can contradict. A question that fails every time is more often a stale truth or a tool's semantics than the model."

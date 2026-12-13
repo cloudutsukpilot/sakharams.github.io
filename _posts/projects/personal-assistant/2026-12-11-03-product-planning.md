@@ -227,6 +227,7 @@ A step is `Done (date)` only when its check is verified.
 | 036 | Entity and link extraction from text | personal-hub | Each extracted edge cites its source record | Done (2026-12-13) |
 | 037 | Automatic entity resolution with corrections | personal-hub | A wrong merge can be split and stays split (+1 more) | Done (2026-12-13) |
 | 038 | Extraction precision and multi-hop questions | personal-hub | Precision is at least 0.9 on the sample (+1 more) | Done (2026-12-13): precision 0.94 on the held-out notes; held-out text multi-hop 5 of 5 |
+| 072 | Tuned multi-hop questions broken by the text links | personal-hub | The four failing questions pass again (+3 more) | Done (2026-12-13): the four 12 of 12; tuned set 60 of 63 |
 
 ### Phase 90 steps
 {: #phase-90-steps }
