@@ -58,8 +58,10 @@ p50 and p95 of each stage of an `ops` query (cache lookups, embedding, Qdrant, r
 now times on every query, not only when tracing is on; the nightly eval: when it last ran, recall@5, MRR@10 and
 faithfulness per mode beside the committed baseline (dashed), a per-tag table and the run's facts (index version,
 judge model); and each source's age since its last successful index run. The console's Evaluation view shows the
-same latest run with the question numbers it missed, and its live-traffic view (task 108) will be the operator's
-version of the rest.
+same latest run with the question numbers it missed. The console's Live view is the operator's version of the
+rest, for the last few minutes. Every 5 s it reads rag-api's and rag-ingest's own metrics inside the cluster, not
+Mimir, because a scrape and a remote query would trail a question by half a minute. It keeps 15 minutes in memory
+and lets only `ops` series through.
 
 The nightly eval is a CronJob in the `ai` cluster at 21:30 UTC, between two index runs. It asks the 52 golden
 questions in every retrieval mode, past the answer cache, with its own service identity; then asks each once more
