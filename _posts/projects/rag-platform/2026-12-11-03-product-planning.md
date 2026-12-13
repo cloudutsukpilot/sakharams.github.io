@@ -39,7 +39,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 6. Own project and moves | Three repositories; code, plan, workloads and secrets moved | none | In progress |
 | 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | In progress |
 | 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | Done (2026-12-13) |
-| 9. Consumers | `mcp-rag` for the wardens agents, the portal chat, Hermes, wardens RCAs as a source; Keycloak in front of the Qdrant dashboard | 5 | Not started |
+| 9. Consumers | `mcp-rag` for the wardens agents, the portal chat, Hermes, wardens RCAs as a source; Keycloak in front of the Qdrant dashboard | 5 | In progress (steps 3 and 4 done 2026-12-13) |
 
 ### Phase 0 steps
 {: #phase-0-steps }
@@ -133,8 +133,8 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 |---|---|---|---|---|
 | 1 | `mcp-rag`: the wardens agents' read tool over `ops`, behind `mcp-guard` (task 101) | platform-wardens, wardens-deploy | An agent eval case cites a runbook through it | Not started |
 | 2 | The portal chat answers from `rag-api` with citations (task 102) | self-service-portal | A portal question shows an answer with links | Not started |
-| 3 | Hermes answers platform questions from `rag-api` (task 109): a caller of its own with the query role only, the `ops` space only, numbered source links, and "I don't know" when the docs have nothing | infra-local, homelab-gitops | A WhatsApp question gets a cited answer | In progress (caller and skill merged 2026-12-13; deploys once the caller's secret is in place) |
-| 4 | Keycloak sign-in in front of the Qdrant dashboard, admins only, the proxy adds the API key (task 110) | infra-local, homelab-gitops | Nobody handles the Qdrant key to open the dashboard | In progress (realm client and gate merged 2026-12-12; the proxy deploys once they are applied) |
+| 3 | Hermes answers platform questions from `rag-api` (task 109): a caller of its own with the query role only, the `ops` space only, numbered source links, and "I don't know" when the docs have nothing | infra-local, homelab-gitops | A WhatsApp question gets a cited answer | Done (2026-12-13): on my phone, questions starting with `ops:` came back with an answer and numbered blog source links, and an off-topic question got "I don't know" instead of a guess |
+| 4 | Keycloak sign-in in front of the Qdrant dashboard, admins only, the proxy adds the API key (task 110) | infra-local, homelab-gitops | Nobody handles the Qdrant key to open the dashboard | Done (2026-12-13): I signed in over Tailscale through Keycloak and the collections opened without anyone pasting the key; requests without a sign-in are sent to Keycloak, and services keep calling the API with their own key |
 | 5 | Wardens RCAs as an `ops` source (task 103) | rag-platform | An RCA is found by a question about its incident | Not started |
 
 Later, each on its trigger (backlog): a Docling parse job when the first PDF or Office source appears (task 104),
