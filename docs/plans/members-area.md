@@ -1,6 +1,8 @@
 # Plan: a members site for cloudutsuk.com, hosted on the homelab
 
-**Status:** Approved by the owner 2026-12-12 with the recommended answers to D1–D4; implementation in progress.
+**Status:** Approved by the owner 2026-12-12 with the recommended answers to D1–D4. Live since 2026-12-13: the site is
+served at `members.cloudutsuk.com` behind Keycloak and the public blog links to it. Left: the owner's signed-in checks
+(step 7).
 
 ## Goal
 
@@ -55,7 +57,7 @@ reader ──HTTPS──> Cloudflare (members.cloudutsuk.com, Access: bypass, WA
         ──tunnel──> platform Traefik 172.30.0.2:443 (Let's Encrypt cert)
         ──> Pod blog-members (namespace blog-members)
               ├─ auth: oauth2-proxy :4180 ── OIDC ──> Keycloak (auth.cloudutsuk.com, realm homelab, client blog-members)
-              └─ web:  nginx-unprivileged :8080, the built site, read-only
+              └─ web:  nginx :8080 (built from Alpine), the built site, read-only
 ```
 
 Two gates, both in Keycloak's groups: oauth2-proxy admits only `allowedGroups`, and Keycloak's client gate refuses
@@ -109,7 +111,7 @@ Check: the PR build passes every gate; on `main` the image is in Zot as `platfor
   `https://members.platform.home.cloudutsuk.com/oauth2/callback`.
 - New `host/blog-members/configure.sh` (pattern: `host/portfolio-map/configure.sh`): copies the client secret to
   `kv/platform/blog-members` (`client_secret`) and generates `cookie_secret` once.
-- Run on the homelab PC: `configure-realm.sh`, then `host/blog-members/configure.sh`. No sudo. Check: the client
+- Run on the DGX Spark (or the homelab PC): `configure-realm.sh`, then `host/blog-members/configure.sh`. No sudo. Check: the client
   exists, and the gate refuses a user outside the groups.
 
 ### Step 5: the app (`apps-blog-members` or homelab-gitops, D1)
@@ -152,6 +154,7 @@ memory limit). Check after the merge: Argo CD synced and healthy; on the interna
 ### Step 8: the link and the docs
 
 - This repo: a "Members" link in the sidebar (`_data/contact.yml` or the tabs) to `https://members.cloudutsuk.com`.
+  Done as a lock icon among the sidebar's contact icons (`_data/contact.yml`), opening the members site in a new tab.
 - Homarr tile for the members site (`infra-local/host/homarr/add-tile.py`).
 - Docs: workspace `CLAUDE.md` inventory (repo → deploy target), the platform playbook and lessons, the app README,
   ADR status, epic phase closed.
@@ -159,7 +162,8 @@ memory limit). Check after the merge: Argo CD synced and healthy; on the interna
 ## Adding a member
 
 1. They sign in once at `https://members.cloudutsuk.com` (they're refused; it creates their Keycloak user).
-2. On the homelab PC: `host/keycloak/configure-realm.sh --grant blog-viewer <their email>`.
+2. On the Spark or the homelab PC (it only needs `~/.config/homelab/openbao-admin-token`):
+   `host/keycloak/configure-realm.sh --grant blog-viewer <their email>`.
 3. They sign in again. Removing: `--revoke blog-viewer <their email>`.
 
 ## Risks
@@ -170,20 +174,23 @@ memory limit). Check after the merge: Argo CD synced and healthy; on the interna
 - Signed-out traffic reaches the cluster before it's turned away; the existing Cloudflare rate-limit rule applies.
 - A members page written in this public repo by mistake is public. Members content is written only in `blog-members`.
 - The members site follows the public repo's layouts at a pinned commit; Renovate or a periodic bump keeps it current.
+- Found 2026-12-13: Cloudflare's managed robots.txt prepends its own block (`User-agent: *`, `Allow: /`) ahead of the
+  site's `Disallow: /` on `members.cloudutsuk.com`. Every page still carries `noindex`, and nothing is readable without
+  signing in, so nothing can be indexed.
 
 ## Progress
 
 | # | Step | Status | PRs | Left |
 |---|---|---|---|---|
 | 0 | This plan | Done | #195 | |
-| 1 | Roadmap, ADR, epic phase | Planned | | |
-| 2 | Repos (infra-github) | Planned | | |
-| 3 | Members site, image, `build-image.yaml` `submodules` input | Planned | | |
-| 4 | Keycloak client and groups, OpenBao secret | Planned | | Runs on the homelab PC |
-| 5 | Argo CD app on `platform` | Planned | | |
-| 6 | Tunnel route, Access `bypass` app | Planned | | Live change |
-| 7 | Checks | Planned | | |
-| 8 | Link, Homarr tile, docs | Planned | | |
+| 1 | Roadmap, ADR, epic phase | Done (2026-12-13) | blog #204, homelab-gitops #714, #720 | |
+| 2 | Repos (infra-github) | Done (2026-12-13) | infra-github #48 | |
+| 3 | Members site, image, `build-image.yaml` `submodules` input | Done (2026-12-13) | blog-members #1, homelab-gitops #712 | |
+| 4 | Keycloak client and groups, OpenBao secret | Done (2026-12-13) | infra-local #299 | Both scripts run from the DGX Spark (they run from the homelab PC too) |
+| 5 | Argo CD app on `platform` | Done (2026-12-13) | infra-local #300, apps-blog-members #1 | Projects stack applied from the Spark; both apps Synced and Healthy, certificates issued |
+| 6 | Tunnel route, Access `bypass` app | Done (2026-12-13) | infra-local #299 | `run.sh tunnel` and `access.sh` run 2026-12-13 |
+| 7 | Checks | In progress (2026-12-13) | | Passed: signed out, both names answer 302 to `auth.cloudutsuk.com` (the public name goes straight to Keycloak, client `blog-members`, no Cloudflare sign-in); ports 8080 and 4180 refused from another namespace; `robots.txt` `Disallow` and `noindex`. Left (owner): signed in as a `blog-viewer` or `platform-admins` user gets the site; a user in no blog group is refused; Zero Trust seats unchanged after a member signs in |
+| 8 | Link, Homarr tile, docs | In progress (2026-12-13) | this PR | Homarr tile added in "platform · Apps" 2026-12-13; this PR adds the sidebar link, the progress and a lesson |
 
 ### Waiting on the owner
 

@@ -1183,3 +1183,13 @@ lessons:
     cause: "A Kubernetes service name works only inside its own cluster. Those steps were written when the runners sat next to the services, and because they were built to never fail a build, nothing went red when that stopped being true."
     fix: "The Argo CD webhook and the SBOM upload now go through the services' existing ingresses, checked from a runner pod in ci before the change. The dashboard lookup has no ingress yet and waits on a decision. The scale sets moved one at a time in two pull requests each (remove the old one, then add the new one), because a scale set keeps one GitHub registration by name and the controller deletes it with the old set."
     lesson: "Before moving CI runners, search the workflows and shared actions for in-cluster service names (svc.cluster.local) and list each one with how it fails. Steps that only warn fail without anyone seeing it, so checking that every job is green doesn't prove the move worked."
+
+  - id: L111
+    date: 2026-12-13
+    step: "Phase 3, step 35"
+    title: "The unprivileged nginx image lagged Alpine's nginx and failed the image gate"
+    tags: [nginx, trivy, image-gate, supply-chain]
+    symptom: "The members site's image, served by the official unprivileged nginx image, failed the image gate on fixable HIGH findings in nginx and its libraries."
+    cause: "The unprivileged image is rebuilt on its own schedule, so it can run days behind the fixed nginx package that Alpine already ships."
+    fix: "The image's web stage now starts from a digest-pinned Alpine and installs Alpine's current nginx package, still running as a non-root user on port 8080 with a read-only root."
+    lesson: "When a wrapper image lags the fix its base distribution already has, build from the distribution's package instead of waiting or asking for a gate exception."
