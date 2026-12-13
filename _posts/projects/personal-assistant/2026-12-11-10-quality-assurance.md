@@ -214,6 +214,19 @@ company of a friend's son, and so on). The graph tools reach all five link by li
 The assistant, asked once with masking off, answered all five from the records and passed 2 of 5: the other three
 also cited records beside the notes, such as a payment to the same academy.
 
+Then a tuning round on six new text multi-hop questions written for it, kept apart from the held-out five. Their
+transcripts showed that nothing told the model the relations read from text exist: asked who works at a company, it
+followed the email-domain link and cited meetings. And from a step that returned several people it went on from one
+only. The tool's description and the prompt now name each text relation with the words that point to it. A new
+rule says to take the next step for every candidate and cite only the ones that answer.
+
+| Run (each tuning question three times; held-out asked once) | Before | After |
+|---|---|---|
+| Tuning text multi-hop, 18 answers | 9 / 18 | 16 / 18 |
+| Held-out text multi-hop, strict citations | 2 / 5 | 5 / 5 |
+| Held-out multi-hop through app records (ten) | | 6 / 10 |
+| Tuned set, all 63 once | | 55 / 63 (the hop questions that fail also fail on the code before) |
+
 What's still open in the numbers: with masking on, a hidden value that the question asked for is sometimes left out
 of the answer (8 of 57 read poorly), and with masking off two of the nine held-out multi-hop answers still cite a
 record outside their supporting records. Next: a judge for text answers, scores exported as metrics, and the golden
