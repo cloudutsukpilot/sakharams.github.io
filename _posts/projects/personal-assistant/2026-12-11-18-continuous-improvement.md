@@ -34,9 +34,10 @@ question type has no tool.
 {: #user-feedback }
 
 The feedback channel built into the design is the entity page's *Wrong link* and *Split*: a person correcting the
-graph, recorded as a row that the tools read and that can be undone. They wait for a corrections table with its own
-leak tests. Until then feedback is the family telling me, and each real complaint becomes a golden question so it's
-measured from then on.
+graph, recorded as a row that the tools read. Both are built (2026-12-13): a wrong link is a mark of one person's
+that hides the link for them, removes the links their own notes gave and keeps the nightly extraction from making them
+again, with tests that one person's mark never hides another person's links. Other feedback is the family telling
+me, and each real complaint becomes a golden question so it's measured from then on.
 
 > **TODO:** Should answers get a thumbs up or down? It's cheap to add, but a rating stored next to a question is
 > personal data too, and the question text must not be kept.
@@ -113,7 +114,7 @@ The source apps keep working on their own; the hub never owned their data.
 - [x] Lessons are logged as they happen
 - [x] Decisions changed by evidence become ADRs
 - [ ] Usage signals (counts only) after the deployment
-- [ ] *Wrong link* and *Split* as the feedback channel
+- [x] *Wrong link* and *Split* as the feedback channel (built; the phone check is left)
 - [ ] A monthly reliability review once deployed
 - [ ] A decommissioning runbook
 

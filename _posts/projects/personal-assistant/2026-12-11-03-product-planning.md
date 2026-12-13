@@ -220,7 +220,7 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 85 steps
 {: #phase-85-steps }
 
-*Knowledge graph from text* · Done. Left: a wrong-link button and a Split button on the entity page; the extraction still misses some links (recall 0.82), and a graph link does not say which note names which company
+*Knowledge graph from text* · In progress. Left: the phone check of Wrong link and Split on the entity page (step 073); the extraction still misses some links (recall 0.82), and a graph link does not say which note names which company
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
@@ -228,6 +228,7 @@ A step is `Done (date)` only when its check is verified.
 | 037 | Automatic entity resolution with corrections | personal-hub | A wrong merge can be split and stays split (+1 more) | Done (2026-12-13) |
 | 038 | Extraction precision and multi-hop questions | personal-hub | Precision is at least 0.9 on the sample (+1 more) | Done (2026-12-13): precision 0.94 on the held-out notes; held-out text multi-hop 5 of 5 |
 | 072 | Tuned multi-hop questions broken by the text links | personal-hub | The four failing questions pass again (+3 more) | Done (2026-12-13): the four 12 of 12; tuned set 60 of 63 |
+| 073 | Wrong link on a link, Split and Wrong link on the entity page | personal-hub, flashy | One member's Wrong link never hides another member's links (+4 more) | In progress (2026-12-13): built and tested; deploy and the phone check left |
 
 ### Phase 90 steps
 {: #phase-90-steps }

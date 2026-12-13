@@ -279,3 +279,13 @@ lessons:
     cause: "Three things, none in the model. The expected answers were still computed from the apps' records alone, while a note now said the asker had met another person from the company. The path tool connected two things through the asker, and any two things in someone's records are connected through that person. And a test stand-in for the resolver split place names at their commas, so every place in one city became one place."
     fix: "Read the transcripts before changing the prompt. The path tool no longer walks through the asker unless the asker is one end. The expected answers read the notes' hand-written truth the same way they read the records, and one counting question now names the kinds of record it counts. The stand-in compares a place's whole name. The four questions went from 0 to 12 of 12, and the tuned set from 58 to 60 of 63."
     lesson: "When a new source joins the data an evaluation runs on, recompute the expected answers over it in the same change, and check every truth that the new source can contradict. A question that fails every time is more often a stale truth or a tool's semantics than the model."
+
+  - id: L028
+    date: 2026-12-13
+    step: "Phase 85, step 073: Wrong link and Split on the entity page"
+    title: "A row-level security policy that hides a row also stops it from being deleted"
+    tags: [postgres, rls, knowledge-graph, testing]
+    symptom: "The first design of a wrong link hid every marked link from the person who marked it, then deleted the marked links of their own notes. In that order the delete found nothing to delete."
+    cause: "A DELETE with a WHERE clause sees only the rows that the table's SELECT policies let it read. Once the mark existed, the new restrictive policy hid the person's own link from their DELETE too, so the delete removed nothing."
+    fix: "The restrictive policy hides only other people's links that the person marked. The person's own marked links are deleted under a DELETE policy that requires the mark, in the same transaction and under the graph builder's lock. The builder never writes a link that its record's owner marked, so a new extraction or a rebuild does not bring it back. Database tests run the mark as four readers (the person who marked, another adult, a viewer and a child) and run it again after a re-extraction and after a rebuild."
+    lesson: "When a policy hides rows, also think about the deletes and updates that have to find them. Test a correction as everyone who can read the row, not only as the person who made it, so that one person's correction cannot quietly hide another person's data."
