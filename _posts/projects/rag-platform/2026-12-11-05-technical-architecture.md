@@ -58,7 +58,7 @@ The one framework question was whether Haystack would replace the custom engine.
 2026-12-13, against a rule written before measuring: at least as good on quality and latency, every two-space and
 privacy check kept, and about a third less code to own. Haystack matched the quality and the latency, but full
 parity would own only 9% less code, and every personal-space rule would still be ours, two of them against
-Haystack's defaults. ADR 0149 proposes keeping the custom engine; the numbers are in
+Haystack's defaults. ADR 0149 keeps the custom engine (accepted 2026-12-13); the numbers are in
 [Quality Assurance](/posts/projects/rag-platform/10-quality-assurance/#metrics-before-and-after).
 
 ## API and integration architecture
@@ -203,10 +203,10 @@ this project:
 | [0143](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0143) | One RAG engine for the platform, with an ops space and a personal space | Accepted |
 | [0144](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0144) | First version: state in the index, tokens per realm, a server-built personal filter (amended: hybrid, rerank client, `ops` cache) | Accepted |
 | [0145](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0145) | A reranker on the gpu cluster, an `ops` debug output and an operator console | Proposed |
-| [0149](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0149) | Keep the custom engine after measuring Haystack against it (planned as 0146) | Proposed |
+| [0149](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0149) | Keep the custom engine after measuring Haystack against it (planned as 0146) | Accepted |
 
-ADR 0145 stays proposed until ADR 0149 settles the engine, although its reranker part is live: the reranker passed
-the gate the ADR set for it.
+ADR 0149 settled the engine on 2026-12-13, so ADR 0145 can now be accepted; it stays proposed until I accept it,
+although its reranker part is live: the reranker passed the gate the ADR set for it.
 
 ## Checklist
 {: #checklist }
@@ -216,7 +216,7 @@ the gate the ADR set for it.
 - [x] Degraded mode for each dependency written down
 - [x] ADRs linked from one table
 - [ ] Load target and a load test
-- [ ] ADR 0149 written and accepted (written 2026-12-13, proposed)
+- [x] ADR 0149 written and accepted (2026-12-13: keep the custom engine)
 - [ ] ADR 0145 accepted with the measured numbers
 - [ ] The `personal` space's second Qdrant placed and sized
 

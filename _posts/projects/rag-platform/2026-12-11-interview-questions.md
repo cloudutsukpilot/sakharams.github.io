@@ -143,7 +143,8 @@ mine, each recorded in the platform's ADR log:
 | Qwen3-Reranker-0.6B over bge-reranker-v2-m3 | Same score; bge's code path crashes in the pinned vLLM build |
 
 The one I deliberately didn't make alone is the engine itself: I wrote down the rule for switching to Haystack
-before measuring it, so the comparison can't be bent toward the code I already wrote.
+before measuring it, so the comparison can't be bent toward the code I already wrote. Measured on 2026-12-13, it
+kept the custom engine (ADR 0149).
 
 Deeper: [ADRs](/posts/projects/rag-platform/05-technical-architecture/#architectural-decision-records), [governance](/posts/projects/rag-platform/17-governance-and-compliance/#decision-making-and-approval-authorities).
 
@@ -246,7 +247,8 @@ good. Then draw it.
 The "frontend" is the response contract; I'd sketch it early because three clients render it.
 
 The trade-off I'd call out: building it myself rather than with a framework. Fewer moving parts and isolation in
-my code, against owning more code, which is exactly what the planned Haystack comparison will test.
+my code, against owning more code, which is exactly what the Haystack comparison tested: full parity would have owned only
+9% less code, so I kept mine (ADR 0149).
 
 Deeper: [architecture](/posts/projects/rag-platform/05-technical-architecture/#system-context-and-component-architecture).
 
@@ -406,7 +408,7 @@ Three big alternatives were on the table, and the ADRs record why they lost.
 |---|---|
 | A separate personal RAG stack | Strongest separation, but two pipelines and every improvement done twice |
 | RAG inside the agent framework | Makes the agents own a store the portal needs, and puts personal data next to agents that act without a person |
-| A RAG framework or all-in-one platform | Judged not worth it in the review; to be measured against Haystack before deciding for good |
+| A RAG framework or all-in-one platform | Judged not worth it in the review; measured against Haystack on 2026-12-13 and not adopted (ADR 0149) |
 
 Smaller ones: ingestion state in a database table (rejected: can disagree with a wiped index), "Re-index now" as a
 Kubernetes Job (rejected: the portal would need rights on another cluster's API), workspaces as token claims
@@ -568,9 +570,10 @@ Qwen3-Reranker-0.6B both 0.982 MRR@10, a CPU MiniLM 0.938. The tie was broken by
 bge runs on a vLLM code path that crashes in our pinned build, Qwen3 runs on the path our embedding server already
 uses. Then a gate after deploy: MRR@10 at least hybrid's, warm p95 under 1.5 s.
 
-For the engine itself the same method is planned at a bigger scale: Haystack against the custom engine, nine
+For the engine itself the same method ran at a bigger scale on 2026-12-13: Haystack against the custom engine, nine
 criteria, and a switching rule agreed in advance (at least as good, every isolation check kept, about a third less
-code). Plus one non-negotiable: the personal push API, filter and two-Qdrant split must survive.
+code). Plus one non-negotiable: the personal push API, filter and two-Qdrant split must survive. The custom engine
+was kept.
 
 Deeper: [metrics](/posts/projects/rag-platform/10-quality-assurance/#metrics-before-and-after), [architecture review](/posts/projects/rag-platform/18-continuous-improvement/#architecture-reviews).
 
@@ -589,7 +592,7 @@ uv tree --package rag-api | wc -l
 uv run --package rag-api pytest -q services/rag-api -k "cache or tracing"
 ```
 
-Gap: owning these pieces means owning their bugs; that's the cost the Haystack comparison will put a number on.
+Gap: owning these pieces means owning their bugs; that's the cost the Haystack comparison put a number on (about 550 lines a framework would carry).
 
 </div>
 
@@ -684,7 +687,7 @@ result["answer"] = {
 For the console I'd keep components thin: a `PassageList` keyed by point id, a `StageTable` per stage, and the
 question as URL state so a debug view can be shared.
 
-Gap: nothing is built, so this is a plan; the debug shape may change if Haystack wins.
+Gap: nothing is built, so this is a plan; the engine is settled (ADR 0149), so the debug shape is the custom engine's.
 
 </div>
 
@@ -2987,11 +2990,11 @@ Deeper: [roadmap](/posts/projects/rag-platform/03-product-planning/#product-road
 As MADR files in the platform's ADR log, published on this blog in the
 [Cloudutsuk Platform ADR post](/posts/projects/cloudutsuk-platform/architecture-decision-records/), so there's one copy
 of each decision. The engine's are 0143 (one engine, two spaces), 0144 (first version, amended for hybrid and the
-cache), 0145 (reranker, debug output, console; proposed), with 0010 and 0011 underneath, and 0149 (custom or
-Haystack) to come.
+cache), 0145 (reranker, debug output, console; proposed), with 0010 and 0011 underneath, and 0149 (keep the
+custom engine after measuring Haystack; accepted 2026-12-13).
 
 Governance rules I follow: an ADR before a change of direction; amendments in the ADR itself with a date; an ADR stays
-proposed until its gate is measured (0145 waits for 0149); and a rule for a decision written before the measurement,
+proposed until its gate is measured (0145 waited for 0149, accepted 2026-12-13); and a rule for a decision written before the measurement,
 so the data decides, not the author.
 
 Deeper: [ADRs](/posts/projects/rag-platform/05-technical-architecture/#architectural-decision-records).
@@ -3191,10 +3194,11 @@ happen.
 
 <div class="iq-role" data-role="architect" markdown="1">
 
-Next is a decision, then the features that wait on it.
+The decision is made; next are the features that waited on it.
 
-1. **Engine choice (Phase 5):** Haystack rebuilt on the same Qdrant, models and golden set, scored on nine criteria,
-   one engine kept in ADR 0149. Whatever wins keeps the personal push API, the tenant filter and the two-Qdrant split.
+1. **Engine choice (Phase 5, done 2026-12-13):** Haystack rebuilt on the same Qdrant, models and golden set, scored
+   on nine criteria; the custom engine kept in ADR 0149, with the personal push API, the tenant filter and the
+   two-Qdrant split unchanged.
 2. **Console (Phase 7):** follow one query through every stage, re-index from a UI, live traffic.
 3. **Evals and alerts (Phase 8):** nightly golden set and faithfulness to Mimir, alerts on a drop.
 4. **Consumers (Phase 9):** `mcp-rag` for the wardens agents, the portal chat, Hermes, RCAs as a source.

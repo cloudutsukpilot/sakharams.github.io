@@ -150,4 +150,5 @@ adrs:
   - {id: "0146", title: "CI runners in a ci cluster of their own on the homelab PC", status: accepted, date: 2026-12-11, anchor: adr-0146, repos: [homelab-gitops, infra-local]}
   - {id: "0147", title: "Members-only blog pages are a homelab site behind Keycloak via oauth2-proxy", status: accepted, date: 2026-12-12, anchor: adr-0147, repos: [homelab-gitops, sakharams.github.io, blog-members, apps-blog-members, infra-local, infra-github]}
   - {id: "0148", title: "Wardens agent workers scale to zero with KEDA's Temporal scaler; Agent Substrate stays for untrusted-code agents", status: accepted, date: 2026-12-13, anchor: adr-0148, repos: [homelab-gitops, platform-wardens, wardens-deploy]}
-  - {id: "0149", title: "RAG engine: keep the custom engine after measuring Haystack against it", status: proposed, date: 2026-12-13, anchor: adr-0149, repos: [homelab-gitops, rag-platform]}
+  - {id: "0149", title: "RAG engine: keep the custom engine after measuring Haystack against it", status: accepted, date: 2026-12-13, anchor: adr-0149, repos: [homelab-gitops, rag-platform]}
+  - {id: "0150", title: "Spark work queue: a request queue in each vLLM model, then arbiter limits on loaded models and heat", status: accepted, date: 2026-12-13, anchor: adr-0150, repos: [homelab-gitops, homelab-services, infra-local]}

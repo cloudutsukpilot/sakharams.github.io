@@ -241,9 +241,9 @@ Quality and latency come out level: the reranker hides the small differences of 
 reranker's GPU was shared during the run, and one pass of the judge moves a few points (the custom engine's two
 nightly runs gave 0.950 and 0.969). What decides it is the rest: about a tenth less code instead of a third, and
 every personal-space rule left to my code anyway, two of them against the framework's defaults (a runtime filter
-replaces the tenant filter; the pipeline span carries the question). ADR 0149 proposes keeping the custom engine.
+replaces the tenant filter; the pipeline span carries the question). ADR 0149 keeps the custom engine (accepted 2026-12-13).
 Haystack's `hybrid` put more posts first, with its own chunker and a stemming BM25: that's worth a measured try
-inside the custom engine, not a reason to switch.
+inside the custom engine, not a reason to switch, so each is now a backlog measurement on a scratch collection.
 
 The nightly job adds to this from now on; I'll add a row here when a number moves, not every night.
 

@@ -71,7 +71,7 @@ What to review, and how small it is today:
 | vLLM, LiteLLM, FastAPI, qdrant-client, httpx | Apache 2.0 or MIT |
 | Qwen3 embedding and reranker models | Apache 2.0 |
 | The chat model | See the model card |
-| Haystack (candidate) | Apache 2.0 |
+| Haystack (measured, not adopted: ADR 0149) | Apache 2.0 |
 
 > **TODO:** Confirm the chat model's license from its model card and record it here.
 {: .prompt-warning }
@@ -94,8 +94,8 @@ masked) set by the hub. The engine never decides who may read a personal record;
 
 No paid vendors and no cloud APIs. Third parties are open-source projects and model publishers; the risk is their
 release cadence, not their contracts. Packages arrive only through the Nexus proxy, images only from pinned digests.
-Haystack, if chosen, would be the biggest new third party; its telemetry must be off and its egress denied during
-the comparison so a call home shows up as a failure.
+Haystack would have been the biggest new third party; its telemetry was off and its egress denied during the
+comparison so a call home would show up as a failure. It was not adopted (ADR 0149, 2026-12-13).
 
 ## Policy enforcement
 {: #policy-enforcement }
