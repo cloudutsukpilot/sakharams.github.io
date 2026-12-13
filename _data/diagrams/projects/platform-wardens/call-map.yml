@@ -1,4 +1,4 @@
-# Ported from platform-wardens diagrams/wardens-call-map/diagram.yml (2026-11-25); icons mapped to the blog's logos
+# Ported from platform-wardens diagrams/wardens-call-map/diagram.yml (2026-11-25; network agents 2026-12-13); icons mapped to the blog's logos
 # and the how-doc references dropped. Edit the source in platform-wardens and port again, so the two stay the same.
 # Call map: which Python function in an agent calls which function in the wardens framework, and which checks,
 # guardrails and LLM practices run on the way. Traced on platform-wardens main (2026-11-09; stack-author's breaker and tool guard updated 2026-11-16;
@@ -11,8 +11,11 @@
 # - guardrail point 1 (check_submission) runs only in Console.build, so schedule-started tasks skip it;
 # - no traced stage calls mcp_toolset (drift's manifest declares web search). Since wardens 0.11.0 agent code reaches MCP
 #   through wardens.mcp instead (Stack Author, CI/CD triage, drift's rescan); not traced here (blog note 2026-12-05).
+# Network agents (platform-wardens phase 90, added 2026-12-13): the five agents, their MCP servers behind mcp-guard and
+# their handoffs, in the Network agents view, drawn from each warden-<agent> repository's manifest.yaml (0.2.0, built on
+# recorded MCP answers, not deployed). Dashed arrows are planned: a grant or a handoff one side doesn't allow yet.
 title: wardens call map
-description: "Which agent function calls which wardens function, and the checks, guardrails and LLM practices that run on the way, replayed as eight use cases."
+description: "Which agent function calls which wardens function, and the checks, guardrails and LLM practices that run on the way, replayed as eight use cases; the Network agents view adds the five network agents, their MCP servers and handoffs."
 level: 1
 levels: [Context, Agents & modules, Files, Functions & checks]
 accent: "#2563EB"
@@ -24,6 +27,7 @@ views:
   - {id: guardrails, label: Guardrails, icon: shield}
   - {id: llm, label: LLM practices, icon: cpu}
   - {id: evidence, label: Evidence, icon: chart}
+  - {id: network, label: Network agents, icon: globe}
 
 certs:
   le-home:
@@ -373,6 +377,90 @@ nodes:
                   summary: "Opens the draft PR for the confirmed diff in an allowed repository."
                   how: "is_engaged(kill_switch, agent) right before the write; requests the reviewers from targets."
                   api: "`agents/…/stack_author/tools/github.py:157`"
+
+      - id: network
+        label: Network agents
+        sub: "phase 90 · L0 · 0.2.0"
+        icon: globe
+        status: built
+        facts:
+          summary: "Five read-only network agents, each in its own warden-<agent> repository: DNS and certificates, path triage, NetworkPolicy, public exposure, address space."
+          how: "Built on recorded MCP answers (2026-12-13); not deployed yet, so nothing starts them. Every read goes through wardens.mcp: LiteLLM's /mcp, then mcp-guard, then the server."
+          api: "ADR 0060 · platform-wardens phase 90"
+        children:
+          - id: net_dnscert
+            label: dns-cert-health
+            sub: "daily · L0 · build"
+            icon: cert
+            status: built
+            facts:
+              summary: "Checks that every route has the right DNS record and a valid certificate, and finds dangling records."
+              how: "Deterministic checks over routes, the internal and public zones and the served certificates; the model only words the summary. MCP: kubernetes, netprobe, cloudflare, metrics (tailscale once reviewed)."
+              api: "`warden-dns-cert-health` · capability `network.dnscert.check`"
+          - id: net_path
+            label: network-path-triage
+            sub: "on request · L0 · build"
+            icon: router
+            status: built
+            facts:
+              summary: "Finds which hop breaks when a URL or service can't be reached: DNS, TLS, tunnel, Access, Ingress or the pods behind it."
+              how: "A deterministic walk over fixed read templates; the model explains the verdict and never picks the hop. MCP: netprobe, cloudflare, kubernetes, metrics (tailscale and cloud reads once reviewed)."
+              api: "`warden-network-path-triage` · capability `network.path.triage`"
+          - id: net_policy
+            label: network-policy-reviewer
+            sub: "weekly · L0 · build"
+            icon: firewall
+            status: built
+            facts:
+              summary: "Reports namespaces without an ingress default-deny, and words the flow change a NetworkPolicy pull request makes."
+              how: "Reads policies and pod labels in each cluster and the pull request's files; rules set the severity, the model only words the delta. MCP: kubernetes, github."
+              api: "`warden-network-policy-reviewer` · `network.policy.audit`, `network.policy.review`"
+          - id: net_exposure
+            label: exposure-auditor
+            sub: "daily · L0 · qualify"
+            icon: shield
+            status: built
+            facts:
+              summary: "Lists what the internet can reach (DNS, tunnel routes, Access, Pages, cloud rules, Funnel) and checks each against the intended-exposure list."
+              how: "Built on recordings; it has no MCP grants yet and stays at qualify until the Tailscale server and the cloud network reads are reviewed (tasks 118, 119). Then: cloudflare, aws, gcp, azure_extras, tailscale, netprobe."
+              api: "`warden-exposure-auditor` · capability `network.exposure.audit`"
+          - id: net_address
+            label: address-space-planner
+            sub: "weekly · L0 · build"
+            icon: cluster
+            status: built
+            facts:
+              summary: "Inventories the CIDRs in use, finds overlaps and full ranges, and proposes a free range for a new network."
+              how: "Python ipaddress code computes overlaps and allocations; the model never chooses a CIDR. MCP: github (infra-local's k3d stacks), kubernetes (Nodes, ServiceCIDRs), metrics."
+              api: "`warden-address-space-planner` · capability `network.addressspace.plan`"
+
+      - id: triage
+        label: incident-triage
+        sub: "on alert"
+        icon: bell
+        status: built
+        facts:
+          summary: "Triages an alert and may suggest a handoff to the agent that owns the next question."
+          how: "Drawn here only for the network handoffs it will suggest; its own calls are not traced in this map."
+          api: "`warden-incident-triage` · capability `alert.triage`"
+      - id: k8sts
+        label: k8s-troubleshooter
+        sub: "on handoff"
+        icon: container
+        status: built
+        facts:
+          summary: "Explains why pods are not Ready; the target of path triage's pods-not-ready handoff."
+          how: "Drawn here only as a handoff target; its own calls are not traced in this map."
+          api: "`warden-k8s-troubleshooter` · capability `k8s.troubleshoot`"
+      - id: correlator
+        label: change-correlator
+        sub: "on handoff"
+        icon: search
+        status: built
+        facts:
+          summary: "Finds who changed a cloud resource and when; accepts handoffs from any agent (read-only)."
+          how: "Drawn here only as a handoff target; its own calls are not traced in this map."
+          api: "`warden-change-correlator` · capability `change.correlate`"
 
   - id: wardens
     label: wardens framework
@@ -930,6 +1018,89 @@ nodes:
       how: "OTLP gRPC from every worker."
       api: "`http://agent-collector.monitoring.svc:4317`"
 
+  - id: mcp
+    label: MCP servers
+    sub: "wardens cluster · behind mcp-guard"
+    icon: server
+    status: built
+    facts:
+      summary: "The servers the network agents read through. Each listens on its pod's loopback only; mcp-guard in front checks every call."
+      how: "LiteLLM calls each one as a named MCP server; tools show as <server>-<tool>. Read-only tools, bounded arguments (decision 0051)."
+      api: "`mcp-<server>.wardens.home.cloudutsuk.com/mcp`"
+    children:
+      - id: mcp_guard
+        label: mcp-guard
+        sub: "sidecar per server"
+        icon: shield
+        status: built
+        facts:
+          summary: "Checks LiteLLM's signed token, that the agent's allow list holds the tool, and each argument's bounds; filters tools/list to the agent's tools."
+          how: "A reverse proxy in the server's pod: 401 on a bad token, 403 for an agent or tool not granted. The allow list comes from wardens-deploy grants."
+          api: "`:8080` in each server's pod"
+      - id: mcp_netprobe
+        label: netprobe
+        sub: "mcp-netprobe"
+        icon: search
+        status: built
+        facts:
+          summary: "Our own probe server: DNS answers, the TLS chain a host presents, TCP reachability, one HTTP HEAD, the internal zone's records."
+          how: "Only names under cloudutsuk.com, fixed resolvers, fixed ports. Every probe leaves from the wardens cluster and says so (vantage: wardens)."
+          api: "tools `dns_resolve`, `tls_certificate`, `tcp_connect`, `http_head`, `pdns_zone_records`"
+      - id: mcp_cloudflare
+        label: cloudflare
+        sub: "mcp-cloudflare"
+        icon: cloud
+        status: built
+        facts:
+          summary: "Our own read-only Cloudflare server: DNS records, tunnels and their routes, Access apps and policies, Pages projects."
+          how: "One read-only API token, kept in OpenBao; no write tool exists."
+          api: "tools `dns_record_list`, `tunnel_list`, `tunnel_routes`, `access_app_list`, `pages_project_list`"
+      - id: mcp_kube
+        label: kubernetes
+        sub: "kubernetes-mcp-server"
+        icon: cluster
+        status: built
+        facts:
+          summary: "The shared Kubernetes server, read-only and without Secrets, for every homelab cluster."
+          how: "Trusted on each cluster through the wardens issuer; its read role grows to Ingress, routes, Certificates, NetworkPolicies, Nodes and ServiceCIDRs (task 159)."
+          api: "tools `resources_list`, `resources_get`"
+      - id: mcp_metrics
+        label: metrics
+        sub: "mcp-metrics"
+        icon: chart
+        status: built
+        facts:
+          summary: "Mimir queries through Grafana: blackbox probe results, certificate expiry, pods per node."
+          how: "Grafana Viewer identity; query length and range are bounded by the guard."
+          api: "tool `query`"
+      - id: mcp_github
+        label: github
+        sub: "github-mcp-server"
+        icon: git
+        status: built
+        facts:
+          summary: "GitHub's own server, read-only here: pull requests and file contents."
+          how: "The shared server's GitHub App identity; the grants name the repositories each agent may read."
+          api: "tools `pull_request_read`, `get_file_contents`, `actions_get`"
+      - id: mcp_tailscale
+        label: tailscale
+        sub: "mcp-tailscale"
+        icon: router
+        status: planned
+        facts:
+          summary: "Planned: tailnet devices (key expiry, advertised routes), the policy's node attributes and Funnel."
+          how: "Read-only OAuth client; in review (task 118). Until then the agents report the tailnet as not checked."
+          api: "tools `device_list`, `policy_get`"
+      - id: mcp_cloud
+        label: cloud network reads
+        sub: "aws · gcp · azure_extras"
+        icon: cloud
+        status: planned
+        facts:
+          summary: "Planned: security rules, public IPs, load balancers, DNS zones, VNets, VPCs and subnets in the three clouds."
+          how: "New read tools in our existing cloud servers, each on its own read-only identity; in review (task 119)."
+          api: "tools `security_rule_list`, `public_ip_list`, `load_balancer_list`, `dns_zone_list`"
+
 edges:
   # --- worker start-up ---
   - {id: rw_model, from: d_run_worker, to: d_model, kind: request, label: _model(), view: llm, main: true,
@@ -1148,6 +1319,53 @@ edges:
      why: "At the start of a conversation and after a PR opens.", certs: {none: "In-process Python call."}}
   - {id: mem_db, from: w_memory, to: statedb, proto: PostgreSQL, port: 5432,
      why: "Each recall or remember.", certs: {none: "Plain PostgreSQL inside the wardens cluster; per-agent role."}}
+
+  # --- network agents (phase 90, 2026-12-13): agent -> LiteLLM /mcp -> mcp-guard -> server; handoffs ---
+  - {id: n_dns_gw, from: net_dnscert, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: network,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: kubernetes resources_list; netprobe dns_resolve, tls_certificate, pdns_zone_records; cloudflare dns_record_list, tunnel_list, tunnel_routes, pages_project_list; metrics query. tailscale device_list once reviewed.", certs: le-home}
+  - {id: n_path_gw, from: net_path, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: network,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: netprobe dns_resolve, tls_certificate, tcp_connect, http_head; cloudflare access_app_list, tunnel_routes, tunnel_list; kubernetes resources_list, resources_get; metrics query. tailscale and cloud reads once reviewed.", certs: le-home}
+  - {id: n_policy_gw, from: net_policy, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: network,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: kubernetes resources_list (the homelab clusters); github actions_get, pull_request_read, get_file_contents.", certs: le-home}
+  - {id: n_exposure_gw, from: net_exposure, to: litellm, proto: HTTPS, port: 443, label: "/mcp · planned", view: network, dashed: true,
+     why: "Planned: once its grants exist, every read goes to LiteLLM's /mcp with the agent's MCP-only key.",
+     detail: "Planned grants: cloudflare zone, DNS, tunnel, Access and Pages reads; aws, gcp, azure_extras network reads; tailscale policy_get, device_list; netprobe http_head on gated names.", certs: {planned: "le-home, as the other agents, once granted."}}
+  - {id: n_address_gw, from: net_address, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: network,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: github get_file_contents (infra-local's k3d stacks); kubernetes resources_list (Nodes, ServiceCIDRs); metrics query. tailscale and cloud reads once reviewed.", certs: le-home}
+  - {id: n_gw_guard, from: litellm, to: mcp_guard, proto: HTTPS, port: 443, label: tools/call + signed JWT, view: network,
+     why: "Every MCP call: LiteLLM signs a short-lived token naming the agent and the tool and calls the server's Ingress.", certs: le-home}
+  - {id: n_g_netprobe, from: mcp_guard, to: mcp_netprobe, proto: HTTP, label: allowed tool, view: network,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: n_g_cloudflare, from: mcp_guard, to: mcp_cloudflare, proto: HTTP, label: allowed tool, view: network,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: n_g_kube, from: mcp_guard, to: mcp_kube, proto: HTTP, label: allowed tool, view: network,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: n_g_metrics, from: mcp_guard, to: mcp_metrics, proto: HTTP, label: allowed tool, view: network,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: n_g_github, from: mcp_guard, to: mcp_github, proto: HTTP, label: allowed tool, view: network,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: n_g_tailscale, from: mcp_guard, to: mcp_tailscale, proto: HTTP, label: "allowed tool · planned", view: network, dashed: true,
+     why: "Planned: in review, not deployed yet.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: n_g_cloud, from: mcp_guard, to: mcp_cloud, proto: HTTP, label: "allowed tool · planned", view: network, dashed: true,
+     why: "Planned: in review, not deployed yet.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: n_h_triage_path, from: triage, to: net_path, kind: control, label: "network.path.triage · planned", view: network, dashed: true,
+     why: "Planned: for a blackbox alert, once incident-triage's mayRequest lists path triage (path triage already accepts it).", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: n_h_triage_dns, from: triage, to: net_dnscert, kind: control, label: "network.dnscert.check · planned", view: network, dashed: true,
+     why: "Planned: certificate alerts stay with incident-triage, which hands off here; dns-cert-health already accepts it.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: n_h_dns_path, from: net_dnscert, to: net_path, kind: control, label: "network.path.triage · planned", view: network, dashed: true,
+     why: "Planned: a name whose record and certificate are right but whose probe fails; dns-cert-health may suggest it, path triage doesn't accept it yet.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: n_h_path_k8s, from: net_path, to: k8sts, kind: control, label: "k8s.troubleshoot · planned", view: network, dashed: true,
+     why: "Planned: pods behind the route are not Ready; waits on k8s-troubleshooter accepting it.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: n_h_path_dns, from: net_path, to: net_dnscert, kind: control, label: "network.dnscert.check · planned", view: network, dashed: true,
+     why: "Planned: the broken hop is a record or a certificate; waits on dns-cert-health accepting it.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: n_h_exp_corr, from: net_exposure, to: correlator, kind: control, label: change.correlate, view: network,
+     why: "Who opened an Azure or AWS exposure: both manifests allow it; it runs once exposure-auditor is deployed.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: n_h_author_addr, from: author, to: net_address, kind: control, label: "network.addressspace.plan · planned", view: network, dashed: true,
+     why: "Planned: stack-author asks for a free range for a new network; the planner accepts it, stack-author's mayRequest doesn't list it yet.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
 
 scenarios:
   - id: startup
