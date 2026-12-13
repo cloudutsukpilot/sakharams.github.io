@@ -6139,6 +6139,16 @@ reaching Slack: Alertmanager sends an alert to the top-level receiver (Slack) on
 (`cortex_alertmanager_notifications_total` had only `integration="webhook"`). Slack now has an explicit route with the
 same matchers after the wardens one, and the routing is checked with `amtool config routes test`.
 
+#### Update 2026-12-13: the per-job CI alerts reach wardens at most every 4 hours
+
+`GitHubActionsJobRunningTooLong` and `GitHubActionsJobWaitingTooLong` have one series per job and no `cluster` label,
+so all of them share one group. platform-wardens counts a group's firing episode by its group key and earliest
+`startsAt`, and each time the oldest slow job ended while a newer one had passed 15 minutes, that start moved and a
+new triage ran: four from 09:38 to 10:05 IST on 2026-12-13, and four more the evening before, none with anything new.
+A child route under the wardens route gives these two alerts `group_interval` and `repeat_interval` of 4h, so wardens
+hears from the group at most every 4 hours. Resolved alerts stay in a group until its next flush, so a short gap
+between slow jobs doesn't start a fresh group. Slack's route is unchanged and still gets every change.
+
 ## ADR-0085: Stack Author offers choices and only the clouds that can create the resource; a weekly job refreshes its resource list through its own GitHub App
 {: #adr-0085 }
 
@@ -9701,6 +9711,13 @@ series a query) and GET only. Mimir has no route outside `mon`, so it reads thro
 Grafana service account `mcp-metrics` (Viewer; infra-local `host/monitoring/mcp-metrics-grafana-token.sh`,
 `kv/wardens/mcp-metrics`). Egress only to Grafana, LiteLLM (the guard's JWKS) and DNS.
 
+Note (2026-12-13, network probes, platform-wardens phase 90 task 117): `apps/mcp-netprobe` runs platform-wardens' own
+`mcp-netprobe`: `dns_resolve`, `tls_certificate`, `tcp_connect`, `http_head` and `pdns_zone_records`, read-only, bounded
+in the server (names under `cloudutsuk.com` plus three exact `pages.dev` names, addresses on the homelab and gpu bridges
+or globally routable, a fixed port list). The PowerDNS API key (`kv/wardens/mcp-netprobe`) is read-write, so the code
+has only a GET. Its egress is wider than the other servers' by design (the probes): the homelab and gpu bridges on the
+probe ports, PowerDNS, the public resolvers on 53 and the internet on 80 and 443. Results are measured from `wardens`.
+
 #### Related
 
 - ADR 0022 (LiteLLM), ADR 0069 to 0072 (wardens cluster, agents' charts and identities), ADR 0091 (web search, the
@@ -11923,8 +11940,8 @@ dense retrieval with citations over the `ops` space, the blog indexed. Checked o
    and a Homarr tile, not built as a portal plugin, because it holds server-side tokens.
 6. **The `personal` space is unchanged:** dense retrieval, passages only, no cache, no rerank, no spans, no debug
    output.
-7. **No RAG framework and no all-in-one platform** in the engine, unless [ADR 0149](#adr-0149) (Haystack measured against the
-   custom engine, task 107) decides otherwise. Libraries are taken where they replace commodity
+7. **No RAG framework and no all-in-one platform** in the engine, as [ADR 0149](#adr-0149) confirmed (Haystack measured
+   against the custom engine, task 107; accepted 2026-12-13: keep the custom engine). Libraries are taken where they replace commodity
    code (Docling for parsing, OpenInference for spans, Ragas for faithfulness).
 8. **Later, on a trigger:** a Docling parse job and a `docling` source type when the first PDF or Office source
    appears; an `access` field on `ops` points and a caller-role filter in `rag-api` before any restricted source
@@ -11944,7 +11961,7 @@ dense retrieval with citations over the `ops` space, the blog indexed. Checked o
    abstractions, where ADR 0144 needs the server to build every filter, and add logging and telemetry paths next to
    the `personal` space's no-logging rule (Haystack sends usage telemetry unless turned off). The personal push API,
    the scope filter and the two-space wall would stay our code anyway. Haystack, the closest of them, is measured
-   against the custom engine in task 107 and the choice is recorded in [ADR 0149](#adr-0149) (planned as 0146); this ADR is accepted after it.
+   against the custom engine in task 107 and the choice is recorded in [ADR 0149](#adr-0149) (planned as 0146), accepted 2026-12-13: keep the custom engine. This ADR can now be accepted.
 6. **All-in-one platforms (RAGFlow, Dify, AnythingLLM, R2R, Onyx)**: each brings its own store, users and logs,
    outside ADR 0143's wall between the spaces and ADR 0144's tokens.
 7. **OpenSearch for keyword search**: a JVM cluster for one keyword index; Qdrant's sparse vectors do it in the store
@@ -12306,7 +12323,7 @@ Agent Substrate is not used for the wardens agents now; it stays the platform's 
 ## ADR-0149: RAG engine: keep the custom engine after measuring Haystack against it
 {: #adr-0149 }
 
-<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-13 · `homelab-gitops`, `rag-platform`</span>
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-13 · `homelab-gitops`, `rag-platform`</span>
 
 #### Context
 
@@ -12379,21 +12396,22 @@ months.
 
 #### Decision
 
-Proposed, for the owner to accept:
+Accepted by the owner (SakharamS), 2026-12-13: "Keep", option 1.
 
 1. **Keep the custom engine.** Haystack fails the rule on code (9% less, not a third) and keeps none of the
    two-space rules itself; the quality and latency it matches don't change that.
-2. **Delete the prototype's branch once this is accepted**; its reports stay quoted here. The scratch collection
+2. **Delete the prototype's branch** (done 2026-12-13, last commit `f8b6b02`); its reports stay quoted here. The scratch collection
    `ops-haystack` and its gateway key are already gone.
 3. **Two findings go to the backlog, each measured on the golden set before it ships (ADR 0145 decision 3):**
    Haystack's `hybrid` put more posts first (hit@1 0.808 against 0.750) with a different chunker (heading splitter
    at 220 words) and a stemming BM25 (fastembed's `Qdrant/bm25`); either may be what helped, and our `sparse.py`
    and chunker can be compared with them on a scratch collection. Neither changes the engine without its numbers.
-4. ADR 0145 decision 7 stands ("no RAG framework in the engine"); 0145 can be accepted.
+4. ADR 0145 decision 7 stands ("no RAG framework in the engine"); 0145 can be accepted (its acceptance is a
+   separate owner decision).
 
 #### Considered options
 
-1. **Keep the custom engine** (proposed): level on quality and latency, already passes the two-space tests, 32
+1. **Keep the custom engine** (chosen): level on quality and latency, already passes the two-space tests, 32
    packages, no framework release train to follow.
 2. **Move to Haystack, with a migration planned as tasks**: matches quality and latency, but owns only 9% less code
    for full parity, keeps none of the personal-space rules itself (the filter policy and the pipeline span work
@@ -12419,7 +12437,79 @@ Proposed, for the owner to accept:
   [ADR 0144](#adr-0144),
   [ADR 0145](#adr-0145) (decision 7, option 5)
 - rag-platform task 107 (`epic/10-hybrid-rerank-console/107-haystack-vs-custom-engine.md`), the golden set of task 089
-- rag-platform branch `spike/107-haystack`: the prototype, its offline tests and the run's reports
+- rag-platform branch `spike/107-haystack` (deleted 2026-12-13, last commit `f8b6b02`): the prototype, its offline
+  tests and the run's reports
+
+## ADR-0150: Spark work queue: a request queue in each vLLM model, then arbiter limits on loaded models and heat
+{: #adr-0150 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-13 · `homelab-gitops`, `homelab-services`, `infra-local`</span>
+
+#### Context
+
+On 2026-12-13 the DGX Spark (`gpu` cluster) lost power at 10:51 IST after about 75 minutes at 93-98 °C. Clock caps
+on the host came first (infra-local, not this repo). The owner then asked how work is queued on the Spark and
+whether the number of tasks running there can be limited.
+
+Nothing limited it. The vLLM servers set only `--gpu-memory-utilization` (chat 0.36, gemma 0.30, embeddings 0.1,
+rerank 0.06), so each one ran every request it was sent at once, up to vLLM 0.24's default of 1,024 sequences in a
+batch on a GPU with 70 GB or more (the GB10 counts its unified memory), bounded only by its KV cache. LiteLLM had no parallel limits. The model arbiter
+([0063](#adr-0063)) admits a model when memory allows, with no cap on how
+many are loaded together and no view of the GPU's temperature.
+
+#### Decision
+
+The owner approved option A ("Yes go ahead", 2026-12-13): a work queue in three layers, each a task in epic phase
+50.
+
+1. **A request queue inside each vLLM model** (task 139, this change): `--max-num-seqs` per model, chat 4,
+   gemma 2, embeddings 16, rerank 8. Requests past the limit wait in vLLM's scheduler, so callers need no change:
+   they see latency, not errors.
+2. **A limit on loaded models** (task 140): model-arbiter keeps at most `max_loaded_models` models loaded on the
+   Spark, starting at 2; a further model waits for admission.
+3. **A thermal gate** (task 141): model-arbiter holds new admissions while the GPU is above about 85 °C and drains
+   idle models while it is hot.
+
+#### Considered options
+
+1. **Option A, three layers in vLLM and the arbiter**: chosen. Each layer lives in a component that already
+   exists, nothing new sits in the request path, and the first layer is a flag per model.
+2. **LiteLLM `max_parallel_requests` per deployment**: not chosen. LiteLLM rejects a request over the limit
+   (HTTP 429) instead of queueing it, so every caller would need retries.
+3. **A new `gpu-gate` proxy in front of all models**: not chosen. One more service in every request's path and a
+   single point of failure for every model, to do what vLLM's scheduler and the arbiter can do.
+
+#### Consequences
+
+- Good: a burst of calls to one model no longer runs as one large batch; the GPU does less at once and the rest
+  waits.
+- Good: no caller changes; the limits are one argument per Deployment, reverted by a revert.
+- Bad: a queued request waits, and the wait counts against LiteLLM's model `timeout` and the KEDA interceptor's
+  `responseHeader` timeout (15 minutes); a long burst against the chat model can time out where it ran before.
+- Bad: lower throughput under load. Watch `vllm:num_requests_waiting` and request latency on the AI / vLLM
+  dashboard and raise a limit if the queue stays long while the Spark runs cool.
+- The arbiter layers (tasks 140, 141) are built in homelab-services `services/model-arbiter` with their config in
+  `apps/model-arbiter/config.json`.
+- Built 2026-12-13 (homelab-services#51): `max_loaded_models: 2` counts every model, embeddings and rerank included
+  (a model's `counts_toward_cap: false` leaves it out); past the cap an idle model unloads early or the newcomer
+  waits. The thermal gate reads the hottest of the GPU temperature and the host's ACPI thermal zones straight
+  from the Spark's own DCGM exporter and node-exporter on the `gpu` bridge (`172.31.0.1`), not from Mimir: `mon`
+  runs on the homelab PC, and the gate must keep working when the PC or its link is down. Hold above 85 °C,
+  drain idle models above 92 °C, 5 °C hysteresis; no reading fails open with a warning and an alert.
+- Implementation note, 2026-12-13 (homelab-services#52): live, the gate flapped. Between 08:40 and 08:51 UTC the
+  host's ACPI zones swung about 10 °C within seconds (93.6 → 84.3 °C in 6 s) and the gate changed state 18 times
+  in 11 minutes (open, hold and drain), the 5 °C hysteresis notwithstanding. It did trip hold and drain when it
+  should, it just didn't stay. The gate now compares its thresholds with the hottest reading over a sliding
+  window (`thermal.window_seconds`, 60 s; metric `model_arbiter_temperature_window_max_celsius`) and, once it
+  changes state, stays at least `thermal.min_dwell_seconds` (120 s) before going to a cooler state. Going hotter
+  is never delayed, and an unreadable temperature still fails open at once. The cost: the gate stays shut up to
+  about two minutes longer after the Spark cools.
+
+#### Related
+
+- [0010](#adr-0010): local LLM serving with vLLM
+- [0051](#adr-0051): scale idle models to zero with KEDA
+- [0063](#adr-0063): the model arbiter
 
 {% endraw %}
 <!-- adr:end -->

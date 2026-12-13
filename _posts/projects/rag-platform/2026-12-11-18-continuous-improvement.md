@@ -83,17 +83,18 @@ that, at every new consumer.
 ## Architecture reviews
 {: #architecture-reviews }
 
-The next one is scheduled by the plan: Haystack rebuilt on the same Qdrant, models and golden set, both engines
+The last one was the engine choice (2026-12-13): Haystack rebuilt on the same Qdrant, models and golden set, both engines
 scored on quality, latency, ingest, code owned, dependencies, upgrade effort, operations, the two-space rules and
 privacy. The rule was agreed before measuring: move only if Haystack is at least as good on quality and latency,
 passes every two-space and privacy check, and owns clearly less code for full parity (about a third less), with
 acceptable dependencies. Whatever wins must keep the `personal` push API, the server-built tenant filter and the
-two-Qdrant split, with the same tests. That's not a criterion; it's a requirement.
+two-Qdrant split, with the same tests. That's not a criterion; it's a requirement. Haystack matched quality and
+latency but owned only 9% less code and kept no personal-space rule itself, so I kept the custom engine (ADR 0149).
 
 ## Roadmap refinement
 {: #roadmap-refinement }
 
-After the engine choice, the order is console, evals, consumers. I'd revisit it if a consumer turns up sooner (the
+With the engine choice made, the order is console, evals, consumers. I'd revisit it if a consumer turns up sooner (the
 wardens agents' RCAs would gain most from runbooks being indexed, task 090, which is blocked on a read path for a
 private repository). The backlog's triggers (a PDF source, a restricted source) can jump the queue when they happen.
 Every change lands in the [roadmap](/posts/projects/rag-platform/03-product-planning/#product-roadmap) first.
@@ -101,8 +102,7 @@ Every change lands in the [roadmap](/posts/projects/rag-platform/03-product-plan
 ## Decommissioning and end-of-life planning
 {: #decommissioning-and-end-of-life-planning }
 
-Two endings are plausible. If Haystack wins, the custom `ops` path retires: callers keep the same API, the index is
-rebuilt in Haystack's layout, and the old services are removed once the golden set matches. If the platform itself
+Haystack didn't win (ADR 0149), so the custom engine stays and there is no migration to plan. If the platform itself
 ends, the `personal` space's purge API is the last call: every record removed by workspace, then the second Qdrant's
 volume deleted. Nothing in the engine is a source of truth, so ending it loses nothing that can't be rebuilt.
 

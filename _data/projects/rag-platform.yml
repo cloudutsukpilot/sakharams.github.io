@@ -84,10 +84,10 @@ brief: >-
 
   ADRs live in homelab-gitops and are published in the Cloudutsuk Platform ADR post: 0010 models, 0011 Qdrant and
   the Redis cache, 0143 one engine two spaces, 0144 first version, tokens and the personal filter, 0145 reranker,
-  debug output and console (proposed); 0146 (Haystack or the custom engine) to be written by task 107.
+  debug output and console (proposed); 0149 keep the custom engine after measuring Haystack (accepted 2026-12-13).
 
   Roadmap phases from the rag-platform epic: hybrid and cache (done), reranker (done: default since 2026-12-11),
-  golden set of about 50 and a baseline, debug output and spans, Haystack against the custom engine (task 107;
+  golden set of about 50 and a baseline, debug output and spans, Haystack against the custom engine (task 107, done 2026-12-13: custom engine kept;
   owner's hard requirement: any engine kept must keep the personal push API, the tenant filter and the two-Qdrant
   split), its own project and the moves (task 106), rag-console (095 to 097, 108 live traffic), evals and alerts
   (099, 100), consumers (101 mcp-rag for the wardens agents, 102 portal chat, 109 Hermes, 110 Keycloak in front of
