@@ -38,7 +38,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 5. Engine choice | Haystack rebuilt on the same Qdrant, models and set; one engine kept (ADR 0146) | 2, 3 | Not started |
 | 6. Own project and moves | Three repositories; code, plan, workloads and secrets moved | none | In progress |
 | 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | In progress |
-| 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | In progress (both live 2026-12-12) |
+| 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | Done (2026-12-13) |
 | 9. Consumers | `mcp-rag` for the wardens agents, the portal chat, Hermes, wardens RCAs as a source; Keycloak in front of the Qdrant dashboard | 5 | Not started |
 
 ### Phase 0 steps
@@ -123,7 +123,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 1 | Nightly eval job: the golden set against the live index and Ragas faithfulness, judged by the local chat model, to Mimir, and the console's Evaluation view (task 099) | rag-platform, apps-rag-platform | Scores appear in Grafana every morning | In progress (first run 2026-12-12; the first scheduled night next) |
+| 1 | Nightly eval job: the golden set against the live index and Ragas faithfulness, judged by the local chat model, to Mimir, and the console's Evaluation view (task 099) | rag-platform, apps-rag-platform | Scores appear in Grafana every morning | Done (2026-12-13: the first scheduled night ran in ten minutes and its scores matched the baseline; the console's Evaluation view reads it) |
 | 2 | Alerts: a score below the accepted baseline, a source not indexed for too long (task 100) | homelab-gitops | A forced regression fires the alert | Done (2026-12-12: the drill fired it, the next run cleared it) |
 
 ### Phase 9 steps
