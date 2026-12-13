@@ -123,7 +123,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 1 | Nightly eval job: the golden set against the live index and Ragas faithfulness, judged by the local chat model, to Mimir, and the console's Evaluation view (task 099) | rag-platform, apps-rag-platform | Scores appear in Grafana every morning | Done (2026-12-13: the first scheduled night ran in ten minutes and its scores matched the baseline; the Evaluation view shows it) |
+| 1 | Nightly eval job: the golden set against the live index and Ragas faithfulness, judged by the local chat model, to Mimir, and the console's Evaluation view (task 099) | rag-platform, apps-rag-platform | Scores appear in Grafana every morning | Done (2026-12-13: the first scheduled night ran in ten minutes and its scores matched the baseline; the console's Evaluation view reads it) |
 | 2 | Alerts: a score below the accepted baseline, a source not indexed for too long (task 100) | homelab-gitops | A forced regression fires the alert | Done (2026-12-12: the drill fired it, the next run cleared it) |
 
 ### Phase 9 steps
