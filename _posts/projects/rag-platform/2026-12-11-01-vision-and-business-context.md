@@ -136,6 +136,6 @@ shared with the rest of the [Cloudutsuk Platform](/tags/cloudutsuk-platform/).
 - [x] Predecessor ([RAG on Cloud](/tags/rag-on-cloud/)) linked and its lessons reused
 - [ ] Usage KPIs agreed for when consumers exist
 - [ ] Personal Assistant user base and timeline confirmed
-- [ ] Engine choice settled (custom or Haystack, ADR 0146)
+- [ ] Engine choice settled (custom or Haystack, ADR 0149)
 
 {% include project-nav.html %}

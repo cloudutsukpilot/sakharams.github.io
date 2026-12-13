@@ -35,7 +35,7 @@ through an ADR first, then the plan, then the code.
 | Architecture (spaces, stores, tokens) | Owner | ADRs 0143, 0144 |
 | A new model on the DGX Spark | Owner | ADR 0145 and the task (Qwen3-Reranker chosen 2026-12-11) |
 | A retrieval stage staying on | The gate, then the owner | Task comments with the numbers |
-| The engine itself (custom or Haystack) | Owner, after measurement, by a rule written in advance | ADR 0146 |
+| The engine itself (custom or Haystack) | Owner, after measurement, by a rule written in advance | ADR 0149 |
 | Who may read `personal` records | The Personal Assistant's rules | The hub's own ADRs; the engine enforces |
 
 ## Audit requirements

@@ -11923,7 +11923,7 @@ dense retrieval with citations over the `ops` space, the blog indexed. Checked o
    and a Homarr tile, not built as a portal plugin, because it holds server-side tokens.
 6. **The `personal` space is unchanged:** dense retrieval, passages only, no cache, no rerank, no spans, no debug
    output.
-7. **No RAG framework and no all-in-one platform** in the engine, unless ADR 0146 (Haystack measured against the
+7. **No RAG framework and no all-in-one platform** in the engine, unless [ADR 0149](#adr-0149) (Haystack measured against the
    custom engine, task 107) decides otherwise. Libraries are taken where they replace commodity
    code (Docling for parsing, OpenInference for spans, Ragas for faithfulness).
 8. **Later, on a trigger:** a Docling parse job and a `docling` source type when the first PDF or Office source
@@ -11944,7 +11944,7 @@ dense retrieval with citations over the `ops` space, the blog indexed. Checked o
    abstractions, where ADR 0144 needs the server to build every filter, and add logging and telemetry paths next to
    the `personal` space's no-logging rule (Haystack sends usage telemetry unless turned off). The personal push API,
    the scope filter and the two-space wall would stay our code anyway. Haystack, the closest of them, is measured
-   against the custom engine in task 107 and the choice is recorded in ADR 0146; this ADR is accepted after it.
+   against the custom engine in task 107 and the choice is recorded in [ADR 0149](#adr-0149) (planned as 0146); this ADR is accepted after it.
 6. **All-in-one platforms (RAGFlow, Dify, AnythingLLM, R2R, Onyx)**: each brings its own store, users and logs,
    outside ADR 0143's wall between the spaces and ADR 0144's tokens.
 7. **OpenSearch for keyword search**: a JVM cluster for one keyword index; Qdrant's sparse vectors do it in the store
@@ -12302,6 +12302,124 @@ Agent Substrate is not used for the wardens agents now; it stays the platform's 
 - [ADR 0136](#adr-0136): Agent Substrate,
   kept for the factory.
 - platform-wardens decision 0064: the framework side (worker scaling in framework 07 and 19, the kill switch in 23).
+
+## ADR-0149: RAG engine: keep the custom engine after measuring Haystack against it
+{: #adr-0149 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-13 · `homelab-gitops`, `rag-platform`</span>
+
+#### Context
+
+The owner asked on 2026-12-10 to measure an established open-source tool against the custom RAG engine
+(`rag-ingest` and `rag-api` in rag-platform, ADR 0143 and 0144) and then keep one. Haystack (deepset, Apache 2.0)
+was the one candidate: it runs on the same Qdrant (`qdrant-haystack`), reaches the same vLLM models through
+LiteLLM's OpenAI-compatible API, has a hybrid retriever, and serves pipelines over REST (Hayhooks).
+
+The rule was written before the measurement (task 107): **move to Haystack only if it is at least as good on
+quality and latency, passes every two-space and privacy check, and owns clearly less code for full parity (about a
+third less or more), with dependencies and upgrades the owner judges acceptable.** On 2026-12-11 the owner added a
+hard requirement: the engine kept keeps the `personal` push API, the server-built tenant filter and the two-Qdrant
+split, with the same tests.
+
+**The prototype** (rag-platform branch `spike/107-haystack`, `spike/haystack/`, never merged or deployed):
+haystack-ai 3.5.0, qdrant-haystack 14.0.0, fastembed-haystack 3.0.1. The `ops` path only: the blog read with
+rag-ingest's rules (front matter, drafts, URLs), `MarkdownHeaderSplitter` (220 words), fastembed's `Qdrant/bm25`
+sparse vector with Qdrant's IDF, `qwen3-embedding-0.6b` with the same query instruction, `QdrantHybridRetriever`
+(RRF, 20 per side), `qwen3-reranker-0.6b` through the gateway's `/v1/rerank` (a ranker of ours: Haystack has none
+for an OpenAI-compatible rerank), the custom engine's answer prompt and `qwen3.6-35b-a3b`. Telemetry off.
+
+**The run** (2026-12-13, one-off from the DGX Spark): the blog at `4dc85cb` ingested into a scratch collection
+`ops-haystack` in the `ai` cluster's Qdrant (1,177 posts, 12,384 chunks, 114 s), then the 52 golden questions of
+task 089 asked once per mode of each engine: the custom engine through rag-api's own app in process, reading the
+live `ops` collection (12,176 blog chunks of the same commit, `sources: [blog]`), Haystack through its pipelines.
+Same gateway, models, Qdrant and scoring code (`rag_api.golden`, `rag_api.faithfulness`), a gateway key of its own
+for the run. Afterwards `ops-haystack` and the key were deleted. The reports are on the branch
+(`spike/haystack/results/`). Nothing was tuned on the golden set: each engine had one pass per mode.
+
+| Criterion | Custom engine | Haystack prototype |
+|---|---|---|
+| `dense`: recall@5 / MRR@10 / hit@1 | 0.827 / 0.736 / 0.692 | 0.808 / 0.750 / 0.692 |
+| `hybrid` | 0.942 / 0.843 / 0.750 | 0.942 / 0.865 / 0.808 |
+| `hybrid_rerank` (deployed) | 0.981 / 0.933 / 0.885 | 0.981 / 0.933 / 0.885 |
+| `hybrid_rerank` per tag, keyword (24) / semantic (28), MRR@10 | 1.000 / 0.875 | 0.979 / 0.893 |
+| Faithfulness of the answers (judge `qwen3.6-35b-a3b`, 50 of 52 scored, 2 declined each) | 0.941 | 0.977 |
+| Warm p50 / p95, passages only: `dense`, `hybrid`, `hybrid_rerank` (ms) | 30 / 32, 33 / 52, 248 / 352 | 32 / 37, 28 / 33, 162 / 194 |
+| Warm p50 / p95 with an answer (s) | 3.07 / 12.1 | 2.60 / 3.76 |
+| Cold start: import, process memory (max RSS) | 0.46 s, 118 MB | 1.14 s, 937 MB (fastembed's BM25 model in process) |
+| Ingest: the whole blog | Not re-run (embedding dominates, same model) | 114 s for 12,384 chunks |
+| Ingest: one paragraph of one post edited | The changed chunk is embedded (chunk ids from the text) | Every chunk of the post is embedded again (chunk ids hash the parent post's id), and every old chunk stays until our code deletes them by path |
+| Code owned (lines of code, no blanks, comments or docstrings) | 3,830 (rag-api 1,921, rag-ingest 1,909; 346 of them shared byte for byte) | 270 for the prototype's `ops` path, with no service, auth, incremental index, fallbacks, debug output or metrics; about 3,490 for full parity (about 550 lines replaced by about 210 of pipelines): **9% less** |
+| Dependencies (transitive packages, installed size) | 32, 111 MB | 67 and 235 MB for the `ops` path; 77 and 264 MB for full parity |
+| Known CVEs (Trivy, database of 2026-12-12) | 0 | 0 |
+| Major releases in the last 12 months | redis 8 | haystack-ai 3.0 (in 26 releases), qdrant-haystack 10 to 15 (six), fastembed-haystack 2 and 3 |
+| One upgrade, timed | – | haystack-ai 3.5.0 to 3.6.0 with qdrant-haystack 14.0.0 to 15.0.1: 4 s, no code change, the offline tests pass |
+| Operations | Prometheus metrics, OpenInference spans of our own, `ops` only | Neither built in; OpenInference has a Haystack instrumentor, but see the span row below |
+| Telemetry, egress | None | `posthog` is a dependency (telemetry must be switched off); fastembed downloads `Qdrant/bm25` from Hugging Face on first use |
+
+Two-space and privacy rules (ADR 0143, 0144), checked in the prototype's tests where a test can check them:
+
+| Rule | With Haystack |
+|---|---|
+| Server-built tenant filter, applied in the search | **Our code only.** The `can_read` rule fits Haystack's filter syntax, but the default `FilterPolicy.REPLACE` lets a filter given at run time replace it, and `MERGE` replaces a condition on the same field: a runtime `workspace_id` swaps the tenant (test). Native Qdrant filters refuse `MERGE`. |
+| Each result checked again against the rule | Our code only (a component of ours) |
+| No question, passage or id in a log line | Kept by the framework: nothing at DEBUG (test) |
+| No question or passage in a span | **Our code only.** With content tracing off, the pipeline span's plain tag `haystack.pipeline.input_data` still carries the question (test): any tracer in the process records personal questions, so a personal process may have no tracer at all |
+| No cache, no answer, no debug output for `personal` | Our code (Haystack has no cache or debug output; the answer is a pipeline we don't build) |
+| `personal` push API (upsert, delete, purge by record key) | Not in Haystack: our service, on its document store |
+| Two Qdrants, a client and a gateway key per space, refusal to start when they are the same | Not in Haystack: our settings and wiring, one document store per space |
+| Tokens per realm, the user token and the complete scope | Not in Haystack: our service |
+
+Result against the rule: **quality is level** (the same recall in every mode; Haystack's MRR is higher by 0.022 in
+`hybrid` and equal with the reranker, its faithfulness higher by 0.036 in one pass, where two nightly runs of the
+custom engine gave 0.950 and 0.969: one pass moves a few points), **latency is level or better** on warm queries
+(the reranker's GPU was shared during the run, so the `hybrid_rerank` gap is within noise), **every two-space rule
+is kept only by our code**, two of them against the framework's defaults, and **full parity owns 9% less code, not a
+third**, with 2.4 times the packages, 8 times the memory and a major release of an integration about every two
+months.
+
+#### Decision
+
+Proposed, for the owner to accept:
+
+1. **Keep the custom engine.** Haystack fails the rule on code (9% less, not a third) and keeps none of the
+   two-space rules itself; the quality and latency it matches don't change that.
+2. **Delete the prototype's branch once this is accepted**; its reports stay quoted here. The scratch collection
+   `ops-haystack` and its gateway key are already gone.
+3. **Two findings go to the backlog, each measured on the golden set before it ships (ADR 0145 decision 3):**
+   Haystack's `hybrid` put more posts first (hit@1 0.808 against 0.750) with a different chunker (heading splitter
+   at 220 words) and a stemming BM25 (fastembed's `Qdrant/bm25`); either may be what helped, and our `sparse.py`
+   and chunker can be compared with them on a scratch collection. Neither changes the engine without its numbers.
+4. ADR 0145 decision 7 stands ("no RAG framework in the engine"); 0145 can be accepted.
+
+#### Considered options
+
+1. **Keep the custom engine** (proposed): level on quality and latency, already passes the two-space tests, 32
+   packages, no framework release train to follow.
+2. **Move to Haystack, with a migration planned as tasks**: matches quality and latency, but owns only 9% less code
+   for full parity, keeps none of the personal-space rules itself (the filter policy and the pipeline span work
+   against them), and brings 45 more packages, a model download at run time and frequent major releases of its Qdrant
+   integration. Fails the rule agreed before the measurement.
+3. **Haystack for `ops`, the custom engine for `personal`**: two engines, which ADR 0143 rejected; it would need an
+   ADR of its own, and the `ops` side would still own most of the service code.
+4. **Adopt parts of Haystack inside the custom engine** (its splitter or fastembed's BM25): not an engine choice;
+   decision 3 measures the two candidates the run pointed at, in our code, before anything is taken.
+
+#### Consequences
+
+- Good: one engine, the one whose two-space tests already pass; the console (tasks 095 to 097) and the consumers
+  (101 to 103) build on it; the dependency count, image size and memory stay small.
+- Good: the comparison is measured rather than argued, and the runner (`run.sh`, `measure.py`) can repeat it
+  against a later Haystack release.
+- Bad: chunking, BM25, rerank and answer code stay ours to maintain (about 550 lines a framework would carry).
+- Bad: a single pass per engine: differences of a few hundredths in MRR and faithfulness are within run-to-run noise.
+
+#### Related
+
+- [ADR 0143](#adr-0143),
+  [ADR 0144](#adr-0144),
+  [ADR 0145](#adr-0145) (decision 7, option 5)
+- rag-platform task 107 (`epic/10-hybrid-rerank-console/107-haystack-vs-custom-engine.md`), the golden set of task 089
+- rag-platform branch `spike/107-haystack`: the prototype, its offline tests and the run's reports
 
 {% endraw %}
 <!-- adr:end -->

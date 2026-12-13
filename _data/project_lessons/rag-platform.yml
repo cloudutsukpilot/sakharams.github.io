@@ -153,3 +153,25 @@ lessons:
     cause: "The indexer read the public blog repository without a token. GitHub allows 60 anonymous API calls an hour per IP address, and every machine and tool at home goes out through the same address, so the job's few calls landed after the hour's budget was already spent. The 403 was the rate limit, not a permission problem, and the retry only handled 429 and 5xx answers."
     fix: "The job reads GitHub with the installation token of a read-only GitHub App (contents and metadata read, installed on the two repositories it indexes), minted and refreshed by External Secrets from a key in the secret store: 5,000 calls an hour of its own. A 403 or 429 that says the limit is spent is waited out until the reset GitHub names, within a budget that keeps the job inside its deadline; any other 403 still fails at once. The same token reads the private repository of the platform's ADRs and runbooks."
     lesson: "A scheduled job that calls a rate-limited API anonymously works in testing and fails at random in production, depending on what else shares the address. Give it its own identity from the first run, and treat a rate-limit answer by its headers, not its status code: GitHub uses 403 for both \"no access\" and \"come back later\"."
+
+  - id: L015
+    date: 2026-12-13
+    step: "Phase 5, step 2: Haystack against the custom engine"
+    title: "\"Content tracing off\" didn't keep the question out of Haystack's spans: check what a framework traces, not what its switch says"
+    tags: [privacy, tracing, haystack, personal-space]
+    symptom: "Checking whether Haystack could keep the personal space's rule that no question reaches a trace, a test with a recording tracer and content tracing switched off still found the question text in one span."
+    cause: "Haystack gates component inputs and outputs behind its content-tracing switch, but the pipeline's own span gets the whole input as a plain tag (haystack.pipeline.input_data), which no switch covers. Any tracer in the process, an OpenInference instrumentor included, receives it."
+    fix: "Nothing to fix in the engine kept; it went into the comparison as a rule Haystack can't keep by itself: a personal process would need no tracer at all, process-wide, where the custom engine traces ops queries and never personal ones in the same process."
+    lesson: "A privacy switch in a framework covers what its authors had in mind. Before trusting it, run the framework with a recording tracer and a recording log handler, put a marker string in the input, and search everything recorded for it."
+    adrs: ["0149"]
+
+  - id: L016
+    date: 2026-12-13
+    step: "Phase 5, step 2: Haystack against the custom engine"
+    title: "An https URL without a port isn't port 443 to every client: Haystack's Qdrant store took 6333"
+    tags: [qdrant, haystack, networking]
+    symptom: "The comparison run's Haystack side couldn't reach the same Qdrant the custom engine had just read through the same https address: the store connected to port 6333, which the ingress doesn't serve, and failed."
+    cause: "QdrantDocumentStore has a port argument that defaults to 6333 and is used when the URL names no port, even for an https URL behind an ingress on 443. qdrant-client on its own, which the custom engine uses, takes the port from the scheme."
+    fix: "The run gives the URL with :443 explicitly; the next run works as is."
+    lesson: "When two clients of the same service disagree about one URL, compare their default arguments, not the URL. A wrapper library often adds a port, a prefix or a timeout default the underlying client doesn't have."
+    adrs: ["0149"]
