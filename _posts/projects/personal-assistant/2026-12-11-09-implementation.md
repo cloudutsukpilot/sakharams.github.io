@@ -32,7 +32,7 @@ The order the pieces actually landed in:
 | 2026-12-09 | Plan and two reviews; the record contract v1 and project scaffold; CI; personal-db with row-level security; the demo family; the collector; the MCP server's first nine tools; the assistant's tool loop; server-side masking and reveal; the hub API; the first-deploy runbook; flashy's sign-in, Ask and the eye behind the flag |
 | 2026-12-10 | Masked answers that read well; forget, export and retention; the collector's extra headers; "order without amounts"; the knowledge graph (schema, builder, four tools); expense-tracker's tenant columns and export; multi-hop answers |
 | 2026-12-11 | Timeline, family and entity API and screens (flag off); every remaining app export; the published-calendar reader; the RAG explorer folded into the RAG Platform plan |
-| 2026-12-13 | Links read from text by the local model (each cites its note), automatic entity resolution with a split that stays split, and the evals for both |
+| 2026-12-13 | Links read from text by the local model (each cites its note), automatic entity resolution with a split that stays split, and the evals for both; "Wrong link" and "Split" on the entity page |
 
 ## Feature development
 {: #feature-development }
@@ -118,7 +118,6 @@ Debt is tracked as "what is left" on each phase and in the docs' *Left* sections
 | The rate limit and queue are in process, not shared between replicas | Task 024, with the deployment |
 | A judge for text answers; the golden set on a schedule; scores as metrics | Task 025 |
 | Personal details inside free text in answers aren't masked yet | Task 032 |
-| "Wrong link" and "Split" need a corrections table with its own leak tests | Phase 45 |
 | The paged timeline test is flaky on ties | [L006](/posts/projects/personal-assistant/lessons-learned/#lesson-l006) |
 | The plan helper breaks values with `:` or `#` | [L007](/posts/projects/personal-assistant/lessons-learned/#lesson-l007) |
 | Per-user time zones | User settings |

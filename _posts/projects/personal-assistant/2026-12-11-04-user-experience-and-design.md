@@ -100,8 +100,11 @@ the page.
 - **Load more, not infinite scroll.** The timeline loads 30 records at a time on the hub's cursor.
 - **Pick lists hold no eye.** A filter by person lists members by role and their name's stand-in, because a
   dropdown option can't hold a reveal button.
-- **Corrections later.** The entity page has no "Wrong link" or "Split" yet: those need a corrections table in the
-  hub with its own leak and inference tests, and a button that does nothing would be worse than none.
+- **Corrections on the page.** Each link has a small "Wrong link" and a thing joined from several names has "Split",
+  listing the names it was joined from (each masked, with its eye). Both ask to confirm inline, not in a browser
+  dialog, because a dialog can't show a masked name. The page loads again after, and a link that's already gone says
+  so. A wrong link is personal: it disappears for me, the links my own notes gave go for everyone, and nobody else
+  loses a link of theirs.
 
 ## Responsive behavior
 {: #responsive-behavior }
@@ -162,6 +165,7 @@ The words matter because they set expectations about privacy:
 - [ ] Screenshots of every hub screen with the demo family
 - [ ] A phone check of the Ask tab against the deployed hub
 - [ ] An accessibility pass on the real screens
-- [ ] "Wrong link" and "Split" once the corrections API exists
+- [x] "Wrong link" and "Split" on the entity page, with an inline confirm
+- [ ] A phone check of "Wrong link" and "Split" on the demo workspace
 
 {% include project-nav.html %}
