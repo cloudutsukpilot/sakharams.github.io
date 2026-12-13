@@ -260,3 +260,12 @@ lessons:
     fix: "The owner now has a read policy on the users table that holds only while a setting is on. The function turns it on for its own query and back off, so the owner still reads no users anywhere else, which an existing test checks. A database test now checks that the members come back with names."
     lesson: "A SECURITY DEFINER function bypasses nothing when the table forces row-level security, so test every such function against the real database, not through a stub. Give each data path an end-to-end check that starts from what a user asks: that is how this one was found."
 
+  - id: L026
+    date: 2026-12-13
+    step: "Phase 85, step 038: precision and multi-hop evals"
+    title: "The graph had the answer, but the model was never told the relation existed"
+    tags: [llm, tool-use, evals, knowledge-graph]
+    symptom: "The graph tools reached all five held-out multi-hop answers through links read from notes, but the assistant passed only two. Asked who works at a company, it answered from the link that ties a person to the company their email address is at, and cited meetings and tasks beside the notes."
+    cause: "The extraction stage added new relations (works at, family, teaches, treated by), but the prompt and the graph tool's description still listed only the relations from app records. The model can pick only from the names it is shown, so it took the nearest one it knew. On a step that returned several people it also went on from the first one only."
+    fix: "Six new tuning questions, kept apart from the held-out set, showed both causes in their transcripts. The tool description and the prompt now name every relation with the words a question uses for it, and a rule says to take the next step for each candidate and cite only the ones that answer. The tuning set went from 9 to 16 of 18, and the held-out text questions, asked once, from 2 to 5 of 5."
+    lesson: "When a pipeline adds new kinds of data, update what the model is told about them in the same change. A tool's schema can accept a value that its description never mentions. Find the cause on a separate tuning set with transcripts, and ask the held-out set only once at the end."
