@@ -186,3 +186,24 @@ lessons:
     fix: "Both stay off behind their settings. The rule, written before the run: adopt only for a gain in the deployed mode larger than the spread, with no drop in recall and no tag losing more than 0.02."
     lesson: "Score a candidate in the mode that actually serves the answers, not only in the stage it changes, and run at least three passes so a one-pass difference isn't mistaken for a gain. A difference between two whole engines needs each part tried alone before any of it is copied."
     adrs: ["0145", "0149"]
+
+  - id: L018
+    date: 2026-12-13
+    step: "Phase 9, step 2: the portal chat"
+    title: "A model that scales to zero needs a time budget at every hop: the slowest one decides what the reader sees"
+    tags: [rag, portal, scale-to-zero, timeouts]
+    symptom: "The first question in the portal chat, asked while the chat model was scaled to zero, showed \"Failed to fetch\", then \"rag-api took too long to answer\". The model was up about ten minutes later."
+    cause: "Each hop had its own timeout and they didn't nest: the engine waited 120 s for the model gateway, the portal's backend 90 s for the engine, and the public proxy cuts a request at 100 s. The engine already returned the passages it had found when the model didn't answer, but only after 120 s, which nobody waited for."
+    fix: "The portal's backend gives the answer 55 s, then asks the engine for passages only (no model, no reranker) within 20 s, and answers \"the answer model is starting (about 5 to 10 minutes)\" with the sources found and a Retry button. A request the browser or a proxy cuts reads as the same state, not as an error. The first request keeps running and keeps the model waking up."
+    lesson: "Write the timeouts of a request path down end to end, from the browser to the model, and make each hop's budget fit inside the one in front of it. When the slow part is optional, return what the fast parts found within the budget and say plainly what is still coming."
+    adrs: ["0143"]
+
+  - id: L019
+    date: 2026-12-13
+    step: "Phase 9, step 2: the portal chat"
+    title: "On a shared GPU, a server that sizes its cache from free memory can fail because a neighbour started at the same time"
+    tags: [vllm, gpu, memory, scale-to-zero]
+    symptom: "During the same chat question the chat model's first start failed, and its log ended in a UnicodeDecodeError from deep inside PyTorch. The restart worked."
+    cause: "The UnicodeDecodeError was noise: PyTorch prints it while cleaning up at every exit, normal ones included. The failure above it was the KV cache: vLLM sizes it from the device's free memory before and after a warm-up run, and on a machine with unified memory that is the whole machine's. The reranker, woken by the same query, loaded about 7 GiB in that window, and the chat model counted it as its own. Two weeks of logs showed it wasn't rare: one cold start in six had failed this way."
+    fix: "A fixed KV cache size for the chat model, what the profile gives when nothing else moves, so its start no longer depends on what its neighbours do."
+    lesson: "Read a crash log upwards from the first error, not from its last line. When several model servers share one GPU and start on the same request, size their caches explicitly instead of letting each measure free memory while the others are loading."
