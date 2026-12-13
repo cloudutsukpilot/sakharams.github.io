@@ -213,6 +213,38 @@ reranker and the judge. The alert's margins (0.05 for retrieval, 0.10 for faithf
 mode; the regression alert went pending, fired five minutes later in Alertmanager and Slack (one alert per mode,
 measure and tag: 18), and resolved when the next normal run pushed the usual scores.
 
+**Haystack against the custom engine** (2026-12-13, [ADR 0149](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0149)).
+I rebuilt the `ops` path in Haystack 3.5 (heading splitter, fastembed's BM25, the hybrid retriever with RRF, the same
+reranker and chat model through the gateway) and indexed the blog into a scratch collection beside the live one:
+1,177 posts, 12,384 chunks, 114 s. Then both engines answered the 52 questions once per mode, with the same models,
+the same Qdrant and the same scoring code. The custom engine read the live index of the same blog commit.
+
+| Mode | recall@5 custom | recall@5 Haystack | MRR@10 custom | MRR@10 Haystack | hit@1 custom | hit@1 Haystack |
+|---|---|---|---|---|---|---|
+| `dense` | 0.827 | 0.808 | 0.736 | 0.750 | 0.692 | 0.692 |
+| `hybrid` | 0.942 | 0.942 | 0.843 | 0.865 | 0.750 | 0.808 |
+| `hybrid_rerank` | 0.981 | 0.981 | 0.933 | 0.933 | 0.885 | 0.885 |
+
+| Measure | Custom | Haystack |
+|---|---|---|
+| Faithfulness of the answers (`hybrid_rerank`, 50 of 52 scored) | 0.941 | 0.977 |
+| Warm p50 without an answer: `dense`, `hybrid`, `hybrid_rerank` | 30, 33, 248 ms | 32, 28, 162 ms |
+| Warm p50 and p95 with an answer | 3.07 s, 12.1 s | 2.60 s, 3.76 s |
+| Process memory, import time | 118 MB, 0.46 s | 937 MB, 1.14 s |
+| Editing one paragraph of a post | That chunk embedded again | Every chunk of the post embedded again, the old ones left behind |
+| Code owned for full parity | 3,830 lines | about 3,490 (9% less) |
+| Packages, installed size | 32, 111 MB | 77, 264 MB |
+| Known CVEs | 0 | 0 |
+| Major releases in a year | 1 | 9 across Haystack and its two integrations |
+
+Quality and latency come out level: the reranker hides the small differences of the stages before it, the
+reranker's GPU was shared during the run, and one pass of the judge moves a few points (the custom engine's two
+nightly runs gave 0.950 and 0.969). What decides it is the rest: about a tenth less code instead of a third, and
+every personal-space rule left to my code anyway, two of them against the framework's defaults (a runtime filter
+replaces the tenant filter; the pipeline span carries the question). ADR 0149 proposes keeping the custom engine.
+Haystack's `hybrid` put more posts first, with its own chunker and a stemming BM25: that's worth a measured try
+inside the custom engine, not a reason to switch.
+
 The nightly job adds to this from now on; I'll add a row here when a number moves, not every night.
 
 ## Checklist

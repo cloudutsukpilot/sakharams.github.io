@@ -35,7 +35,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 2. Golden set and baseline | About 50 `ops` questions tagged and scored per tag; the live baseline; platform docs as sources | 1 | In progress (baseline committed 2026-12-12) |
 | 3. Reranker | `vllm-rerank` in `gpu` behind LiteLLM; `hybrid_rerank` the `ops` default past its gate | 2 | Done (default since 2026-12-11; two follow-ups open) |
 | 4. Debug output and spans | `"debug": true` for `ops`; OpenInference spans to Phoenix, `ops` only | 1 | In progress (built, deploys with the app move) |
-| 5. Engine choice | Haystack rebuilt on the same Qdrant, models and set; one engine kept (ADR 0146) | 2, 3 | Not started |
+| 5. Engine choice | Haystack rebuilt on the same Qdrant, models and set; one engine kept (ADR 0149) | 2, 3 | In progress (measured; ADR 0149 proposed) |
 | 6. Own project and moves | Three repositories; code, plan, workloads and secrets moved | none | In progress |
 | 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | In progress |
 | 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | Done (2026-12-13) |
@@ -87,16 +87,16 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 |---|---|---|---|---|
 | 1 | `"debug": true` for `ops`: dense, sparse, fused and reranked candidates with ranks, scores and timings; refused for `personal` (task 091) | rag-platform | A debug query shows every stage; a `personal` one is a 400 | Done (2026-12-12: a live `ops` debug query showed the dense, sparse, fused and reranked stages with timings, and a cache hit with no stages) |
 | 2 | OpenInference spans for `ops` to Phoenix through the OTLP gateway | rag-platform | One `ops` query visible in Phoenix | In progress (built, deploys with phase 6 step 3) |
-| 3 | ADR 0145 accepted with the measured numbers (task 092) | homelab-gitops | The ADR's status is accepted | In progress (proposed; accepted after ADR 0146) |
+| 3 | ADR 0145 accepted with the measured numbers (task 092) | homelab-gitops | The ADR's status is accepted | In progress (proposed; accepted after ADR 0149) |
 
 ### Phase 5 steps
 {: #phase-5-steps }
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 1 | The `ops` path in Haystack on a spike branch: a scratch collection, same models, same reranker, telemetry off (task 107) | rag-platform | The prototype answers the golden set | Not started |
-| 2 | Both engines scored on quality, latency, ingest, code owned, dependencies, upgrade effort, operations, two-space rules and privacy | rag-platform | The table is in ADR 0146 | Not started |
-| 3 | One engine kept; it must keep the `personal` push API, the server-built tenant filter and the two-Qdrant split with the same tests (a hard requirement, not a criterion) | homelab-gitops | ADR 0146 accepted | Not started |
+| 1 | The `ops` path in Haystack on a spike branch: a scratch collection, same models, same reranker, telemetry off (task 107) | rag-platform | The prototype answers the golden set | Done (2026-12-13) |
+| 2 | Both engines scored on quality, latency, ingest, code owned, dependencies, upgrade effort, operations, two-space rules and privacy | rag-platform | The table is in ADR 0149 | Done (2026-12-13) |
+| 3 | One engine kept; it must keep the `personal` push API, the server-built tenant filter and the two-Qdrant split with the same tests (a hard requirement, not a criterion) | homelab-gitops | ADR 0149 accepted | In progress (proposed: keep the custom engine) |
 
 ### Phase 6 steps
 {: #phase-6-steps }
@@ -158,7 +158,7 @@ the deployment switches it off. Retrofitting isolation into a working engine is 
 | `ops` live in `ai` | 2026-12-10 | The pipeline runs end to end on local models: 1,173 documents, 11,160 chunks |
 | Hybrid and cache live | 2026-12-11 | Keyword questions stop failing; a repeat costs no search |
 | Reranker default | 2026-12-11 | MRR@10 0.848 to 0.933 on 52 live questions, p95 still 0.17 s |
-| Engine choice | Planned | Custom or Haystack, measured side by side |
+| Engine measured | 2026-12-13 | Haystack matched quality and latency but owned only 9% less code and kept no privacy rule itself: keep the custom engine (proposed) |
 | First consumer | Planned | An agent or the portal cites `ops` in real use |
 
 > **TODO:** Target dates for the engine choice and the first consumer. The plan's own estimate is weeks 3 and 4 for
@@ -181,7 +181,7 @@ Three rules, in this order:
 
 1. **Measure before adding.** A stage without a number doesn't ship (that's why the golden set came before the
    reranker, and the reranker only stayed after its gate).
-2. **Decide the engine before building on it.** The console and the consumers wait for ADR 0146, so nothing is
+2. **Decide the engine before building on it.** The console and the consumers wait for ADR 0149, so nothing is
    built twice if Haystack wins.
 3. **Isolation is not negotiable.** Any change that touches `personal` keeps the push API, the tenant filter and the
    two-Qdrant split, whichever engine wins.
@@ -210,7 +210,7 @@ memory on the DGX Spark and my time.
 | Risk | Likelihood | Mitigation |
 |---|---|---|
 | A bug in the shared engine leaks `personal` data | Low, high impact | Separate store, key and realm; server-built filter checked twice; tests that read logs, spans and Redis |
-| Haystack wins and the console is rebuilt | Medium | Console and consumers wait for ADR 0146 |
+| Haystack wins and the console is rebuilt | Medium | Console and consumers wait for ADR 0149 |
 | The reranker competes for GPU memory | Medium | 0.06 slice, scale to zero, the model arbiter admits it |
 | Cache serves a wrong answer to a near-duplicate question | Medium | Threshold 0.92 between 0.88 (different) and 0.94 (paraphrase); raise it if it shows up |
 | Workload move restarts Qdrant and costs a full re-index | Low | Stateless first, stateful last, adopt without touching |

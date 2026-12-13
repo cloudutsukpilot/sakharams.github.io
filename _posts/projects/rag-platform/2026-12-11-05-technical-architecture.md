@@ -54,9 +54,12 @@ its own gateway keys and a different Keycloak realm; it's drawn in
 | Reranker | Qwen3-Reranker-0.6B | bge-reranker-v2-m3 | Same MRR@10 offline (0.982), and bge's code path crashes in the pinned vLLM build ([L005](/posts/projects/rag-platform/lessons-learned/#lesson-l005)) |
 | Tokens | Keycloak client credentials, PyJWT | Static bearer keys | Short-lived and attributable (platform ADR 0029) |
 
-The one framework question still open is whether Haystack would replace the custom engine. It will be measured
-side by side, and the rule for switching was written before measuring: at least as good on quality and latency,
-every two-space and privacy check kept, and about a third less code to own.
+The one framework question was whether Haystack would replace the custom engine. It was measured side by side on
+2026-12-13, against a rule written before measuring: at least as good on quality and latency, every two-space and
+privacy check kept, and about a third less code to own. Haystack matched the quality and the latency, but full
+parity would own only 9% less code, and every personal-space rule would still be ours, two of them against
+Haystack's defaults. ADR 0149 proposes keeping the custom engine; the numbers are in
+[Quality Assurance](/posts/projects/rag-platform/10-quality-assurance/#metrics-before-and-after).
 
 ## API and integration architecture
 {: #api-and-integration-architecture }
@@ -200,9 +203,9 @@ this project:
 | [0143](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0143) | One RAG engine for the platform, with an ops space and a personal space | Accepted |
 | [0144](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0144) | First version: state in the index, tokens per realm, a server-built personal filter (amended: hybrid, rerank client, `ops` cache) | Accepted |
 | [0145](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0145) | A reranker on the gpu cluster, an `ops` debug output and an operator console | Proposed |
-| 0146 | Keep the custom engine or move to Haystack | To be written (Phase 5) |
+| [0149](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0149) | Keep the custom engine after measuring Haystack against it (planned as 0146) | Proposed |
 
-ADR 0145 stays proposed until ADR 0146 settles the engine, although its reranker part is live: the reranker passed
+ADR 0145 stays proposed until ADR 0149 settles the engine, although its reranker part is live: the reranker passed
 the gate the ADR set for it.
 
 ## Checklist
@@ -213,7 +216,7 @@ the gate the ADR set for it.
 - [x] Degraded mode for each dependency written down
 - [x] ADRs linked from one table
 - [ ] Load target and a load test
-- [ ] ADR 0146 written and accepted
+- [ ] ADR 0149 written and accepted (written 2026-12-13, proposed)
 - [ ] ADR 0145 accepted with the measured numbers
 - [ ] The `personal` space's second Qdrant placed and sized
 

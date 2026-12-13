@@ -658,7 +658,7 @@ BFF, almost no client state.
 If the interviewer insists on a classic SPA, I'd describe that console as React with a router and a query library,
 because the data is all server state.
 
-> **TODO:** Pick the console's UI stack after ADR 0146.
+> **TODO:** Pick the console's UI stack after ADR 0149.
 {: .prompt-warning }
 
 Deeper: [information architecture](/posts/projects/rag-platform/04-user-experience-and-design/#information-architecture).
@@ -2987,11 +2987,11 @@ Deeper: [roadmap](/posts/projects/rag-platform/03-product-planning/#product-road
 As MADR files in the platform's ADR log, published on this blog in the
 [Cloudutsuk Platform ADR post](/posts/projects/cloudutsuk-platform/architecture-decision-records/), so there's one copy
 of each decision. The engine's are 0143 (one engine, two spaces), 0144 (first version, amended for hybrid and the
-cache), 0145 (reranker, debug output, console; proposed), with 0010 and 0011 underneath, and 0146 (custom or
+cache), 0145 (reranker, debug output, console; proposed), with 0010 and 0011 underneath, and 0149 (custom or
 Haystack) to come.
 
 Governance rules I follow: an ADR before a change of direction; amendments in the ADR itself with a date; an ADR stays
-proposed until its gate is measured (0145 waits for 0146); and a rule for a decision written before the measurement,
+proposed until its gate is measured (0145 waits for 0149); and a rule for a decision written before the measurement,
 so the data decides, not the author.
 
 Deeper: [ADRs](/posts/projects/rag-platform/05-technical-architecture/#architectural-decision-records).
@@ -3194,7 +3194,7 @@ happen.
 Next is a decision, then the features that wait on it.
 
 1. **Engine choice (Phase 5):** Haystack rebuilt on the same Qdrant, models and golden set, scored on nine criteria,
-   one engine kept in ADR 0146. Whatever wins keeps the personal push API, the tenant filter and the two-Qdrant split.
+   one engine kept in ADR 0149. Whatever wins keeps the personal push API, the tenant filter and the two-Qdrant split.
 2. **Console (Phase 7):** follow one query through every stage, re-index from a UI, live traffic.
 3. **Evals and alerts (Phase 8):** nightly golden set and faithfulness to Mimir, alerts on a drop.
 4. **Consumers (Phase 9):** `mcp-rag` for the wardens agents, the portal chat, Hermes, RCAs as a source.

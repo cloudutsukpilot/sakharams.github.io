@@ -123,7 +123,7 @@ The answer prompt asks the model to cite only the passages given and to say when
 - [x] Error codes are specific and leak no input
 - [x] The query flow is drawn, cache hit included
 - [x] Response names the fallback when the reranker was cold
-- [ ] Console wireframe after ADR 0146
+- [ ] Console wireframe after ADR 0149
 - [ ] Console UI stack chosen
 - [ ] A usability check of the console with someone other than the owner
 
