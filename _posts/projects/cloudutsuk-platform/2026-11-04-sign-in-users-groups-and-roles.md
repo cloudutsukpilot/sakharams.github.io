@@ -112,7 +112,9 @@ userinfo response.
 Some apps have no sign-in of their own, or one that can't be trusted with the job. Headlamp (a Kubernetes
 UI that holds a cluster-admin kubeconfig for every cluster) and the agent operator console are examples.
 They sit behind an `oauth2-proxy` that does the OIDC flow with a confidential client and checks the
-`groups` claim before it forwards anything.
+`groups` claim before it forwards anything. The members-only blog site (ADR 0147) works the same way: an
+`oauth2-proxy` sidecar in front of a static site, so members sign in with Keycloak and never touch Cloudflare
+Access.
 
 ### Per-app gates in Keycloak
 
@@ -132,6 +134,7 @@ One table decides who passes each gate:
 | Hermes, Job Hunter, Headlamp, Temporal UI, Wardens console | `platform-admins` and the app's own `-admin` group |
 | LiteLLM | `platform-admins`, `litellm-admin`, `litellm-editor`, `litellm-viewer` |
 | Shorts Studio, Homarr, Zot registry | All six: the three platform-wide groups and the app's three |
+| Members blog site | `platform-admins`, `blog-admin`, `blog-viewer` |
 
 The table is the source of truth in both directions: applying it also takes the role away from any group
 no longer listed. That's what makes tightening an app as safe as opening one.
@@ -152,7 +155,7 @@ application. Access is an OIDC client of Keycloak too (`cloudflare-access`, conf
 | `groups` | Members of the groups the application lists | Almost every app, with the same groups it maps to roles |
 | `admins` | Members of `platform-admins` | The catch-all, the status page, the Qdrant dashboard |
 | `keycloak` | Anyone who can sign in to the realm | The System Design Canvas |
-| `bypass` | Everyone, no sign-in | The issuer itself, and endpoints that machines call |
+| `bypass` | Everyone, no sign-in | The issuer itself, endpoints that machines call, and the members blog site (its own oauth2-proxy and Keycloak gate do the checking, so members take no Access seat) |
 
 A catch-all application on `*.example.com` uses `admins`, and Access always applies the most specific
 hostname match. So a new route added to the tunnel without its own application is still private. It
