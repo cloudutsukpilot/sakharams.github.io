@@ -143,3 +143,13 @@ lessons:
     cause: "rag-api is built to answer while a model wakes: a rerank failure keeps the fused order, an unavailable chat model returns the passages with an error. That's right for a person asking a question and wrong for a measurement."
     fix: "The job notices both: a query that comes back with a fallback is asked again after the reranker's cooldown, up to a limit, and any left are counted as a gauge; an answer that says model_unavailable is retried every 30 seconds while the model starts (about four minutes from zero). The job's deadline covers both."
     lesson: "An eval of a system with graceful fallbacks must read the fallback flags in every response and either wait or report them; otherwise the scores quietly measure the degraded path."
+
+  - id: L014
+    date: 2026-12-13
+    step: "Phase 2, step 4: GitHub reads with a token"
+    title: "Anonymous GitHub API calls share 60 an hour with everything else on the home connection: a scheduled job needs its own token"
+    tags: [github, rate-limit, cronjob, ingest]
+    symptom: "The six-hourly index run failed twice in a row one night with \"GitHub answered 403\". A re-run twenty minutes later indexed fine, and nothing in the code or the blog had changed."
+    cause: "The indexer read the public blog repository without a token. GitHub allows 60 anonymous API calls an hour per IP address, and every machine and tool at home goes out through the same address, so the job's few calls landed after the hour's budget was already spent. The 403 was the rate limit, not a permission problem, and the retry only handled 429 and 5xx answers."
+    fix: "The job reads GitHub with the installation token of a read-only GitHub App (contents and metadata read, installed on the two repositories it indexes), minted and refreshed by External Secrets from a key in the secret store: 5,000 calls an hour of its own. A 403 or 429 that says the limit is spent is waited out until the reset GitHub names, within a budget that keeps the job inside its deadline; any other 403 still fails at once. The same token reads the private repository of the platform's ADRs and runbooks."
+    lesson: "A scheduled job that calls a rate-limited API anonymously works in testing and fails at random in production, depending on what else shares the address. Give it its own identity from the first run, and treat a rate-limit answer by its headers, not its status code: GitHub uses 403 for both \"no access\" and \"come back later\"."

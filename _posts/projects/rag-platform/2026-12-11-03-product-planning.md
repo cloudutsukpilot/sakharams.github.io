@@ -69,7 +69,8 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 |---|---|---|---|---|
 | 1 | The golden set grown from 28 to 52 questions, tagged `keyword` or `semantic` plus topics, scored per tag (task 089) | rag-platform | `evaluate()` reports every tag | Done (2026-12-10) |
 | 2 | The live baseline: the set through the gateway against the live index, per mode, the report committed | rag-platform | `golden/baseline.yaml` committed | Done (2026-12-12: the nightly job's first run, see [the metrics](/posts/projects/rag-platform/10-quality-assurance/#metrics-before-and-after)) |
-| 3 | Platform ADRs, runbooks and READMEs as `ops` sources (task 090) | homelab-gitops | Runbook questions join the golden set and score | Not started (waits on the owner: the read path for a private repository) |
+| 3 | Platform ADRs, runbooks and READMEs as `ops` sources (task 090): read with the same read-only GitHub App token as the blog, the files checked for secret values and personal data first | homelab-gitops | Runbook questions join the golden set and score | In progress (2026-12-13: the sources and the token's wiring are written; they go live once I create and install the read-only App) |
+| 4 | The index run reads GitHub with a read-only App's installation token and waits out a spent rate limit until its reset, inside the job's deadline (task 117) | rag-platform, infra-local, homelab-gitops | Four scheduled index runs in a row complete | In progress (2026-12-13: the code is merged; the token waits on the App, see [L014](/posts/projects/rag-platform/lessons-learned/#lesson-l014)) |
 
 ### Phase 3 steps
 {: #phase-3-steps }
