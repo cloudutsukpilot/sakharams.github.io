@@ -184,6 +184,11 @@ knows who you are, an act you ask for can run as you instead of borrowing the se
 | 5c | Network: the NetworkPolicy reviewer reports namespaces without a default-deny each week and the flows a policy pull request opens and closes ([ADR-0060](/posts/projects/platform-wardens/architecture-decision-records/#adr-0060)) | `warden-network-policy-reviewer` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.0 built on recorded MCP answers, registry entry approved; not deployed) |
 | 5d | Network: the exposure auditor lists what the internet can reach and checks it against the intended-exposure list ([ADR-0060](/posts/projects/platform-wardens/architecture-decision-records/#adr-0060)) | `warden-exposure-auditor` | The agent passes G2 and runs in shadow | Qualify, L0 (2026-12-13: 0.2.0 built on recorded MCP answers, registry entry approved; no MCP grants until the Tailscale and cloud network reads are reviewed) |
 | 5e | Network: the address space planner keeps the CIDR inventory, reports overlaps and nearly-full subnets, and proposes the next free range ([ADR-0060](/posts/projects/platform-wardens/architecture-decision-records/#adr-0060)) | `warden-address-space-planner` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.0 built on recorded MCP answers, registry entry approved; not deployed) |
+| 6a | Security: the identity access reviewer lists who holds privileged access across the identity provider, the clouds, Kubernetes and GitHub each month and recommends what to remove, narrow or make eligible ([ADR-0063](/posts/projects/platform-wardens/architecture-decision-records/#adr-0063)) | `warden-identity-access-reviewer` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.0 built on recorded MCP answers; registry entry not yet approved; not deployed) |
+| 6b | Security: secrets hygiene finds credentials that expire soon, are too old or have leaked, from their metadata only, with the rotation steps ([ADR-0063](/posts/projects/platform-wardens/architecture-decision-records/#adr-0063)) | `warden-secrets-hygiene` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.0 built on recorded MCP answers; registry entry not yet approved; not deployed) |
+| 6c | Security: the supply chain guard checks every running image is from our registry, pinned, signed and attested, and reviews workflow and Dockerfile pull requests ([ADR-0063](/posts/projects/platform-wardens/architecture-decision-records/#adr-0063)) | `warden-supply-chain-guard` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.1 built on recorded MCP answers; registry entry not yet approved; not deployed) |
+| 6d | Security: the cloud config auditor maps each failed CIS benchmark check to the Terraform that manages the resource and proposes the change as a diff ([ADR-0063](/posts/projects/platform-wardens/architecture-decision-records/#adr-0063)) | `warden-cloud-config-auditor` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.1 built on recorded MCP answers; registry entry not yet approved; not deployed) |
+| 6e | Security: security signal triage decides whether a security event is expected, needs review or is urgent, with the containment step a person takes ([ADR-0063](/posts/projects/platform-wardens/architecture-decision-records/#adr-0063)) | `warden-security-signal-triage` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.1 built on recorded MCP answers; registry entry not yet approved; not deployed) |
 
 Steps 2 to 4 are repositories, not agents. On 2026-12-04 the SRE skills work (Phase 0 step 17) gave ten
 catalog agents a repository from the template with their playbooks as skills, so the know-how is in place
@@ -194,6 +199,13 @@ agent and domain (4a to 4e), since each expands its domain the way security and 
 Steps 5a to 5e are the five read-only network agents, each in its own repository at L0. Unlike the catalog agents above,
 they are built: on 2026-12-13 each passed its evals on recorded MCP answers. None reads a live system yet; that waits
 on the Tailscale server, the cloud network reads and the wider Kubernetes read role, then a shadow deployment each.
+
+Steps 6a to 6e are the five read-only security agents, each in its own repository at L0 in a new security cell
+([ADR-0063](/posts/projects/platform-wardens/architecture-decision-records/#adr-0063)). Like the network agents, they
+were built on 2026-12-13 and pass their evals on recorded MCP answers. Every check is deterministic code, the homelab
+model only words the result, and no agent ever reads a secret's value. Their findings are planned to feed the security
+posture agent's weekly ranking (step 2), so an owner sees one list. None reads a live system yet; that waits on review
+of their MCP reads, a registry approval each and then a shadow deployment.
 
 > **TODO:** In what order are the ten skills-only agents built (Phase 1 step 7a, Phase 2 step 9, Phase 3
 > step 2 and Phase 4 steps 2 to 4e)?

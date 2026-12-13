@@ -1,4 +1,4 @@
-# Ported from platform-wardens diagrams/wardens-call-map/diagram.yml (2026-11-25; network agents 2026-12-13); icons mapped to the blog's logos
+# Ported from platform-wardens diagrams/wardens-call-map/diagram.yml (2026-11-25; network agents and security agents 2026-12-13); icons mapped to the blog's logos
 # and the how-doc references dropped. Edit the source in platform-wardens and port again, so the two stay the same.
 # Call map: which Python function in an agent calls which function in the wardens framework, and which checks,
 # guardrails and LLM practices run on the way. Traced on platform-wardens main (2026-11-09; stack-author's breaker and tool guard updated 2026-11-16;
@@ -14,8 +14,13 @@
 # Network agents (platform-wardens phase 90, added 2026-12-13): the five agents, their MCP servers behind mcp-guard and
 # their handoffs, in the Network agents view, drawn from each warden-<agent> repository's manifest.yaml (0.2.0, built on
 # recorded MCP answers, not deployed). Dashed arrows are planned: a grant or a handoff one side doesn't allow yet.
+# Security agents (platform-wardens phase 105, decision 0063, added 2026-12-13): the five agents, their MCP servers behind
+# mcp-guard and their handoffs (security-signal-triage to identity-access-reviewer, secrets-hygiene and change-correlator;
+# cloud-config-auditor to terraform-drift; the findings to security-posture), in the Security agents view, drawn from each
+# warden-<agent> repository's manifest.yaml (0.2.0, stage build, L0, no actions, built on recorded MCP answers, not
+# deployed). Same rule: dashed is planned.
 title: wardens call map
-description: "Which agent function calls which wardens function, and the checks, guardrails and LLM practices that run on the way, replayed as eight use cases; the Network agents view adds the five network agents, their MCP servers and handoffs."
+description: "Which agent function calls which wardens function, and the checks, guardrails and LLM practices that run on the way, replayed as eight use cases; the Network agents and Security agents views add the five network and five security agents, their MCP servers and handoffs."
 level: 1
 levels: [Context, Agents & modules, Files, Functions & checks]
 accent: "#2563EB"
@@ -28,6 +33,7 @@ views:
   - {id: llm, label: LLM practices, icon: cpu}
   - {id: evidence, label: Evidence, icon: chart}
   - {id: network, label: Network agents, icon: globe}
+  - {id: security, label: Security agents, icon: lock}
 
 certs:
   le-home:
@@ -434,6 +440,62 @@ nodes:
               how: "Python ipaddress code computes overlaps and allocations; the model never chooses a CIDR. MCP: github (infra-local's k3d stacks), kubernetes (Nodes, ServiceCIDRs), metrics."
               api: "`warden-address-space-planner` · capability `network.addressspace.plan`"
 
+      - id: security
+        label: Security agents
+        sub: "phase 105 · L0 · 0.2.0"
+        icon: lock
+        status: built
+        facts:
+          summary: "Five read-only security agents in the security cell, each in its own warden-<agent> repository: access review, credential hygiene, supply chain, cloud configuration, security event triage."
+          how: "Built on recorded MCP answers (2026-12-13); not deployed yet, so nothing starts them. Every check is deterministic code; one local-model explain stage words the result and never picks a target or a verdict. Metadata only: no secret value is ever read. Every read goes through wardens.mcp: LiteLLM's /mcp, then mcp-guard, then the server."
+          api: "ADR 0063 · platform-wardens phase 105 · cell `security`"
+        children:
+          - id: sec_access
+            label: identity-access-reviewer
+            sub: "monthly · L0 · build"
+            icon: users
+            status: built
+            facts:
+              summary: "Reviews who holds privileged access in Entra, Azure, GCP, Kubernetes, GitHub and OpenBao, and what is stale, excessive, weak or unreviewed; checks one assignment a security event names."
+              how: "Rules decide privileged, stale and excessive; one finding per flagged assignment, one report per owner. MCP: entra, azure-extras, github-extras, github, kubernetes, openbao, gcp (AWS and GCP IAM reads once reviewed, task 138)."
+              api: "`warden-identity-access-reviewer` · `security.access.review`, `security.access.check`"
+          - id: sec_secrets
+            label: secrets-hygiene
+            sub: "daily · L0 · build"
+            icon: lock
+            status: built
+            facts:
+              summary: "Finds credentials that expire soon, are past their rotation period or unused, explains a secret scanning alert, and gives the rotation steps."
+              how: "Metadata only (type, owner, created, expires, last used): never a secret's value; a leak is named by its type and location. MCP: entra, github-extras, openbao, security-findings, github (AWS and GCP keys once reviewed, task 138)."
+              api: "`warden-secrets-hygiene` · `security.secrets.audit`, `security.secrets.leak`"
+          - id: sec_supply
+            label: supply-chain-guard
+            sub: "daily · L0 · build"
+            icon: package
+            status: built
+            facts:
+              summary: "Checks that every running image is from our registry, pinned, signed and attested with an SBOM, and that the workflows that build them are safe; reviews a workflow or Dockerfile pull request."
+              how: "Rules over the running images and the workflow files; signer, provenance and SBOM status are reported as not checked until their tools exist. MCP: kubernetes, security-findings, github (zot referrers planned)."
+              api: "`warden-supply-chain-guard` · `security.supplychain.audit`, `security.supplychain.review`"
+          - id: sec_cloudcfg
+            label: cloud-config-auditor
+            sub: "weekly · L0 · build"
+            icon: cloud
+            status: built
+            facts:
+              summary: "Maps the weekly CIS benchmark scan's failed checks in Azure, AWS and GCP, and the Cloudflare zones' managed WAF, to the Terraform that manages each resource and proposes the change as a diff."
+              how: "Code finds the resource and its Terraform; accepted risks come from wardens-deploy; a check that came back after a fix is handed to terraform-drift. MCP: security-findings, github (infra repositories), azure-extras, aws, gcp, cloudflare."
+              api: "`warden-cloud-config-auditor` · capability `security.cloudconfig.audit`"
+          - id: sec_signal
+            label: security-signal-triage
+            sub: "on event · L0 · build"
+            icon: bell
+            status: built
+            facts:
+              summary: "For one security event: expected (a planned change by the right person), needs review, or urgent, with the containment step a person takes."
+              how: "Rules decide the verdict; the model may only raise it, never lower it. Hands the actor, the leak or the change to the agent that owns it. MCP: entra, aws, github-extras (the log servers of phase 75 and kubernetes once reviewed)."
+              api: "`warden-security-signal-triage` · capability `security.signal.triage`"
+
       - id: triage
         label: incident-triage
         sub: "on alert"
@@ -461,6 +523,15 @@ nodes:
           summary: "Finds who changed a cloud resource and when; accepts handoffs from any agent (read-only)."
           how: "Drawn here only as a handoff target; its own calls are not traced in this map."
           api: "`warden-change-correlator` · capability `change.correlate`"
+      - id: posture
+        label: security-posture
+        sub: "weekly · task 100"
+        icon: chart
+        status: built
+        facts:
+          summary: "Ranks the open security findings by owner each week and says the order to fix them."
+          how: "Drawn here only as the reader of the security agents' findings (ADR 0063 point 9); how it reads them, through MCP, is settled in its build (task 100)."
+          api: "`warden-security-posture`"
 
   - id: wardens
     label: wardens framework
@@ -1024,7 +1095,7 @@ nodes:
     icon: server
     status: built
     facts:
-      summary: "The servers the network agents read through. Each listens on its pod's loopback only; mcp-guard in front checks every call."
+      summary: "The servers the network and security agents read through. Each listens on its pod's loopback only; mcp-guard in front checks every call."
       how: "LiteLLM calls each one as a named MCP server; tools show as <server>-<tool>. Read-only tools, bounded arguments (decision 0051)."
       api: "`mcp-<server>.wardens.home.cloudutsuk.com/mcp`"
     children:
@@ -1079,9 +1150,9 @@ nodes:
         icon: git
         status: built
         facts:
-          summary: "GitHub's own server, read-only here: pull requests and file contents."
+          summary: "GitHub's own server, read-only here: pull requests, file contents and code search."
           how: "The shared server's GitHub App identity; the grants name the repositories each agent may read."
-          api: "tools `pull_request_read`, `get_file_contents`, `actions_get`"
+          api: "tools `pull_request_read`, `get_file_contents`, `actions_get`, `search_code`, `get_repository_tree`"
       - id: mcp_tailscale
         label: tailscale
         sub: "mcp-tailscale"
@@ -1100,6 +1171,69 @@ nodes:
           summary: "Planned: security rules, public IPs, load balancers, DNS zones, VNets, VPCs and subnets in the three clouds."
           how: "New read tools in our existing cloud servers, each on its own read-only identity; in review (task 119)."
           api: "tools `security_rule_list`, `public_ip_list`, `load_balancer_list`, `dns_zone_list`"
+      - id: mcp_entra
+        label: entra
+        sub: "mcp-entra"
+        icon: users
+        status: built
+        facts:
+          summary: "Our own read-only Entra server: directory roles, sign-in activity, app permissions and consents, app credential metadata, user and service principal lookup."
+          how: "Its own read-only identity; credential reads return dates and ids, never a secret's text. The user lookups are sensitive grants."
+          api: "tools `directory_role_assignments`, `sign_in_activity`, `app_consent_grants`, `app_credentials`, `users_find`, `service_principal_find`"
+      - id: mcp_ghx
+        label: github-extras
+        sub: "mcp-github-extras"
+        icon: git
+        status: built
+        facts:
+          summary: "Our own GitHub organisation reads the shared server lacks: members and their 2FA, outside collaborators, repository admins, deploy keys, repository events."
+          how: "A read-only GitHub App; deploy keys come back as metadata, never the key."
+          api: "tools `org_members`, `outside_collaborators`, `repository_admins`, `deploy_keys`, `repository_events`"
+      - id: mcp_openbao
+        label: openbao
+        sub: "mcp-openbao"
+        icon: lock
+        status: built
+        facts:
+          summary: "Our own OpenBao server: KV metadata (age, versions, rotation period), auth roles and policies."
+          how: "Its token's policy denies every data/ path, so no secret value can be read (task 137)."
+          api: "tools `kv_metadata`, `auth_roles`, `policies`"
+      - id: mcp_secfind
+        label: security-findings
+        sub: "mcp-security-findings"
+        icon: shield
+        status: built
+        facts:
+          summary: "Our own findings server: secret scanning alerts, the weekly CIS scan's results, Kyverno policy reports, Dependency-Track project status."
+          how: "Drops a secret scanning alert's secret field at the server, so an agent sees only the type and location (tasks 095, 139)."
+          api: "tools `secret_scanning_alerts`, `cloud_posture_findings`, `policy_reports`, `patch_status`"
+      - id: mcp_clouds
+        label: cloud servers
+        sub: "aws · gcp · azure-extras"
+        icon: cloud
+        status: built
+        facts:
+          summary: "Our own cloud servers, for the security agents: one resource's configuration, an asset search, a fixed Resource Graph query, CloudTrail management events, project names."
+          how: "Each on its own read-only identity. The IAM reads (credential report, role last used, service account keys, IAM policy) are in review (task 138)."
+          api: "tools `resource_get`, `asset_search`, `resource_graph_query`, `cloudtrail_lookup`, `project_list`"
+      - id: mcp_zot
+        label: zot
+        sub: "mcp-zot"
+        icon: package
+        status: planned
+        facts:
+          summary: "Planned for supply-chain-guard: an image's referrers (signature, provenance, SBOM) in our registry."
+          how: "mcp-zot exists; the referrers read is new (task 144). Until then signer, provenance and SBOM are reported as not checked."
+          api: "tool `image_referrers` (planned)"
+      - id: mcp_logs
+        label: log servers
+        sub: "azure-logs · aws-logs · gcp-logs"
+        icon: search
+        status: planned
+        facts:
+          summary: "Planned for security-signal-triage: the event's related audit log lines, by template queries only."
+          how: "Built by phase 75 (log-analysis); until then triage reads CloudTrail and the repository's events only."
+          api: "tools `monitor_workspace_log_query`, `logs_insights_query`, `log_entries_list`"
 
 edges:
   # --- worker start-up ---
@@ -1336,17 +1470,17 @@ edges:
   - {id: n_address_gw, from: net_address, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: network,
      why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
      detail: "Grants: github get_file_contents (infra-local's k3d stacks); kubernetes resources_list (Nodes, ServiceCIDRs); metrics query. tailscale and cloud reads once reviewed.", certs: le-home}
-  - {id: n_gw_guard, from: litellm, to: mcp_guard, proto: HTTPS, port: 443, label: tools/call + signed JWT, view: network,
+  - {id: n_gw_guard, from: litellm, to: mcp_guard, proto: HTTPS, port: 443, label: tools/call + signed JWT, view: [network, security],
      why: "Every MCP call: LiteLLM signs a short-lived token naming the agent and the tool and calls the server's Ingress.", certs: le-home}
   - {id: n_g_netprobe, from: mcp_guard, to: mcp_netprobe, proto: HTTP, label: allowed tool, view: network,
      why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
-  - {id: n_g_cloudflare, from: mcp_guard, to: mcp_cloudflare, proto: HTTP, label: allowed tool, view: network,
+  - {id: n_g_cloudflare, from: mcp_guard, to: mcp_cloudflare, proto: HTTP, label: allowed tool, view: [network, security],
      why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
-  - {id: n_g_kube, from: mcp_guard, to: mcp_kube, proto: HTTP, label: allowed tool, view: network,
+  - {id: n_g_kube, from: mcp_guard, to: mcp_kube, proto: HTTP, label: allowed tool, view: [network, security],
      why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
   - {id: n_g_metrics, from: mcp_guard, to: mcp_metrics, proto: HTTP, label: allowed tool, view: network,
      why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
-  - {id: n_g_github, from: mcp_guard, to: mcp_github, proto: HTTP, label: allowed tool, view: network,
+  - {id: n_g_github, from: mcp_guard, to: mcp_github, proto: HTTP, label: allowed tool, view: [network, security],
      why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
   - {id: n_g_tailscale, from: mcp_guard, to: mcp_tailscale, proto: HTTP, label: "allowed tool · planned", view: network, dashed: true,
      why: "Planned: in review, not deployed yet.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
@@ -1366,6 +1500,49 @@ edges:
      why: "Who opened an Azure or AWS exposure: both manifests allow it; it runs once exposure-auditor is deployed.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
   - {id: n_h_author_addr, from: author, to: net_address, kind: control, label: "network.addressspace.plan · planned", view: network, dashed: true,
      why: "Planned: stack-author asks for a free range for a new network; the planner accepts it, stack-author's mayRequest doesn't list it yet.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+
+  # --- security agents (phase 105, 2026-12-13): agent -> LiteLLM /mcp -> mcp-guard -> server; handoffs; findings ---
+  - {id: s_access_gw, from: sec_access, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: security,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: entra directory_role_assignments, sign_in_activity, app_consent_grants, users_find, service_principal_find; azure-extras resource_graph_query; github-extras org_members, outside_collaborators, repository_admins, deploy_keys; github search_repositories; kubernetes resources_list (RoleBindings, ClusterRoleBindings); openbao auth_roles, policies; gcp project_list. AWS and GCP IAM reads once reviewed (task 138).", certs: le-home}
+  - {id: s_secrets_gw, from: sec_secrets, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: security,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: entra app_credentials; github-extras deploy_keys; openbao kv_metadata; security-findings secret_scanning_alerts; github search_code. AWS access keys and GCP service account keys once reviewed (task 138). Metadata only: no tool returns a secret's value.", certs: le-home}
+  - {id: s_supply_gw, from: sec_supply, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: security,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: kubernetes resources_list (Pods, Namespaces; image fields only kept); security-findings policy_reports, patch_status; github get_repository_tree, get_file_contents, pull_request_read, search_repositories, list_tags. zot image_referrers and security-findings sbom_status once built.", certs: le-home}
+  - {id: s_cloudcfg_gw, from: sec_cloudcfg, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: security,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: security-findings cloud_posture_findings; github search_code, get_file_contents (the infra repositories); azure-extras resource_get; aws resource_get; gcp asset_search; cloudflare zone_get, ruleset_list. The pull request comment (add_issue_comment) is granted only at promotion.", certs: le-home}
+  - {id: s_signal_gw, from: sec_signal, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: security,
+     why: "Every read the agent makes: wardens.mcp calls LiteLLM's /mcp with the agent's MCP-only key; no SDK, no credential in the pod.",
+     detail: "Grants: entra users_find, directory_role_assignments; aws cloudtrail_lookup; github-extras repository_events, org_members. The phase 75 log servers and kubernetes resources_get once reviewed.", certs: le-home}
+  - {id: s_g_entra, from: mcp_guard, to: mcp_entra, proto: HTTP, label: allowed tool, view: security,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: s_g_ghx, from: mcp_guard, to: mcp_ghx, proto: HTTP, label: allowed tool, view: security,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: s_g_openbao, from: mcp_guard, to: mcp_openbao, proto: HTTP, label: allowed tool, view: security,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: s_g_secfind, from: mcp_guard, to: mcp_secfind, proto: HTTP, label: allowed tool, view: security,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: s_g_clouds, from: mcp_guard, to: mcp_clouds, proto: HTTP, label: allowed tool, view: security,
+     why: "Each call the guard lets through: the token, the tool and its arguments passed.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: s_g_zot, from: mcp_guard, to: mcp_zot, proto: HTTP, label: "allowed tool · planned", view: security, dashed: true,
+     why: "Planned: the referrers read is not built yet (task 144).", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: s_g_logs, from: mcp_guard, to: mcp_logs, proto: HTTP, label: "allowed tool · planned", view: security, dashed: true,
+     why: "Planned: built by phase 75, not granted to security-signal-triage yet.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
+  - {id: s_h_signal_access, from: sec_signal, to: sec_access, kind: control, label: security.access.check, view: security,
+     why: "A new privileged assignment: check that one assignment at once. Both manifests allow it; it runs once the agents are deployed.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: s_h_signal_secrets, from: sec_signal, to: sec_secrets, kind: control, label: security.secrets.leak, view: security,
+     why: "A secret scanning alert or a push-protection bypass: name the leak and the rotation. Both manifests allow it; it runs once the agents are deployed.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: s_h_signal_corr, from: sec_signal, to: correlator, kind: control, label: change.correlate, view: security,
+     why: "What changed and who did it: a matching merged pull request or apply makes the event expected. change-correlator accepts from any agent; it runs once triage is deployed.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: s_h_corr_cloudcfg, from: correlator, to: sec_cloudcfg, kind: control, label: "security.cloudconfig.audit · planned", view: security, dashed: true,
+     why: "Planned: audit one resource after a cloud change event; cloud-config-auditor accepts it, change-correlator's mayRequest doesn't list it yet.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: s_h_cloudcfg_drift, from: sec_cloudcfg, to: drift, kind: control, label: "terraform.drift.explain", view: security,
+     why: "A check fixed before that came back is configuration drift: cloud-config-auditor suggests it and terraform-drift 0.9.2 admits security.cloudconfig.audit (no trusted acts: an act still waits for approval).", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: s_findings_posture, from: security, to: posture, kind: data, label: "open findings · planned", view: security, dashed: true,
+     why: "Planned: each finding carries a stable key, an owner and a severity; security-posture's weekly run ranks the security cell's open findings by owner (ADR 0063 point 9, task 100).", certs: {none: "Not a call yet: the read, through MCP, is settled in task 100."}}
 
 scenarios:
   - id: startup
