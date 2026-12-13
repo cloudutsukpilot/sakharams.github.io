@@ -227,6 +227,20 @@ rule says to take the next step for every candidate and cite only the ones that 
 | Held-out multi-hop through app records (ten) | | 6 / 10 |
 | Tuned set, all 63 once | | 55 / 63 (the hop questions that fail also fail on the code before) |
 
+**Four tuned multi-hop questions broken by the notes (2026-12-13).** Once the links read from the notes joined the
+golden run's graph, four tuned questions failed on every run. Their transcripts showed three causes, none of them the
+model's. The path tool linked two things through the asker herself, which links everything in her records. The
+expected answers were still computed from the app records only, though a note now said who else she had met. And the
+model looked for a company's people through one relation when there are two. The path no longer goes through the
+asker, the expected answers read the notes' hand-written truth as well, one counting question now names the records
+it counts, and the prompt names both relations. The citation rule is unchanged.
+
+| Run (masking off) | Before | After |
+|---|---|---|
+| The four questions, each three times | 0 / 12 | 12 / 12 |
+| Tuned set, all 63 once | 58 / 63 | 60 / 63 |
+| Held-out, all 26, asked once at the end | | 21 / 26 (text multi-hop 5 / 5, multi-hop through app records 6 / 10) |
+
 What's still open in the numbers: with masking on, a hidden value that the question asked for is sometimes left out
 of the answer (8 of 57 read poorly), and with masking off two of the nine held-out multi-hop answers still cite a
 record outside their supporting records. Next: a judge for text answers, scores exported as metrics, and the golden
