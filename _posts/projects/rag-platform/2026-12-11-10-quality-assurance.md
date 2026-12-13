@@ -245,6 +245,25 @@ replaces the tenant filter; the pipeline span carries the question). ADR 0149 ke
 Haystack's `hybrid` put more posts first, with its own chunker and a stemming BM25: that's worth a measured try
 inside the custom engine, not a reason to switch, so each is now a backlog measurement on a scratch collection.
 
+**Haystack's two differences, tried one at a time** (2026-12-13). I put each behind a setting in the custom engine,
+built a scratch collection beside the live one for each (the same blog commit), and asked the 52 questions three
+times per mode against both, with each question's embedding shared, so only the one difference changed. The
+heading chunker cuts each section into 220-word runs (11,933 chunks against 12,317, the whole blog embedded in
+141 s); the stemmer stems the keyword side as fastembed's BM25 does, with the dense vectors copied unchanged.
+Mean of three passes, recall@5 / MRR@10 / hit@1:
+
+| Mode | Ours | Heading chunker | Stemming BM25 |
+|---|---|---|---|
+| `dense` | 0.808 / 0.734 / 0.692 | 0.788 / 0.756 / 0.712 | same vectors |
+| `hybrid` | 0.942 / 0.855 / 0.782 | 0.955 / 0.877 / 0.827 | 0.942 / 0.859 / 0.795 |
+| `hybrid_rerank` (deployed) | **0.981 / 0.920 / 0.865** | 0.962 / 0.910 / 0.865 | 0.981 / 0.920 / 0.865 |
+| `hybrid_rerank`, `semantic` only | 0.964 / 0.875 / 0.786 | 0.929 / 0.833 / 0.750 | 0.964 / 0.875 / 0.786 |
+
+The rule, written before the run: keep a candidate only if the deployed mode gains MRR@10 by more than the spread
+between passes, recall@5 drops nowhere and no question type loses more than 0.02. The chunker is what gave Haystack
+its `hybrid` lead, but behind the reranker it loses one `semantic` question from the top 10; the stemmer changes no
+rank after the reranker and moves `hybrid` by less than the spread (0.011 to 0.014). Both stay off.
+
 The nightly job adds to this from now on; I'll add a row here when a number moves, not every night.
 
 ## Checklist
