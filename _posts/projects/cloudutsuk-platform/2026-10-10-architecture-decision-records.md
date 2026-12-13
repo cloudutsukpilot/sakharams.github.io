@@ -357,6 +357,9 @@ credential that can change a cluster. The DGX has no inbound ports (ADR 0003).
   job, which runs on the `homelab` runners inside `platform`, posts a GitHub-style push event to Argo CD's
   webhook right after the digest commit, so the apps refresh at once instead of at the next 3-minute
   poll. The webhook has no secret yet (it only triggers a refresh); signing it is a follow-up.
+- Amended (2026-12-11, [ADR 0146](#adr-0146)): the ARC controller, every runner scale set and BuildKit run in a `ci` k3d
+  cluster of their own, not in `platform`. The digest commit reaches Argo CD's webhook through its ingress on
+  `platform`.
 
 #### Considered options
 
@@ -2161,6 +2164,8 @@ a scale set to selected repos. ARC can, though, register a scale set with a sing
     checksums.
 - No Azure, Docker or Kubernetes credential is stored in GitHub.
 - The Default runner group keeps "allow public repositories" off, so no public repo can use either set.
+- Amended (2026-12-11, [ADR 0146](#adr-0146)): both scale sets run in the `ci` cluster; `homelab-iac`'s kubeconfig in
+  `kv/platform/ci-iac` also has the `k3d-ci` context.
 
 #### Considered options
 
@@ -8767,6 +8772,17 @@ core `Event`s (`""`, `events`), in the same three places, so incident-triage's e
 lets only incident-triage list kind `Event` (its bounds), and the agent keeps only the reason word, the involved
 object's kind and name, the count and the time, never the message. Secrets, ConfigMaps and logs stay denied.
 
+Note (2026-12-13, platform-wardens phase 90 task 159, homelab task 136): the shared Kubernetes MCP server's read set
+also has get/list on Services and Namespaces (`""`), NetworkPolicies, Ingresses and ServiceCIDRs (`networking.k8s.io`;
+ServiceCIDRs only where the API serves the kind), Traefik `IngressRoute`s (`traefik.io`), Gateway API `HTTPRoute`s
+(`gateway.networking.k8s.io`), cert-manager `Certificate`s (`cert-manager.io`) and Argo CD `Application`s
+(`argoproj.io`), in the same three places. The network agents (dns-cert-health, network-path-triage,
+network-policy-reviewer, address-space-planner) check routes, Certificates, the Service and NetworkPolicy hops and the
+service range through it; the owner chose on 2026-12-12 to widen the one shared server rather than run a second,
+network-only one. None of these kinds holds a secret value (a Certificate's key is in a Secret, still unreadable);
+Secrets, ConfigMaps, logs, exec and writes stay denied, and each agent still bounds `apiVersion` and `kind` in its
+own grant.
+
 #### Related
 
 - ADR 0028 (Keycloak sign-in for the API servers), ADR 0058 (the public Keycloak issuer), ADR 0069 (the wardens
@@ -11349,7 +11365,7 @@ project's first move; stateful apps (wardens-db, wardens-state-db, ai-db) move l
 ## ADR-0141: One runner scale set and one runner image per IaC repository
 {: #adr-0141 }
 
-<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-07 · `homelab-gitops`, `platform-as-code`, `infra-local`, `infra-azure`, `infra-aws`, `infra-gcp`, `infra-github`, `infra-cloudflare`, `infra-openbao`, `infra-platform-wardens`, `infra-portfolio-map`, `infra-rag-on-cloud`, `infra-kavya-learning-app`, `infra-shorts-studio`, `infra-ai-labs`</span>
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-07 · `homelab-gitops`, `platform-as-code`, `infra-local`, `infra-azure`, `infra-aws`, `infra-gcp`, `infra-github`, `infra-cloudflare`, `infra-openbao`, `infra-platform-wardens`, `infra-portfolio-map`, `infra-rag-on-cloud`, `infra-[removed]-learning-app`, `infra-shorts-studio`, `infra-ai-labs`</span>
 
 #### Context
 
@@ -11419,7 +11435,7 @@ built in IaC.
 ## ADR-0142: One shared IaC runner image, and per-project app build runner images
 {: #adr-0142 }
 
-<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `homelab-gitops`, `platform-as-code`, `infra-local`, `infra-azure`, `infra-aws`, `infra-gcp`, `infra-github`, `infra-cloudflare`, `infra-openbao`, `infra-platform-wardens`, `infra-portfolio-map`, `infra-rag-on-cloud`, `infra-kavya-learning-app`, `infra-shorts-studio`, `infra-ai-labs`, `platform-wardens`, `homelab-services`, `self-service-portal`</span>
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-09 · `homelab-gitops`, `platform-as-code`, `infra-local`, `infra-azure`, `infra-aws`, `infra-gcp`, `infra-github`, `infra-cloudflare`, `infra-openbao`, `infra-platform-wardens`, `infra-portfolio-map`, `infra-rag-on-cloud`, `infra-[removed]-learning-app`, `infra-shorts-studio`, `infra-ai-labs`, `platform-wardens`, `homelab-services`, `self-service-portal`</span>
 
 #### Context
 
@@ -11837,6 +11853,12 @@ steps 3 and 4) needed the first three answered. Checked on 2026-12-10:
   the whole blog, 2026-12-11): dense recall@5 0.893 and MRR@10 0.768, hybrid 1.000 and 0.896, hybrid with a
   reranker (bge-reranker-v2-m3 or Qwen3-Reranker-0.6B) 1.000 and 0.982. Serving a reranker on `gpu` is proposed
   to the owner, not decided here.
+- 2026-12-12, the `personal` space wired to the hub's own Qdrant (task 109; personal-hub ADRs 0011 and 0014,
+  apps-personal-hub `personal-qdrant`). Owner decision: `rag-api` and `rag-ingest` (namespace `rag`, `ai`) may hold
+  the personal Qdrant's API key (OpenBao `kv/ai/personal-hub/qdrant`); nothing else outside the hub may. Its
+  NetworkPolicy admits only those two (rag-ingest's HTTP service, not its `ops` index CronJob). Each service reads
+  the key and a gateway key of its own for `personal` (message logging off) through an ExternalSecret apart from
+  its `ops` one. Point 8 holds: `personal` comes on only with all its settings.
 
 ## ADR-0145: RAG engine: a reranker on the gpu cluster, an ops debug output and an operator console
 {: #adr-0145 }
@@ -11974,6 +11996,312 @@ dense retrieval with citations over the `ops` space, the blog indexed. Checked o
 - 2026-12-10, golden set (rag-platform#5): decision 3's set has 52 questions (24 keyword, 28 semantic, topics
   as tags, scored per tag). homelab-gitops' ADRs are asked through the blog's published ADR log until rag-platform
   task 090 indexes `docs/adr`. The baseline run against the gateway is still to be done.
+- 2026-12-11, the reranker served is `Qwen/Qwen3-Reranker-0.6B`, not decision 1's `BAAI/bge-reranker-v2-m3`
+  (owner, rag-platform task 093): bge is XLM-RoBERTa on the BERT code path that crashed bge-small in the pinned
+  vLLM build (ADR 0010), while Qwen3 runs on the path `vllm-embeddings` already uses and scored the same offline
+  (considered option 2). It runs as `vllm-rerank` in `gpu`, scaled to zero, LiteLLM name `qwen3-reranker-0.6b`
+  (homelab-gitops#675, infra-local#284). Decision 2's gate passed on 2026-12-11 through the gateway against the
+  live index, 52 golden questions: MRR@10 0.933 with `hybrid_rerank` against 0.848 for `hybrid` alone (recall@5
+  0.981 against 0.942), warm p95 of `POST /query` without an answer 0.17 s (0.07 s for `hybrid`) over 40 queries.
+  `hybrid_rerank` is the `ops` default since homelab-gitops#679. Gap found live: with `vllm-rerank` at zero a query
+  waited the full 10 s rerank timeout before keeping the fused order. rag-platform#9 skips a failed reranker for a
+  cooldown, brings it back with a background probe and names the fallback in the response (`"fallback": "fused"`);
+  its live check with a cold model is still open (rag-platform task 094).
+
+## ADR-0146: CI runners in a ci cluster of their own on the homelab PC
+{: #adr-0146 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-11 · `homelab-gitops`, `infra-local`</span>
+
+#### Context
+
+Every self-hosted CI job in the org runs on ARC runners in the `platform` cluster (ADR 0008, ADR 0040): the
+`homelab`, `homelab-iac` and `homelab-cloud-iac` scale sets, one `iac-<repo>` set per IaC repository (ADR 0141),
+BuildKit and ci-queue-exporter. `platform` also runs the apps: Argo CD, Backstage, job-hunter, Hermes,
+shorts-studio, Nexus, Dependency-Track, portfolio-map, Homarr and more. It is one k3d node with 20 GiB
+(`servers_memory: 20g` in infra-local).
+
+The node is full. Its working set peaked at 18.8-20.0 GiB on every one of the 14 days to 2026-12-11, and memory
+requests are at 91 % of allocatable. Runner pods carry a `memory-gate` init container that holds them until the node
+has 2 GiB free (ADR 0127). On 2026-12-10/11 all 10 `homelab` runners waited in it, or failed to schedule with
+"Insufficient memory", and every PR check and image build in the org queued behind them. Task 031 records the same
+cause twice before: on 2026-11-14 five heavy builds took the node NotReady, and on 2026-11-25 large builds lost
+their runner.
+
+The stop-gap on 2026-12-11 raised the node container's limit live to 28 GiB with `docker update`. That is not in
+IaC: the next recreate of `platform` returns it to 20 GiB. Kubelet also keeps reporting 20 GiB allocatable until the
+node restarts, so the scheduler still works with the old size. A change to `servers_memory` in infra-local recreates
+the whole cluster.
+
+Each new app and each new scale set adds memory to the same node, so the apps and CI keep competing. A burst of
+builds can starve the apps, and a growing app can starve CI.
+
+#### Decision
+
+Proposed: a new long-lived k3d cluster, **`ci`**, on the homelab PC, created by infra-local like `wardens`
+(ADR 0069), runs all CI runners.
+
+- **What moves:** the ARC controller, every runner scale set and its listener, BuildKit and ci-queue-exporter.
+- **What stays on `platform`:** the apps and Argo CD. Argo CD manages `ci` like the other clusters.
+- **Network:** the `homelab` bridge, at the next free API port (6448) and node address, with the same Zot mirror,
+  OIDC and monitoring pack as the other clusters.
+- **Secrets:** External Secrets in `ci` with an OpenBao role of its own for the runners' GitHub App.
+- **Order of the move:** one scale set at a time, each with a green run before the next. First
+  `homelab-cloud-iac` and the `iac-<repo>` sets, then `homelab-iac`, which needs the mTLS Docker proxy at
+  172.30.0.10, then `homelab`.
+- **Memory gate:** `memory-gate` reads the `ci` node's own working set and limit.
+- **Kyverno:** the same policies on `ci` as on `platform`: digest-pinned images, a restricted security context,
+  requests and memory limits.
+
+Decisions (owner, 2026-12-11):
+
+1. **`ci` node memory:** 16 GiB to start (10 `homelab` runners plus BuildKit). The PC had about 40 GiB available
+   on 2026-12-11.
+2. **BuildKit:** moves to `ci` with the runners, so builds don't cross clusters and its memory leaves `platform`.
+3. **`platform` afterwards:** once no ARC runner or BuildKit is left on `platform`, the node's live memory goes back
+   to 20 GiB with `docker update` on the homelab PC, matching `servers_memory: 20g` in infra-local again. No
+   recreate.
+
+#### Considered options
+
+1. **A `ci` cluster of its own (chosen):** it separates CI from the apps in both directions and sizes each on its
+   own. It costs one more k3s server, about 1.5 GiB, and its add-ons.
+2. **Raise the `platform` node's memory and stop there:** the simplest option, and done live as a stop-gap. In IaC
+   it means recreating `platform`, and the apps and CI still share one memory pool, so the next app or scale set
+   brings the same problem back.
+3. **Run the runners on `substrate`:** it had 16 GiB free on 2026-12-11. Rejected: `substrate` is Agent Substrate's
+   cluster (ADR 0136), and the factory's runs there would compete with CI the same way.
+4. **A second agent node in `platform` for the runners, with a node selector:** keeps one cluster. Rejected: adding
+   an agent node changes `platform`'s rendered k3d config, which recreates the cluster. The control plane, Argo CD
+   and the apps also stay in the same failure domain as heavy builds.
+5. **Cap concurrency instead:** fewer runners, or concurrency groups on heavy workflows (task 031). It keeps the
+   node alive but makes the queue longer, and does nothing about the apps' growth.
+
+#### Consequences
+
+- Good: CI can scale (more runners, more scale sets per ADR 0141) without touching the apps, and an app's growth
+  can't starve CI.
+- Good: `platform` loses the runners' bursty memory and the NotReady risk from heavy builds (task 031).
+- Bad: one more cluster to run, upgrade and monitor, and one more OpenBao role and kubeconfig.
+- Bad: a migration in steps, during which some scale sets run on each cluster; the ARC dashboards and alerts must
+  cover both until the end.
+
+#### Related
+
+- ADR 0008, ADR 0040 (ARC runners), ADR 0127 (runner liveness and memory gate), ADR 0141 (one scale set per IaC
+  repository), ADR 0069 (the `wardens` cluster as the pattern), ADR 0136 (`substrate`)
+- homelab-gitops task 108 (this move), task 031 (heavy builds and the `platform` node)
+
+## ADR-0147: Members-only blog pages are a homelab site behind Keycloak via oauth2-proxy
+{: #adr-0147 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-12 · `homelab-gitops`, `sakharams.github.io`, `blog-members`, `apps-blog-members`, `infra-local`, `infra-github`</span>
+
+#### Context
+
+The blog, cloudutsuk.com, is a public Jekyll site (Chirpy theme) built from the public repo `sakharams.github.io` and
+served by GitHub Pages. The owner wants pages that only signed-in members can read, next to the public blog, at no
+cost and with no limit on the number of members. The public blog must stay exactly as it is: same repo, same hosting,
+same DNS.
+
+Constraints:
+
+- **GitHub Pages has no access control.** Anything in the public repo, or built from it, is public. Hiding pages with
+  JavaScript hides nothing: the HTML is still served to anyone who asks.
+- **Cloudflare Access on the Free plan has 50 seats** (Zero Trust users), shared by every app behind it. The
+  homelab's admin apps already use it. Every member who signs in through Access would take a seat.
+- **The homelab already runs a sign-in.** Keycloak (`auth.cloudutsuk.com`, realm `homelab`, ADR 0078 for the
+  `platform-admins` group) is public through the Cloudflare tunnel with an Access app set to `bypass`, and
+  portfolio-map already runs oauth2-proxy in front of an app with Keycloak groups and a client gate
+  (`GATE_FLOW` in infra-local `host/keycloak/configure-realm.sh`).
+- **New projects with workloads get their own `apps-<project>` repo** in the PaC layout (ADR 0140), and images are
+  built by the reusable `build-image.yaml` on the self-hosted ARC runners, pushed to Zot, signed and promoted by
+  digest (ADR 0032).
+
+The plan is `sakharams.github.io` `docs/plans/members-area.md` (approved by the owner on 2026-12-12 with decisions
+D1-D4).
+
+#### Decision
+
+Members-only pages are a separate site, **`members.cloudutsuk.com`**, built from a new **private** repo `blog-members`
+and served from the homelab `platform` cluster through the Cloudflare tunnel. Keycloak, through oauth2-proxy, is the
+only sign-in. The public blog doesn't change.
+
+```
+reader ──HTTPS──> Cloudflare (members.cloudutsuk.com, Access: bypass, WAF rate limit)
+        ──tunnel──> platform Traefik 172.30.0.2:443 (Let's Encrypt cert)
+        ──> Pod blog-members (namespace blog-members)
+              ├─ auth: oauth2-proxy :4180 ── OIDC ──> Keycloak (auth.cloudutsuk.com, realm homelab, client blog-members)
+              └─ web:  nginx-unprivileged :8080, the built site, read-only
+```
+
+- **Content:** `blog-members` (private) holds only the members' posts, tabs and a `_config.yml` of overrides
+  (`url`, title, comments, analytics, AdSense and PWA off, `noindex`, `robots.txt` with `Disallow: /`). Members pages
+  are never written in the public repo.
+- **Theme (D2):** `blog-members` has the public repo as a **git submodule pinned to a commit**. Its build copies the
+  public repo's layouts, includes, data, Sass, assets and Gemfile (not its posts or tabs), lays the members content
+  over them and builds with Jekyll in production mode, so the members site looks like the blog and follows it at a
+  pinned commit (bumped by Renovate or by hand).
+- **Image:** a two-stage Dockerfile (Ruby builds the site, `nginx-unprivileged` serves it on 8080 with a read-only
+  root) built by `homelab-gitops/.github/workflows/build-image.yaml` with its usual gates (Gitleaks, Semgrep, Trivy,
+  Checkov, Conftest, Hadolint), pushed to Zot as `platform/blog-members`, signed, with its SBOM. `build-image.yaml`
+  gets a `submodules` input (default `false`) passed to `actions/checkout`.
+- **App (D1):** the Argo CD Application and manifests live in a new repo **`apps-blog-members`** (PaC layout,
+  ADR 0140), deployed to `platform`, namespace `blog-members`. One pod: `web` (the image by digest) and `auth`
+  (oauth2-proxy by digest, `keycloak-oidc` provider, PKCE S256, upstream `127.0.0.1:8080`). The Service exposes only
+  oauth2-proxy's port 4180; a NetworkPolicy admits only Traefik in and DNS and 443 out. The client and cookie
+  secrets come from OpenBao `kv/platform/blog-members` through an ExternalSecret. Kyverno's rules apply as on every
+  `platform` app.
+- **Who:** Keycloak groups **`blog-viewer`** (members), **`blog-admin`** and **`platform-admins`** (ADR 0078). Two
+  gates check them: Keycloak's client gate refuses anyone outside them before a token is issued, and oauth2-proxy
+  admits only those groups (`--allowed-group`). Adding a member is
+  `configure-realm.sh --grant blog-viewer <email>` after their first sign-in; no Cloudflare setting changes.
+- **Session (D3):** 7 days (`--cookie-expire=168h`), secure, `SameSite=Lax` cookie.
+- **Names (D4):** `members.cloudutsuk.com` (public, through the tunnel) and `members.platform.home.cloudutsuk.com`
+  (home network and Tailscale), both on the Ingress with cert-manager's Let's Encrypt issuer and both registered as
+  Keycloak callbacks.
+- **Cloudflare:** a tunnel route to `platform` Traefik, and an Access app for `members.cloudutsuk.com` with
+  `allow: bypass`, as for `auth.cloudutsuk.com`, so members take no Zero Trust seat. The bypass app is applied only
+  after the site is live and checked behind oauth2-proxy; until then the `*.cloudutsuk.com` catch-all keeps the name
+  admins-only.
+
+#### Considered options
+
+1. **A homelab site behind Keycloak via oauth2-proxy (chosen):** $0, no seat limit, reuses Keycloak, oauth2-proxy,
+   the tunnel, Zot and Argo CD as they run today, and leaves the public blog alone. It depends on the homelab being
+   up.
+2. **The whole blog on Cloudflare Pages with `/members` behind Access:** one site, always up. Rejected: a live hosting
+   and DNS move for the public blog, the repo made private (so about $8-9 a month of Actions minutes unless
+   Cloudflare builds it), and every member takes an Access seat.
+3. **A members site on Cloudflare Pages behind Access:** always up and no homelab dependency. Rejected: members take
+   Access seats, from 50 shared with every homelab admin app.
+4. **Cloudflare Access in front of the homelab site:** no oauth2-proxy to run. Rejected for the same 50-seat limit,
+   and group membership would live in two places (Access policies and Keycloak).
+5. **Hide members pages in the public blog with JavaScript or an unlisted URL:** no new parts. Rejected: the pages
+   are still public in the repo and on GitHub Pages; it hides nothing.
+
+#### Consequences
+
+- Good: members pages cost nothing and have no member limit; adding or removing a member is one Keycloak command.
+- Good: the public blog keeps its repo, hosting, DNS and build unchanged.
+- Good: the same patterns as existing apps (portfolio-map's oauth2-proxy and client gate, the tunnel and `bypass`
+  of `auth.cloudutsuk.com`, ADR 0140's app repo), so nothing new to operate except one small pod.
+- Bad: members pages are offline when the homelab PC, its power or internet is down; the public blog is not affected.
+- Bad: oauth2-proxy and Keycloak are the only gate on the public name, so the order of the rollout (Access `bypass`
+  last) and the checks (signed out, wrong group, direct port) matter.
+- Bad: signed-out traffic reaches the cluster before it is turned away; the existing Cloudflare WAF rate-limit rule
+  applies.
+- Bad: the members site follows the public blog's layouts only at its pinned submodule commit, which must be bumped.
+
+#### Related
+
+- ADR 0032 (security scanning in the image build), ADR 0078 (per-app Keycloak groups, `platform-admins`), ADR 0140 (`apps-<project>` repos)
+- Plan: `sakharams.github.io` `docs/plans/members-area.md`
+- homelab-gitops epic phase 90 (`epic/90-blog-members/`), tasks 127 to 135
+
+## ADR-0148: Wardens agent workers scale to zero with KEDA's Temporal scaler; Agent Substrate stays for untrusted-code agents
+{: #adr-0148 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-13 · `homelab-gitops`, `platform-wardens`, `wardens-deploy`</span>
+
+#### Context
+
+The owner asked on 2026-12-12 whether the Platform Wardens agents should scale with KEDA or with Agent Substrate
+(ADR 0136). Measured on 2026-12-12:
+
+- **The `wardens` node is nearly full.** One k3d node with a 10 GiB cap (ADR 0069): working set 9.9 GiB (94 %),
+  memory requests 9,148 Mi (87 % of allocatable).
+- **The agents are idle most of the time.** Six agent workers (change-correlator, cicd-triage,
+  cluster-upgrade-readiness, incident-triage, stack-author, terraform-drift) run one replica each on the
+  `wardens-agent` chart, about 1,130 Mi in all, at 1-2 m CPU each. The 15 MCP servers take about 1,960 Mi.
+- **A pod starts fast.** Start to Ready is 13-21 s.
+- **More agents are coming.** About 25 more agents are planned (platform-wardens phases 85-105), about +3.2 GiB of
+  requests. At one always-on replica each, the node is full after about 10 more.
+
+Every agent is a Temporal worker on its own task queue (Temporal server 1.32, ADR 0070); its work arrives as
+workflow and activity tasks on that queue. A worker that is down loses nothing: the tasks wait on the queue.
+
+Two ways to free the idle memory:
+
+- **KEDA** already runs on `gpu` (ADR 0051, `clusters/gpu/keda.yaml`). Its Temporal scaler sizes a Deployment
+  0..N from a task queue's backlog. The platform-wardens framework docs already prescribe "KEDA on task-queue
+  backlog" (`docs/framework/07-durability-and-reliability.md`, `19-deployment-and-isolation.md`,
+  `phases/shared-agents-deployment.md`), but also ask for at least two replicas per always-on queue.
+- **Agent Substrate** (ADR 0136, `docs/design/agent-substrate.md`) suspends an actor in gVisor while it waits and
+  resumes it later. It needs Kubernetes 1.36 or later (`wardens` runs 1.35.5). Its actors don't go through the
+  `charts/wardens-agent` chart, the Kyverno policy `verify-agent-ci-attestation` or the Argo CD digest flow of
+  `agent-ci.yaml`. Its main benefit, keeping a waiting session without holding memory, is what Temporal already
+  gives a workflow: a waiting workflow holds no worker.
+
+#### Decision
+
+Wardens agent workers scale between 0 and N replicas with **KEDA's Temporal scaler** on their own task queue.
+Agent Substrate is not used for the wardens agents now; it stays the platform's runtime for untrusted code
+(the factory, ADR 0136).
+
+- **KEDA on `wardens`:** the same chart and version as `gpu` (ADR 0051), digest-pinned, restricted security
+  context, requests and memory limits (Kyverno), installed by an Argo CD Application in `clusters/wardens/`.
+  The node is at 94 % memory, so the install first checks headroom (KEDA needs about 0.2 GiB).
+- **`charts/wardens-agent`:** an opt-in `autoscaling` block renders a `ScaledObject` with the `temporal` trigger
+  on the agent's queue (`temporal.address`, `temporal.namespace`, `temporal.taskQueue`), `minReplicaCount`,
+  `maxReplicaCount` and a cooldown. When it is on, the Deployment carries no `replicas` and the agent's
+  Application ignores `/spec/replicas`, so Argo CD and KEDA don't fight (as in ADR 0051).
+- **Network:** a NetworkPolicy lets the KEDA operator reach `temporal-frontend.temporal.svc:7233`.
+- **Defaults:** 0-1 replicas on the homelab. `stack-author` keeps `minReplicaCount: 1`, because the console's
+  Author tab chats with it and a cold start would show in the chat. Production profiles of the framework keep
+  at least 2 replicas per always-on queue.
+- **Kill switch:** its last layer sets replicas to 0 (platform-wardens framework 23). With a `ScaledObject`
+  that step also pauses it (annotation `autoscaling.keda.sh/paused: "true"`), or KEDA scales the worker back up.
+- **Alerts and the console** treat 0 replicas of a scaled agent as normal: an alert fires only when the queue has
+  a backlog and no worker polls it.
+- **Timeouts:** workflows and activities of a scaled agent leave `schedule_to_start` unset, or longer than a cold
+  start (about 30 s).
+- **Order:** pilot on `cluster-upgrade-readiness` and `cicd-triage`, then `terraform-drift` and
+  `change-correlator`, then `incident-triage`. After that, 0-1 is the default for new agents.
+- Before an agent is scaled, check that it does no work outside Temporal (a timer, a webhook listener, a loop in
+  the worker process). Such work stops at 0 replicas, so the agent stays at `minReplicaCount: 1` until the work
+  moves into a workflow or a schedule.
+
+**Revisit Agent Substrate for the agents** when one of these is true (backlog task 138):
+
+1. An agent has to run untrusted code or a shell (for example, running a plan or a script it wrote).
+2. LiteLLM keys have to leave the agent pods (Substrate's egress router holds them).
+3. The factory pilot (phase 75, task 070) passes and `wardens` runs Kubernetes 1.36 or later.
+
+#### Considered options
+
+1. **KEDA's Temporal scaler (chosen):** scales on the signal the agents already use, the task queue. It keeps the
+   chart, Kyverno's attestation check and the Argo CD digest flow. KEDA is already known on `gpu`. Costs: a cold
+   start of 13-21 s for the first task after an idle period, and about 0.2 GiB for KEDA itself.
+2. **Agent Substrate:** suspends an actor mid-session in gVisor. Rejected for now: it needs Kubernetes 1.36, it
+   would bypass the chart, the attestation policy and the digest flow, and the suspension it offers duplicates
+   what Temporal already does for a waiting workflow.
+3. **Stay at one replica each and add memory to the node:** the simplest. Rejected: a change to the node's memory in
+   infra-local recreates the cluster, and the 25 planned agents would fill it again.
+4. **A Kubernetes HPA on CPU or memory:** can't go to zero and doesn't see the queue; idle workers use 1-2 m CPU,
+   so it would never scale.
+5. **Temporal's own worker controller or a custom scaler:** more to build and run for the same result as KEDA's
+   scaler.
+
+#### Consequences
+
+- Good: idle agents give their memory back; about 1 GiB today, and the planned agents fit without a bigger node.
+- Good: one autoscaler for the platform (KEDA on `gpu` and `wardens`), and the agents keep their deploy and
+  supply-chain checks.
+- Bad: the first task after an idle period waits for a cold start (13-21 s); fine for alerts, drift scans and
+  readiness reports, not for the chat agent, which stays at 1.
+- Bad: the kill switch, alerts and the console must learn about `ScaledObject`s (pause, and 0 replicas as normal).
+- Bad: KEDA's operator needs network access to Temporal's frontend and adds about 0.2 GiB on a full node.
+
+#### Related
+
+- [ADR 0051](#adr-0051): KEDA scales the GPU models to zero; same chart and the
+  same `/spec/replicas` rule.
+- [ADR 0069](#adr-0069): the wardens cluster.
+- [ADR 0070](#adr-0070): Temporal in wardens.
+- [ADR 0136](#adr-0136): Agent Substrate,
+  kept for the factory.
+- platform-wardens decision 0064: the framework side (worker scaling in framework 07 and 19, the kill switch in 23).
 
 {% endraw %}
 <!-- adr:end -->

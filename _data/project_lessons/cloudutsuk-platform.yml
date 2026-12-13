@@ -1193,3 +1193,4 @@ lessons:
     cause: "The unprivileged image is rebuilt on its own schedule, so it can run days behind the fixed nginx package that Alpine already ships."
     fix: "The image's web stage now starts from a digest-pinned Alpine and installs Alpine's current nginx package, still running as a non-root user on port 8080 with a read-only root."
     lesson: "When a wrapper image lags the fix its base distribution already has, build from the distribution's package instead of waiting or asking for a gate exception."
+    adrs: ["0147"]

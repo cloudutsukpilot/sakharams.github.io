@@ -1,8 +1,8 @@
 # Plan: a members site for cloudutsuk.com, hosted on the homelab
 
-**Status:** Approved by the owner 2026-12-12 with the recommended answers to D1–D4. Live since 2026-12-13: the site is
-served at `members.cloudutsuk.com` behind Keycloak and the public blog links to it. Left: the owner's signed-in checks
-(step 7).
+**Status:** Done, live since 2026-12-13. Approved by the owner 2026-12-12 with the recommended answers to D1–D4. The
+site is served at `members.cloudutsuk.com` behind Keycloak, the public blog links to it, and every check in step 7
+passed (2026-12-13). Ongoing: adding members to `blog-viewer`.
 
 ## Goal
 
@@ -189,10 +189,9 @@ memory limit). Check after the merge: Argo CD synced and healthy; on the interna
 | 4 | Keycloak client and groups, OpenBao secret | Done (2026-12-13) | infra-local #299 | Both scripts run from the DGX Spark (they run from the homelab PC too) |
 | 5 | Argo CD app on `platform` | Done (2026-12-13) | infra-local #300, apps-blog-members #1 | Projects stack applied from the Spark; both apps Synced and Healthy, certificates issued |
 | 6 | Tunnel route, Access `bypass` app | Done (2026-12-13) | infra-local #299 | `run.sh tunnel` and `access.sh` run 2026-12-13 |
-| 7 | Checks | In progress (2026-12-13) | | Passed: signed out, both names answer 302 to `auth.cloudutsuk.com` (the public name goes straight to Keycloak, client `blog-members`, no Cloudflare sign-in); ports 8080 and 4180 refused from another namespace; `robots.txt` `Disallow` and `noindex`. Left (owner): signed in as a `blog-viewer` or `platform-admins` user gets the site; a user in no blog group is refused; Zero Trust seats unchanged after a member signs in |
-| 8 | Link, Homarr tile, docs | In progress (2026-12-13) | this PR | Homarr tile added in "platform · Apps" 2026-12-13; this PR adds the sidebar link, the progress and a lesson |
+| 7 | Checks | Done (2026-12-13) | | All passed. Signed out, both names answer 302 to `auth.cloudutsuk.com` (the public name goes straight to Keycloak, client `blog-members`, no Cloudflare sign-in); ports 8080 and 4180 refused from another namespace; `robots.txt` `Disallow` and `noindex`. Owner checks: signed in as a member gets the site; a user in no blog group is refused by Keycloak; Zero Trust seats unchanged after a member signed in |
+| 8 | Link, Homarr tile, docs | Done (2026-12-13) | #212, this PR | Sidebar link, lesson and Homarr tile ("platform · Apps") in #212; this PR closes the plan, marks the roadmap step done, publishes ADR 0147 on the blog and adds the members site to the sign-in post. The homelab-gitops epic phase is closed in its own PR |
 
 ### Waiting on the owner
 
-- Given 2026-12-12: build steps 1–8 and merge their PRs when green.
 - Who to add to `blog-viewer`, once they have signed in once.
