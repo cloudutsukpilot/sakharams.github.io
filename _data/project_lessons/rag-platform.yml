@@ -175,3 +175,14 @@ lessons:
     fix: "The run gives the URL with :443 explicitly; the next run works as is."
     lesson: "When two clients of the same service disagree about one URL, compare their default arguments, not the URL. A wrapper library often adds a port, a prefix or a timeout default the underlying client doesn't have."
     adrs: ["0149"]
+
+  - id: L017
+    date: 2026-12-13
+    step: "Phase 5, step 2: Haystack's chunker and stemming BM25, measured inside the custom engine"
+    title: "A stage that wins on the mode in front of the reranker can lose on the mode you deploy: judge it there, over several passes"
+    tags: [rag, evaluation, chunking, bm25]
+    symptom: "Haystack's hybrid search had put the right post first more often than ours (hit@1 0.808 against 0.750), which made its heading chunker and its stemming BM25 look worth copying."
+    cause: "Rebuilt one at a time on scratch collections, the 220-word heading chunker did lift hybrid (hit@1 0.827 against 0.782), but behind the reranker it lost one question from the top 10 and some semantic MRR. The stemmer moved hybrid less than the run-to-run spread, which was 0.011 to 0.030 MRR@10 between passes with the same inputs."
+    fix: "Both stay off behind their settings. The rule, written before the run: adopt only for a gain in the deployed mode larger than the spread, with no drop in recall and no tag losing more than 0.02."
+    lesson: "Score a candidate in the mode that actually serves the answers, not only in the stage it changes, and run at least three passes so a one-pass difference isn't mistaken for a gain. A difference between two whole engines needs each part tried alone before any of it is copied."
+    adrs: ["0145", "0149"]
