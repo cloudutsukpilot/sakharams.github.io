@@ -4683,6 +4683,459 @@ Moving it must keep a reviewed, attributable path for every pin change.
   [0048](#adr-0048) (approval records)
 - epic/05-mcp-tool-platform, task 083
 
+## ADR-0059: mcp-cost reads AWS cost from a CUR 2.0 data export in S3, not from Cost Explorer
+{: #adr-0059 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-07 · `platform-wardens`, `platform-as-code`, `infra-aws`, `homelab-gitops`</span>
+
+#### Context
+
+mcp-cost 0.1.0 answers `cost_by_scope`, `usage_by_service` and `forecast` for AWS through the Cost Explorer API
+(`GetCostAndUsage`, `GetCostAndUsageWithResources`, `GetCostForecast`). AWS charges 0.01 USD for each Cost Explorer
+API request, and every page of a paged answer is a request. mcp-cost allows up to 5 pages a call, so one tool call
+costs up to 0.05 USD, and the cost grows with how often agents ask. The account's whole AWS bill is a few cents a
+month, so the tool could easily cost more than what it reports on.
+
+The other two clouds don't charge per question. Azure's Cost Management query API has no per-call price, and GCP's
+answers come from the Cloud Billing export in BigQuery (infra-gcp #19), whose queries fit in the free tier.
+
+AWS Data Exports writes the Cost and Usage Report 2.0 (CUR 2.0) to an S3 bucket in Parquet, refreshed up to three
+times a day. The owner checked it was the way to avoid the per-call charge (2026-12-07).
+
+#### Decision
+
+1. mcp-cost's AWS backend reads cost and usage from a CUR 2.0 export in S3, not from Cost Explorer:
+   - one export, daily granularity, with resource ids, Parquet, overwriting each month's files;
+   - written to a bucket that only the export writes to and only mcp-cost reads from.
+2. The server reads the export's Parquet files for the asked window and aggregates them in the pod (no Athena):
+   - `cost_by_scope` and `usage_by_service` keep their arguments, bounds and answer shapes;
+   - resource-level rows are no longer limited to the last 14 days.
+3. `forecast` for AWS is refused like GCP's ("project from cost_by_scope"): CUR has no forecast, and keeping
+   `GetCostForecast` would keep a per-call charge for a rarely used answer.
+4. mcp-cost's IAM role reads that bucket's export prefix. Its three `ce:` permissions are removed once the S3 reader
+   is live.
+5. Cost Explorer stays enabled in the account for the console; nothing in the platform calls its API.
+
+#### Considered options
+
+1. **CUR 2.0 export read from S3 by the server** (chosen):
+   - no per-call charge (S3 storage of a few MB and GET requests at fractions of a cent);
+   - full resource history;
+   - data lags up to about 8 hours, and there is no forecast.
+2. **Keep Cost Explorer, cache answers in mcp-cost for 6 to 12 hours**: smallest change, cost drops to cents a month,
+   but a per-call charge remains and resource rows stay limited to 14 days. Rejected by the owner in favour of 1.
+3. **CUR 2.0 queried through Athena**: SQL over the export, but Athena bills per query (at least 10 MB scanned) and
+   needs a Glue table and a results bucket. Not needed at this data size.
+4. **AWS Budgets API**: free to read, but gives only budget-level totals, no service or resource breakdown.
+
+#### Consequences
+
+- Good:
+  - AWS answers cost nothing per call, as Azure and GCP do;
+  - the three clouds work the same way: a provider-written export read by mcp-cost;
+  - resource-level history is no longer limited to 14 days.
+- Good: the IAM role loses its `ce:` permissions; reading one bucket prefix is narrower.
+- Bad:
+  - AWS cost is up to about 8 hours behind;
+  - the current day is partial;
+  - `forecast` is no longer answered for AWS.
+- Bad: new infrastructure to own: a bucket, its policy for the export service, and the export itself, built with a
+  new platform-as-code module for `aws_bcmdataexports_export`.
+- The first export can take up to 24 hours to appear. AWS backfills the current month only on request (a support
+  case), so history starts at creation.
+
+#### Related
+
+- epic/85-catalog-agents, tasks 113, 114 and 115
+- task 094, the server this changes
+- [0051](#adr-0051), the MCP-only rule the server exists for
+
+## ADR-0060: Five read-only network agents in the sre cell, on their own MCP reads, with an intended-exposure list in wardens-deploy
+{: #adr-0060 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-12 · `platform-wardens`, `wardens-deploy`, `homelab-gitops`, `infra-local`, `infra-platform-wardens`</span>
+
+#### Context
+
+The owner asked for network agents on 2026-12-09. Today the network is checked by hand:
+
+- a broken URL (a missing or dangling DNS record, an expiring certificate, a tunnel route to a Service that is gone)
+  is found when someone opens it;
+- what the internet can reach is spread over Cloudflare (DNS, tunnel, Access, Pages), three clouds (security groups,
+  NSGs, firewall rules, public IPs, load balancers) and Tailscale (subnet routes, Funnel), with no list of what is
+  meant to be public;
+- CIDRs for new networks are picked by hand per stack, across the clouds, the k3d Docker bridges, pod CIDRs and the
+  tailnet;
+- NetworkPolicy coverage per namespace (default-deny or not) is not reviewed, nor is a change to a policy.
+
+The agents must fit the rules already in place: agents reach external systems only through MCP
+([0051](#adr-0051)), SRE playbooks are skills
+([0057](#adr-0057)), the reviewed MCP server list lives in wardens-deploy
+([0058](#adr-0058)), one repository per agent
+([0040](#adr-0040)) and agents belong to a domain cell
+([0020](#adr-0020)). They must not overlap with security-posture (phase 100), the phase 105 security
+agents, k8s-troubleshooter (phase 85 task 098) or change-correlator.
+
+The owner answered eight questions (Q1 to Q8 in task 116) in chat on 2026-12-12; the answers are recorded below.
+
+#### Decision
+
+1. **Five agents, one repository each**, with these capability ids:
+
+   | Agent | Capability | Question it answers |
+   |---|---|---|
+   | `dns-cert-health` | `network.dnscert.check` | Does every route have the right DNS record and a valid certificate; is any record left dangling? |
+   | `network-path-triage` | `network.path.triage` | Why can't this URL or service be reached, and which hop is broken? |
+   | `network-policy-reviewer` | `network.policy.audit` (schedule), `network.policy.review` (PR) | Which namespaces have no default-deny, and is this NetworkPolicy change safe? |
+   | `exposure-auditor` | `network.exposure.audit` | What can the internet reach, and is each of those on the intended-exposure list? |
+   | `address-space-planner` | `network.addressspace.plan` | Which CIDRs are in use where, do any overlap, and which range is free? |
+
+2. **All start at L0** (`actionCatalog: []`). Deterministic checks come first; one local-model `explain` stage (vLLM
+   on `gpu`, as [0055](#adr-0055) point 9) writes the prose. The model never
+   chooses a probe target or writes a query; with no model the agent still returns the deterministic finding.
+3. **Cell and domain `sre` for all five** (Q5). Owner SRE, reviewer DevOps, `escalation.channel: sre`. No `network`
+   cell: five agents with no act tools need no budget or channel of their own.
+4. **Data classes** (as [0052](#adr-0052)):
+   - Internal: hostnames, record values, internal IPs and CIDRs, certificate subject, SANs, issuer and expiry, rule
+     summaries, NetworkPolicy specs.
+   - Confidential: cloud public IPs, cloud resource ids, Tailscale device names.
+   - Never read: packet payloads, response bodies (`http_head` only), private keys, tokens, Access policy contents
+     beyond what `access_policy_list` summarises, Kubernetes Secrets and ConfigMaps.
+   - `dataClassification.reachesModel: true` only after cloud resource ids are redacted.
+5. **MCP servers and grants.** Two new servers: `mcp-netprobe` (task 117: `dns_resolve`, `tls_certificate`,
+   `tcp_connect`, `http_head`, `pdns_zone_records`) and `mcp-tailscale` (task 118). Network reads are added to the
+   existing `mcp-aws`, `mcp-gcp` and `mcp-azure-extras` (task 119). `mcp-cloudflare` gains `tunnel_routes` and
+   `access_policy_list` in one version bump, 0.2.0 (task 117 step 7). The agents also use the shared `kubernetes`,
+   `metrics` and `github` servers. Each agent's grant is the tool table in its specification
+   (`docs/planned-agents/<agent>.md` §5), at most 13 tools.
+6. **Probes leave from the `wardens` cluster**, and every finding names its vantage point. The vantage point outside
+   the tailnet is the host blackbox exporter, read through `mcp-metrics` (`probe_success`), not a new prober.
+7. **Schedules, findings and intent:**
+   - Q1: `dns-cert-health` and `exposure-auditor` run daily; `network-policy-reviewer` and `address-space-planner`
+     weekly; `network-path-triage` has no schedule (it is started by incident-triage or a person).
+   - Q2: findings go to the console, and to `#wardens-sre` for severity warning and above; an urgent finding (for
+     example a certificate expiring in 7 days or less, or a public name with no Access app that is not on the intent
+     list) gets its own thread. No daily digest, and no paging while the agents are L0.
+   - Q3: the intended-exposure list is wardens-deploy `config/intended-exposure.yaml`, owned by SakharamS, changed by
+     owner-approved pull requests, with a `reviewBy` date per entry (as phase 105's `accepted-risks.yaml`). Its
+     schema is in the framework and the file is in `wardens.config.DEPLOY_FILES`. Entries:
+     `{name, kind: dns|tunnel|pages|ip|sg|nsg|firewall|funnel, owner, reason, access: <Access app>|public, reviewBy}`.
+     An entry past its `reviewBy` is a finding.
+   - Q4: `network-policy-reviewer` is L0 through `shadow`; after promotion it may comment on homelab-gitops pull
+     requests (L1).
+8. **Handoffs** (consent lists, [0040](#adr-0040) rule 11):
+   - incident-triage `alert.triage` → `network.path.triage`;
+   - network-path-triage → `k8s.troubleshoot` (pods not ready) and → `network.dnscert.check` (record or certificate fault);
+   - dns-cert-health → `network.path.triage` (the record is right, the name still fails);
+   - exposure-auditor → `change.correlate` (who opened it);
+   - stack-author `iac.resource.author` → `network.addressspace.plan` (a child task for a free range).
+9. **Ownership split:**
+
+   | Topic | Owner | Not |
+   |---|---|---|
+   | NetworkPolicy, default-deny | network-policy-reviewer | security-posture (Kyverno, images), k8s-troubleshooter |
+   | Internet reachability against intent | exposure-auditor | cloud-config-auditor (CIS configuration of the same NSG or SG; it cites exposure-auditor) |
+   | TLS certificate expiry, chain and SANs; Tailscale device key expiry | dns-cert-health | secrets-hygiene (credential expiry) |
+   | Pod or Service readiness on a path | network-path-triage names the hop and hands to k8s-troubleshooter | — |
+   | Who changed a record, rule or route | change-correlator | the network agents |
+   | CVEs on exposed assets | cve-watch (reads exposure-auditor's list later) | exposure-auditor |
+
+10. **The Kubernetes read set is widened on the one shared server** (Q8, task 159), not a second server: `services`,
+    `namespaces`, `networkpolicies`, `ingresses`, `ingressroutes.traefik.io`, `httproutes.gateway.networking.k8s.io`,
+    `certificates.cert-manager.io` and `applications.argoproj.io` (`nodes`, for podCIDR, is already there). Get and
+    list only; still no Secrets or ConfigMaps (homelab-gitops ADR 0117). The `k3d-substrate` and `k3d-ci` contexts
+    are added to the server.
+11. **Docker bridge CIDRs** for address-space-planner come from infra-local's declared stack YAML, read through the
+    `github` MCP server (Q7). A host read of the real bridges (phase 95's `mcp-host-storage`) may come later as a
+    drift check of declared against real.
+12. **Tailscale is read with a read-only OAuth client** (scopes `devices:core:read`, `devices:routes:read`,
+    `policy_file:read`, `dns:read`) stored in OpenBao `kv/wardens/mcp-tailscale` (Q6). An OAuth client does not
+    expire, so its expiry is not a finding; device key expiry belongs to dns-cert-health, and secrets-hygiene keeps
+    credential expiry.
+
+#### Considered options
+
+1. **Five agents, one job each, on bounded MCP reads** (chosen): each fits the 13-tool cap and has one capability
+   to evaluate, route and promote.
+2. **One "network agent" with five capabilities**: rejected; it would exceed the 13-tool cap and break the one job
+   per agent rule.
+3. **A vendor network MCP server**: rejected; none found that is read-only and bounds its targets.
+4. **Probes from the Spark host**: rejected; no app instances outside the clusters, and the probe must run where the
+   agents run.
+5. **For the questions**, the options not chosen: all daily or all weekly (Q1); console only or a new
+   `#wardens-network` channel (Q2); the intent list in infra-cloudflare (covers only Cloudflare) or in the agent
+   repository (a deploy-time fact in an agent release) (Q3); L0 always or L1 from build (Q4); a `network` cell, or
+   exposure and policy in `security` (Q5); a host read or a netprobe tool for Docker bridges (Q7; netprobe runs in a
+   pod and can't see host Docker); a second, network-only Kubernetes server (Q8).
+
+#### Consequences
+
+- Good:
+  - broken routes, expiring certificates, unintended exposure and CIDR overlaps are found on a schedule, with the
+    vantage point and evidence named;
+  - one list of what is meant to be public, reviewed by date;
+  - the agents can't change a network: every tool is a read.
+- Bad:
+  - two new MCP servers (`mcp-netprobe`, `mcp-tailscale`) and three extended ones to own;
+  - the shared Kubernetes server reads more kinds (still read-only, no Secrets);
+  - the intended-exposure list must be kept current; stale entries become findings.
+
+#### Related
+
+- epic/90-network-agents, tasks 116 to 126 and 159
+- [0051](#adr-0051), the MCP-only rule
+- [0055](#adr-0055), the local-model `explain` stage pattern
+- [0058](#adr-0058), where the new servers are reviewed
+
+## ADR-0063: Five L0 security agents in a new security cell, on metadata-only MCP reads, with an accepted-risk list in wardens-deploy
+{: #adr-0063 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-13 · `platform-wardens`, `wardens-deploy`, `homelab-gitops`, `infra-local`, `infra-platform-wardens`, `infra-github`</span>
+
+#### Context
+
+The owner asked for four or five security agents on 2026-12-09. Today security is checked by hand or not at all:
+
+- nobody reviews who holds privileged access across Entra, Azure, AWS, GCP, Kubernetes and GitHub, or whether it is
+  still used;
+- an expiring app secret or access key is found when a service fails, and a leaked one when someone happens to see the
+  alert;
+- CI signs and scans every image, but nothing checks that what *runs* is what CI built, or that a workflow change
+  keeps the build chain safe;
+- the clouds have no configuration baseline check, and a scanner's finding is not mapped to the Terraform that fixes
+  it;
+- security events (a new admin, a root sign-in, a deploy key on a public repository) are not looked at unless someone
+  is watching.
+
+The agents must fit the rules already in place: agents reach external systems only through MCP
+([0051](#adr-0051)), data classes and the rule that a secret value never
+reaches anyone through an agent ([0052](#adr-0052) points 1 and 4),
+SRE playbooks are skills ([0057](#adr-0057)), the reviewed MCP server list lives in
+wardens-deploy ([0058](#adr-0058)), one repository per agent
+([0040](#adr-0040)), domain cells ([0020](#adr-0020)) and the
+approve-then-act ceiling of L2 ([0047](#adr-0047)). They must
+not overlap with cve-watch (phase 100), security-posture (task 100), the network agents
+([0060](#adr-0060)) or change-correlator.
+
+The owner answered task 136's questions in the terminal on 2026-12-09 (PHASE.md comment of 19:17 UTC); the answers
+are recorded below.
+
+#### Decision
+
+1. **Five agents, one repository each** (`warden-<agent>`, rendered by task 141), with these capability ids:
+
+   | Agent | Capability | Question it answers |
+   |---|---|---|
+   | `identity-access-reviewer` | `security.access.review` (schedule), `security.access.check` (one assignment) | Who holds privileged access in Entra, Azure, AWS, GCP, Kubernetes and GitHub, and what is stale, excessive, weak or unreviewed? |
+   | `secrets-hygiene` | `security.secrets.audit` (schedule), `security.secrets.leak` (a secret scanning alert) | Which credentials expire soon, are too old or have leaked, and how is each one rotated? |
+   | `supply-chain-guard` | `security.supplychain.audit` (schedule), `security.supplychain.review` (a PR) | Is every running image from our registry, pinned, signed, attested and with an SBOM, and are the workflows that build them safe? |
+   | `cloud-config-auditor` | `security.cloudconfig.audit` (schedule or a change event), `security.cloudconfig.review` (a PR) | Where do the clouds break the CIS baseline, and what Terraform change fixes each one? |
+   | `security-signal-triage` | `security.signal.triage` | Is this security event expected (a planned change by the right person), and if not, how urgent is it and what is the containment step? |
+
+2. **All start at L0 with L1 recommendations** (`actionCatalog: []`). Every check is deterministic code: which
+   principal is privileged, which credential is stale, which image is unsigned, which CIS check failed, which rule
+   decides a triage verdict. One local-model `explain` stage (vLLM on `gpu`, as
+   [0055](#adr-0055) point 9) writes the rationale and the plain-language steps.
+   The model never picks a target, a query or a recommendation kind, and its output is advisory; with no model the
+   agent still returns the deterministic finding with a fixed-template text. Security data never goes to an external
+   model, even as fallback. In security-signal-triage the model may only **raise** a verdict, never lower one.
+
+3. **A new `security` cell** (owner's answer 1), with its own daily budget in the framework's `cells.yaml`. The budget
+   is the owner's to set: until then it is the placeholder `<security cell daily budget, USD>` and is not checked.
+   `security` is also a manifest `domain` (the cell is the manifest's `domain`, 0020), so the five agents have
+   `domain: security`, owner team `security`, escalation channel `security`. **cve-watch moves to the security cell**
+   too (phase 100). Reviewer: a team outside the cell, SRE, or DevOps for cloud-config-auditor (its output is
+   Terraform).
+
+4. **Data classes** (as 0052). The agents see metadata only:
+   - Internal: role and policy names, scopes, CIS check ids and results, image references and digests, signature and
+     attestation subjects, workflow file contents, Terraform addresses, OpenBao paths and their metadata.
+   - Confidential (`pii`): identity names, user principal names and emails, sign-in times, audit events with actors
+     and source IPs, cloud resource ids and account ids.
+   - **Never read**: a secret value, a password, a private key, a token, an access key's secret, an OpenBao `data/`
+     path, a Kubernetes Secret. A credential is known by its metadata only: name or id, type, owner, created, expires,
+     last used, version count. A **leaked secret is named by its type and location only** (repository, file, commit,
+     the system it belongs to, valid or revoked), never its value: `mcp-security-findings` drops the alert's `secret`
+     field at the server (task 139), and each agent's tests check that no granted tool returns a value.
+   - `dataClassification.highest: Confidential`; `reachesModel: true` only for Internal data and for identity names
+     after redaction to a stable pseudonym (the deterministic stages keep the real name for the owner's view).
+
+5. **MCP servers and grants.** One new server and new tools in existing ones, each reviewed in wardens-deploy
+   `config/mcp-servers.yaml` (0058):
+   - `mcp-openbao` (task 137, new): `kv_metadata`, `auth_roles`, `policies`, `leases_summary`; its OpenBao policy
+     reads `metadata/` and `sys/` only, and denies `data/`.
+   - Identity and credential reads (task 138) in `mcp-entra`, `mcp-aws`, `mcp-gcp`, `mcp-github-extras` (and
+     `mcp-azure-extras` for Azure role assignments through Resource Graph); the users' and members' tools are
+     `sensitive: true`, granted by exact name with a reason.
+   - `mcp-security-findings` (task 139): `secret_scanning_alerts` and `cloud_posture_findings` (the weekly Prowler
+     scan's CIS results).
+   - Security event sources (task 140): the GitHub organisation webhook and cloud alert rules into ingress, as change
+     events; phase 75's log servers for the details.
+   - Shared servers: `kubernetes` (running images, RBAC), `zot` (signatures, attestations), `github` (workflows,
+     Terraform, CODEOWNERS), `cloudflare` (zone settings).
+   Each agent's grant is the tool table in its specification (`docs/planned-agents/<agent>.md` §5), by exact name.
+   Grants don't count toward the 13-tool cap (0051 point 9), and no MCP tool is shown to the model: the `explain`
+   stage gets only the evidence the deterministic stages gathered.
+
+6. **Schedules and triggers** (owner's answer 2):
+   - identity-access-reviewer: **monthly**, one review per owner; and `security.access.check` for one assignment when
+     security-signal-triage hands it a privileged-assignment event.
+   - secrets-hygiene: **daily**; and `security.secrets.leak` on a GitHub secret scanning alert.
+   - supply-chain-guard: **daily**; and `security.supplychain.review` on a PR that changes a workflow or a Dockerfile.
+   - cloud-config-auditor: **weekly, after the weekly Prowler scan**; and `security.cloudconfig.audit` for one resource
+     on a cloud change event from change-correlator.
+   - security-signal-triage: no schedule; every security event (task 140) and a person in the console or Slack.
+   Routing in wardens-deploy `config/routing.yaml` sends each event type to **one** agent, so nothing is paged twice:
+   secret scanning alerts to secrets-hygiene, workflow and Dockerfile PRs to supply-chain-guard, Terraform PRs to
+   cloud-config-auditor (once promoted), and every other security event, privileged assignments included, to
+   security-signal-triage.
+
+7. **Where findings go, and who is paged** (owner's answer 3). Every finding goes to the console and the `#security`
+   channel (the `security` notify audience; cve-watch creates the channel). Four cases page **SRE on call** (the
+   `sre-oncall` audience) as well:
+   - a leaked secret that is still valid (secrets-hygiene);
+   - a new Global Administrator, or an AWS root sign-in, without a matching planned change (security-signal-triage);
+   - an unsigned image running in a prod namespace (supply-chain-guard);
+   - any `urgent` verdict from security-signal-triage.
+   Paging is a notification, not an action, so it is allowed at L0. Everything else waits for the owner in
+   `#security` or the weekly ranking.
+
+8. **Accepted risks live in wardens-deploy** (owner's answer 4): `config/accepted-risks.yaml`, owned by SakharamS.
+   Each entry names the finding (`agent`, `check`, `subject`), the `reason`, who approved it and an `expires` date,
+   and is added by a pull request the owner approves. The agents drop a finding that matches an entry; after the
+   expiry it is a finding again, and an entry past its expiry is reported once as its own finding. Like
+   `intended-exposure.yaml` (0060 point 7), its schema is in the framework and the file is a deploy config file
+   (`wardens.config.DEPLOY_FILES`). A break-glass account is an accepted risk, not an exception in code.
+
+9. **Findings reach security-posture's weekly ranking.** Each finding carries a stable key (agent, check id,
+   `subject.system`, `subject.resource`), the owner from the shared ownership map (wardens-deploy `owners.yaml`,
+   phase 100 task 127) and a severity. security-posture's weekly run reads the security cell's open findings of the
+   last cycle with the vulnerability, policy and patch findings it already ranks, so an owner sees one list. The read
+   goes through MCP like every other (0051); the exact tool is settled in security-posture's build (task 100).
+
+10. **PR comments after promotion** (owner's answer 5). supply-chain-guard and cloud-config-auditor stay L0 through
+    `shadow`: a PR's review is in the run record only. Once promoted, they comment on workflow, Dockerfile and
+    Terraform PRs with the finding and the fix (L1). cloud-config-auditor's diff is advisory: the deterministic stage
+    picks the attribute from a reviewed mapping of CIS checks to Terraform attributes.
+
+11. **Later L2 actions are planned, not granted** (owner's answer 6). Named now, built in a later phase through
+    approve-then-act (0047), each with its approval, idempotency and rollback:
+    - secrets-hygiene disables or revokes a leaked, still-valid credential;
+    - identity-access-reviewer removes a stale role assignment after its owner approves.
+    They are listed in each specification's §2 and the agent's README; `actionCatalog` stays `[]` until that phase.
+    cloud-config-auditor's own Terraform pull request is not planned.
+
+12. **Handoffs** (consent lists, [0040](#adr-0040) rule 11):
+    - security-signal-triage → `change.correlate` (what changed and who, the planned change that explains the event);
+    - security-signal-triage → `security.access.check` (the actor's and the assignment's privilege);
+    - security-signal-triage → `security.secrets.leak` (a leaked secret found in an event);
+    - cloud-config-auditor → terraform-drift (a finding that was fixed and came back is drift);
+    - cloud-config-auditor cites exposure-auditor for what the internet reaches, and does not judge it.
+
+13. **Ownership split:**
+
+    | Topic | Owner | Not |
+    |---|---|---|
+    | New CVEs and where they hit | cve-watch | supply-chain-guard (it checks signatures and provenance, not CVEs) |
+    | Ranking open findings by owner each week | security-posture | the five agents (they feed it) |
+    | What the internet can reach | exposure-auditor | cloud-config-auditor (CIS configuration of the same resource) |
+    | NetworkPolicy and default-deny | network-policy-reviewer | cloud-config-auditor |
+    | TLS certificate expiry | dns-cert-health | secrets-hygiene (credential expiry) |
+    | What changed and who changed it | change-correlator | security-signal-triage asks it |
+    | Who may read what through the agents (planes, PHI) | phase 65, decision 0052 | the five agents |
+    | Privileged access and stale identities | identity-access-reviewer | secrets-hygiene (a credential's age, not its holder's role) |
+
+#### Considered options
+
+1. **Five agents, one job each, on metadata-only MCP reads** (chosen): each has one or two capabilities to evaluate,
+   route and promote, and its grants stay small enough to review.
+2. **One "security agent" with every check**: rejected; it would hold every provider's identity and credential reads
+   at once, be one blast radius, and break the one job per agent rule.
+3. **Read secret values to test them** (for example, to check a leaked key is valid): rejected; 0052 point 4. Validity
+   comes from the provider's own alert (GitHub's `validity`) or from the credential's metadata (disabled, expired).
+4. **Defender for Cloud and Security Hub for the baseline**: rejected for now; not configured (task 095) and they
+   cover one cloud each. Prowler covers the three clouds with one tool and no licence (task 139).
+5. **For the questions**, the options not chosen: the agents in `sre` like the network agents, or cve-watch staying
+   apart (answer 1); every agent daily (answer 2); paging only for triage, or no paging while L0 (answer 3); accepted
+   risks in each agent's repository, or with no expiry (answer 4); PR comments from build, or never (answer 5); L2
+   actions now, or never named (answer 6).
+
+#### Consequences
+
+- Good:
+  - privileged, stale and weak access, expiring and leaked credentials, unsigned or unpinned images, unsafe
+    workflows, CIS failures and unexplained security events are found on a schedule or at once, with evidence and an
+    owner;
+  - one list per owner, through security-posture;
+  - one reviewed accepted-risk list, by date, so a risk is never accepted forever;
+  - the agents can't change anything and never hold a secret value.
+- Bad:
+  - one new MCP server (`mcp-openbao`), new tools in five existing ones, a Prowler job and an organisation webhook to
+    own;
+  - the identity reads need admin consent and read roles in four providers (owner steps in task 138);
+  - a new cell to fund and a new `#security` channel to watch; four paging rules for SRE on call;
+  - the accepted-risk list must be kept current; expired entries become findings.
+
+#### Related
+
+- epic/105-security-agents, tasks 136 to 147
+- The specifications: identity-access-reviewer,
+  secrets-hygiene, supply-chain-guard,
+  cloud-config-auditor,
+  security-signal-triage
+- epic/100-cve-watch-agent, which moves to the security cell
+- [0020](#adr-0020), cells; [0051](#adr-0051), the MCP-only
+  rule; [0052](#adr-0052), data classes and secret values;
+  [0060](#adr-0060), the network agents and the intended-exposure list
+
+## ADR-0064: Agent workers scale to zero on the homelab with KEDA's Temporal scaler; Agent Substrate only for untrusted-code agents
+{: #adr-0064 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-13 · `platform-wardens`, `homelab-gitops`, `wardens-deploy`</span>
+
+#### Context
+
+Every agent is a Temporal worker on its own task queue (7). On the
+homelab each runs one replica on the shared `wardens-agent` chart. On 2026-12-12 the `wardens` node was at 94 %
+memory, the six agents were idle most of the time (1-2 m CPU each, about 1,130 Mi in all), and about 25 more agents
+are planned. The framework docs asked for KEDA on task-queue backlog, but also for at least two replicas per
+always-on queue, which the homelab can't afford.
+
+#### Decision
+
+- **Homelab profile:** each agent worker runs 0-1 replicas, sized by KEDA's Temporal scaler on its task queue. An
+  agent that serves a live chat (`stack-author`) or does work outside Temporal keeps a minimum of 1.
+- **Production profiles** (Azure, 19): unchanged, at least 2 replicas
+  per always-on queue, KEDA on backlog with a hard maximum.
+- **Kill switch** (23): layer 4 pauses the agent's `ScaledObject`
+  (`autoscaling.keda.sh/paused: "true"`) as well as setting replicas to 0, or KEDA would start the worker again.
+- **A worker at 0 is normal:** alerts and the console treat 0 replicas of a scaled agent as idle, not down; an
+  alert fires on a backlog that no worker polls.
+- **Timeouts:** a scaled agent's workflows and activities leave `schedule_to_start` unset, or longer than a cold
+  start (about 30 s; pods start in 13-21 s).
+- **Agent Substrate** (homelab-gitops ADR 0136) is not used for the agents now. It is reconsidered when an agent must
+  run untrusted code or a shell, when model keys must leave the agent pods, or when the factory pilot passes and
+  `wardens` runs Kubernetes 1.36 or later.
+
+#### Considered options
+
+1. **KEDA's Temporal scaler (chosen):** scales on the queue the agents already use, and keeps the chart, the
+   attestation check and the digest flow.
+2. **Agent Substrate actors:** rejected for now. Needs Kubernetes 1.36, bypasses the chart and Kyverno's attestation
+   check, and its suspension of a waiting session duplicates Temporal.
+3. **Keep one replica per agent:** the node is full after about ten more agents.
+
+#### Consequences
+
+- Good: idle agents hold no memory; the planned agents fit on the homelab node.
+- Bad: the first task after an idle period waits for a cold start of about 20 s.
+- Bad: the kill switch, alerts and the console have to know about `ScaledObject`s.
+
+#### Related
+
+- epic/30-wardens-library
+- homelab-gitops ADR 0148 (the platform decision), ADR 0051 (KEDA on the GPU models), ADR 0136 (Agent Substrate)
+
 {% endraw %}
 <!-- adr:end -->
 

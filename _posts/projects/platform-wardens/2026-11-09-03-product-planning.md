@@ -179,12 +179,21 @@ knows who you are, an act you ask for can run as you instead of borrowing the se
 | 4c | SRE: the postmortem drafter drafts blameless postmortems, on-call handovers and weekly ops reports from run records and tickets | `warden-postmortem-drafter` | The agent passes G2 and runs in shadow | Planned (2026-12-04: a skills-only repository at the `qualify` stage; a registry entry 0.1.0; not built) |
 | 4d | SRE: the rollback advisor recommends whether to roll a release back when it correlates with a regression | `warden-rollback-advisor` | The agent passes G2 and runs in shadow | Planned (2026-12-04: a skills-only repository at the `qualify` stage; a registry entry 0.1.0; not built) |
 | 4e | DevOps: the Terraform plan reviewer summarises a PR's plan (destroys, replacements, blast radius, policy issues) for the human reviewer | `warden-terraform-plan-reviewer` | The agent passes G2 and runs in shadow | Planned (2026-12-04: a skills-only repository at the `qualify` stage; a registry entry 0.1.0; not built) |
+| 5a | Network: DNS and certificate health checks every day that each route has the right record and a valid certificate, and finds dangling records ([ADR-0060](/posts/projects/platform-wardens/architecture-decision-records/#adr-0060)) | `warden-dns-cert-health` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.0 built on recorded MCP answers, registry entry approved; not deployed) |
+| 5b | Network: path triage names the first broken hop when a URL or service can't be reached ([ADR-0060](/posts/projects/platform-wardens/architecture-decision-records/#adr-0060)) | `warden-network-path-triage` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.0 built on recorded MCP answers, registry entry approved; not deployed) |
+| 5c | Network: the NetworkPolicy reviewer reports namespaces without a default-deny each week and the flows a policy pull request opens and closes ([ADR-0060](/posts/projects/platform-wardens/architecture-decision-records/#adr-0060)) | `warden-network-policy-reviewer` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.0 built on recorded MCP answers, registry entry approved; not deployed) |
+| 5d | Network: the exposure auditor lists what the internet can reach and checks it against the intended-exposure list ([ADR-0060](/posts/projects/platform-wardens/architecture-decision-records/#adr-0060)) | `warden-exposure-auditor` | The agent passes G2 and runs in shadow | Qualify, L0 (2026-12-13: 0.2.0 built on recorded MCP answers, registry entry approved; no MCP grants until the Tailscale and cloud network reads are reviewed) |
+| 5e | Network: the address space planner keeps the CIDR inventory, reports overlaps and nearly-full subnets, and proposes the next free range ([ADR-0060](/posts/projects/platform-wardens/architecture-decision-records/#adr-0060)) | `warden-address-space-planner` | The agent passes G2 and runs in shadow | Build, L0 (2026-12-13: 0.2.0 built on recorded MCP answers, registry entry approved; not deployed) |
 
 Steps 2 to 4 are repositories, not agents. On 2026-12-04 the SRE skills work (Phase 0 step 17) gave ten
 catalog agents a repository from the template with their playbooks as skills, so the know-how is in place
 when each one is built. None of them runs; the workflow in each is still the template's placeholder. Step 4 first held
 the five that no phase's *Delivers* names in one row; on 2026-12-05 I placed them in this phase as one step per
 agent and domain (4a to 4e), since each expands its domain the way security and backup do.
+
+Steps 5a to 5e are the five read-only network agents, each in its own repository at L0. Unlike the catalog agents above,
+they are built: on 2026-12-13 each passed its evals on recorded MCP answers. None reads a live system yet; that waits
+on the Tailscale server, the cloud network reads and the wider Kubernetes read role, then a shadow deployment each.
 
 > **TODO:** In what order are the ten skills-only agents built (Phase 1 step 7a, Phase 2 step 9, Phase 3
 > step 2 and Phase 4 steps 2 to 4e)?
