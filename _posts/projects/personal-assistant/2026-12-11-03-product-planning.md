@@ -102,7 +102,7 @@ A step is `Done (date)` only when its check is verified.
 |---|---|---|---|---|
 | 006 | A Keycloak realm for hub users with Google sign-in and invites | personal-hub, flashy, homelab-gitops, infra-local | The owner and a second adult sign in with Google (+2 more) | In progress: the realm is live (2026-12-11) with Google sign-in, invite-only and a passkey step-up, one user so far |
 | 007 | Workspaces, members, roles, consent and audit | personal-hub | Migrations apply on an empty database and are tested (+1 more) | Done (2026-12-09) |
-| 008 | Workspaces, members, invites, consent and forget | personal-hub | Each endpoint has tests for an outsider, a member and the owner (+3 more) | In progress |
+| 008 | Workspaces, members, invites, consent and forget | personal-hub, flashy, infra-local | Each endpoint has tests for an outsider, a member and the owner (+6 more) | In progress: forget, export and member removal built; an owner now lists and withdraws open invites and changes members' roles in the hub and on flashy's Account screen (2026-12-14); an invite with the person's Google email creates their sign-in, decided and built, live once its client secret is set up. Left: deleting a hub account itself, the retention job's schedule |
 
 ### Phase 30 steps
 {: #phase-30-steps }
