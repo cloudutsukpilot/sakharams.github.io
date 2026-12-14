@@ -37,7 +37,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 4. Debug output and spans | `"debug": true` for `ops`; OpenInference spans to Phoenix, `ops` only | 1 | In progress (built, deploys with the app move) |
 | 5. Engine choice | Haystack rebuilt on the same Qdrant, models and set; one engine kept (ADR 0149) | 2, 3 | Done (2026-12-13: kept the custom engine, ADR 0149 accepted) |
 | 6. Own project and moves | Three repositories; code, plan, workloads and secrets moved | none | In progress |
-| 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | In progress |
+| 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | Done |
 | 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | Done (2026-12-13) |
 | 9. Consumers | `mcp-rag` for the wardens agents, the portal chat, Hermes, wardens RCAs as a source; Keycloak in front of the Qdrant dashboard | 5 | In progress (steps 3 and 4 done 2026-12-13) |
 
@@ -116,7 +116,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 1 | Read-only `rag-ingest` endpoints: sources with their state, documents and chunks, and of `personal` only a count (task 095) | rag-platform, infra-local | The console can list a source's documents | Done (2026-12-12) |
 | 2 | `rag-console`, a backend-for-frontend with its own Keycloak client; `rag-operator` and `rag-reindex` come from the groups claim (task 096) | rag-platform | No token reaches the browser | Done (2026-12-12, live in `ai` with step 3; the Evaluation view waits for Phase 8) |
 | 3 | The console app, its client, a portal link and a Homarr tile (task 097) | rag-platform, infra-local, homelab-gitops, self-service-portal | An operator follows one query and starts a re-index | Done (2026-12-12): I signed in over Tailscale, followed one query (`hybrid_rerank`, no fallback, 5 passages, answered) and started a re-index, which succeeded and skipped every source as unchanged; the portal link and the Homarr tile are live. What was left became its own work: the Evaluation view with Phase 8 step 1, the health lights with step 4, the phone layout as step 5 |
-| 4 | Live traffic: sources into `ops`, cache, rerank and fallbacks in real time and the Overview's health lights (task 108) | rag-platform | The view moves while queries run | In progress (2026-12-14): the console's Live view is deployed. Every 5 s it reads the two services' own metrics, keeps 15 minutes in memory and shows the last minute: queries by retrieval mode, cache hits, rerank fallbacks, each stage's p95, and how the sources split into chunks and dense and sparse vectors. Only `ops` series get through, so of the `personal` space it shows a light and a count. Left: I watch it move from my phone while I ask a question |
+| 4 | Live traffic: sources into `ops`, cache, rerank and fallbacks in real time and the Overview's health lights (task 108) | rag-platform | The view moves while queries run | Done (2026-12-14): the Live view reads the two services' own metrics every 5 s and keeps 15 minutes in memory. I watched it on my phone: a Playground question showed up in the query count and the chart within one refresh, and a repeated question answered from the cache |
 | 5 | The console fits a phone: the header wraps, wide tables scroll in their own box (task 116) | rag-platform, homelab-gitops | No view scrolls sideways at 390 px | Done (2026-12-12) |
 
 ### Phase 8 steps
