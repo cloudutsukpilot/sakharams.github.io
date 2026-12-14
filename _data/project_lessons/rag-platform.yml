@@ -207,3 +207,14 @@ lessons:
     cause: "The UnicodeDecodeError was noise: PyTorch prints it while cleaning up at every exit, normal ones included. The failure above it was the KV cache: vLLM sizes it from the device's free memory before and after a warm-up run, and on a machine with unified memory that is the whole machine's. The reranker, woken by the same query, loaded about 7 GiB in that window, and the chat model counted it as its own. Two weeks of logs showed it wasn't rare: one cold start in six had failed this way."
     fix: "A fixed KV cache size for the chat model, what the profile gives when nothing else moves, so its start no longer depends on what its neighbours do."
     lesson: "Read a crash log upwards from the first error, not from its last line. When several model servers share one GPU and start on the same request, size their caches explicitly instead of letting each measure free memory while the others are loading."
+
+  - id: L020
+    date: 2026-12-14
+    step: "Phase 4, steps 2 and 3: spans live and the reranker's latency gate"
+    title: "A latency histogram without the label you gate on can still answer the question, if you cut a window where only that traffic ran"
+    tags: [latency, metrics, observability, tracing]
+    symptom: "ADR 0145's gate is the warm p95 of a query without an answer, but the service's request histogram has only a space label: over a day it mixes passages-only queries with answered ones that wait seconds for the chat model, and its p95 says nothing about the gate."
+    cause: "The histogram was built before the gate was written. An answer label would fix it from now on, but not for the nights already recorded."
+    fix: "The nightly evaluation asks every golden question passages-only first, one retrieval mode at a time, then once more with an answer. Taking each histogram bucket's value at the scrape before and after that one-minute block, rather than increase() with its extrapolation, gives the exact passages-only distribution: hybrid with the reranker had a p95 of 0.32 s and 0.44 s on two nights, well under the 1.5 s gate. The same change put the trace id in each response, and passed the chat call's traceparent to the gateway, so one trace runs from the question to the model's own spans."
+    lesson: "Before writing a latency gate, check that the metric can separate the traffic the gate is about. If it can't, look for a scheduled job that already runs that traffic alone, and read the histogram's counters at its edges instead of using a rate over a window that crosses them."
+    adrs: ["0145", "0093"]
