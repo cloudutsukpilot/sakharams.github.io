@@ -310,6 +310,15 @@ lessons:
     fix: "The missing routes are on the list now, and the forwarder's test lists every call the app makes next to the routes it must refuse."
     lesson: "When an allow-list sits between an app and its API, every new client call needs a matching entry in it. Test the list against the client's calls, not only against routes that should be refused, because screen tests against a mock skip the hop that refuses."
 
+  - id: L031
+    date: 2026-12-14
+    step: "Phase 40, step 016: calendars from published links"
+    title: "When a URL is the secret, the HTTP client's own logging is a leak"
+    tags: [secrets, logging, testing, calendars]
+    symptom: "The database test for calendar links asserts that no link appears in the database dump, the audit events or the captured logs. It failed on the logs, although no line of the hub's code logs a link."
+    cause: "A published calendar link works like a password: anyone with it reads the calendar. The HTTP client library logs every request's method and full URL at INFO, so the collector's first read of a link wrote the secret into its log."
+    fix: "The modules that take or read links keep the HTTP client's loggers at WARNING, and the test keeps checking the captured logs of the whole run, not only the hub's own loggers."
+    lesson: "For a secret that lives in a URL, check what every library on the path logs, not only your own code. A test that captures all logs and looks for a made-up secret finds this on the first run."
   - id: L032
     date: 2026-12-15
     step: "Phase 50, steps 053 and 020: Gmail for each member"
