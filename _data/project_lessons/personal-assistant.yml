@@ -310,3 +310,12 @@ lessons:
     fix: "The missing routes are on the list now, and the forwarder's test lists every call the app makes next to the routes it must refuse."
     lesson: "When an allow-list sits between an app and its API, every new client call needs a matching entry in it. Test the list against the client's calls, not only against routes that should be refused, because screen tests against a mock skip the hop that refuses."
 
+  - id: L032
+    date: 2026-12-15
+    step: "Phase 50, steps 053 and 020: Gmail for each member"
+    title: "A consent for every source quietly covered mail"
+    tags: [consent, privacy, testing, gmail]
+    symptom: "In the test where a member withdraws their consent to collect Gmail, the next sync run read their mail anyway and kept their Google token."
+    cause: "The demo family's members had each given one consent to collect from every source, written as a wildcard. The sync's check accepted either a consent for Gmail or the wildcard, so withdrawing the Gmail one changed nothing while the wildcard stood. No earlier source had a consent of its own, so nothing had tested the two against each other."
+    fix: "Mail now needs its own consent. Only a consent for Gmail counts, and only the Connect Gmail flow gives it. Withdrawing it, disconnecting or being forgotten deletes the token at the next run, and the data policy says a consent for every source doesn't cover mail."
+    lesson: "When a source is more sensitive than the ones before it, decide whether a broad consent should cover it, and test withdrawing the narrow consent while the broad one is still active. A check that accepts either consent turns a withdrawal into a no-op."

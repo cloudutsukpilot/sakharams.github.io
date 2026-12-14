@@ -145,7 +145,7 @@ A step is `Done (date)` only when its check is verified.
 | 015 | taskboard and job-hunter exports | personal-hub, apps-personal-hub, taskboard, job-hunter-agent | Both sources pass the contract validator (+1 more) | In progress |
 | 016 | Calendars from Hermes | personal-hub, homelab-gitops, hermes | Next week's meetings are answered for each user | In progress |
 | 017 | expense-tracker and the learning app exports | personal-hub, expense-tracker, the learning app | October's food spend is answered exactly (+1 more) | In progress |
-| 053 | Users' Google and WhatsApp tokens in OpenBao | personal-hub | No token or session is in personal-db or a dump of it (tested) (+1 more) | Not started |
+| 053 | Users' Google and WhatsApp tokens in OpenBao | personal-hub | No token or session is in personal-db or a dump of it (tested) (+1 more) | In progress: built and tested 2026-12-15 ([ADR 0019](/posts/projects/personal-assistant/architecture-decision-records/#adr-0019)). Each member's Google token has its own path in OpenBao, outside the tree the cluster's secret sync reads, written and deleted only by the hub's own roles. The database holds only that a connection exists, and a test dumps every table and finds no token. Disconnecting deletes the path and gives the access back to Google. Waits for the owner to apply the OpenBao roles |
 | 057 | Tenant columns and the export in expense-tracker, after its v1 PRs merge | personal-hub, expense-tracker | expense-tracker PRs #5 to #8 are merged (+4 more) | Done (2026-12-10) |
 
 ### Phase 45 steps
@@ -161,11 +161,11 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 50 steps
 {: #phase-50-steps }
 
-*Connectors for mail, chat and work data* · Not started. Left: Everything
+*Connectors for mail, chat and work data* · In progress. Gmail for each member is built (020, 053; [ADR 0019](/posts/projects/personal-assistant/architecture-decision-records/#adr-0019)) and waits for the owner's Google and OpenBao steps. Left: Gmail's live checks; WhatsApp (021); work data (022)
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 020 | Gmail for each user | personal-hub, expense-tracker | Your mail answers questions (+3 more) | Not started |
+| 020 | Gmail for each user | personal-hub, expense-tracker | Your mail answers questions (+3 more) | In progress: built and tested 2026-12-15 against a fake Google. Connect Gmail in flashy (read-only scope), mail as private records every 15 minutes, and bank alerts passed on to expense-tracker for those who tick it, while Hermes keeps running. A test checks that one member's mail never shows in another's timeline, records or answers, and Google's verification path is in the data policy. Waits for the owner to add the Gmail scope and client to the hub's Google app; then the live checks: a question about a recent mail, and a real bank alert arriving from the hub |
 | 021 | WhatsApp for each user | personal-hub, homelab-gitops | Your chats answer questions (+2 more) | Not started |
 | 022 | Work data in a private work space | personal-hub, taskboard | Work records never appear for another member (+1 more) | Not started |
 
