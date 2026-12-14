@@ -34,7 +34,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 1. Hybrid and cache | BM25 sparse vectors added in place, RRF, hybrid as default; the `ops` answer cache in Redis | 0 | Done (2026-12-11) |
 | 2. Golden set and baseline | About 50 `ops` questions tagged and scored per tag; the live baseline; platform docs as sources | 1 | In progress (baseline committed 2026-12-12) |
 | 3. Reranker | `vllm-rerank` in `gpu` behind LiteLLM; `hybrid_rerank` the `ops` default past its gate | 2 | Done (default since 2026-12-11; two follow-ups open) |
-| 4. Debug output and spans | `"debug": true` for `ops`; OpenInference spans to Phoenix, `ops` only | 1 | In progress (built, deploys with the app move) |
+| 4. Debug output and spans | `"debug": true` for `ops`; OpenInference spans to Phoenix, `ops` only | 1 | In progress (spans live 2026-12-14; ADR 0145 waits on the owner) |
 | 5. Engine choice | Haystack rebuilt on the same Qdrant, models and set; one engine kept (ADR 0149) | 2, 3 | Done (2026-12-13: kept the custom engine, ADR 0149 accepted) |
 | 6. Own project and moves | Three repositories; code, plan, workloads and secrets moved | none | In progress |
 | 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | Done |
@@ -60,7 +60,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 |---|---|---|---|---|
 | 1 | BM25 sparse vectors computed in the services, IDF left to Qdrant, the `sparse` slot added to the live collection | rag-platform | The first run writes every chunk's sparse vector without one embedding call | Done (2026-12-11: 11,159 sparse vectors in 37 s, 0 embeddings, in a test run) |
 | 2 | Hybrid retrieval: 20 dense and 20 sparse candidates fused by RRF, the default for `ops` | rag-platform, homelab-gitops | Golden set: hybrid at least dense's | Done (2026-12-11) |
-| 3 | The `ops` answer cache in Redis 8: exact, then similar at 0.92, 24 h, scoped by the index version | rag-platform, homelab-gitops | The same question asked twice hits the cache | Done (2026-12-11, checked live); its Phoenix traces come with phase 4 |
+| 3 | The `ops` answer cache in Redis 8: exact, then similar at 0.92, 24 h, scoped by the index version | rag-platform, homelab-gitops | The same question asked twice hits the cache | Done (2026-12-11, checked live); a hit and a miss each have their own trace since 2026-12-14 |
 
 ### Phase 2 steps
 {: #phase-2-steps }
@@ -86,7 +86,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 1 | `"debug": true` for `ops`: dense, sparse, fused and reranked candidates with ranks, scores and timings; refused for `personal` (task 091) | rag-platform | A debug query shows every stage; a `personal` one is a 400 | Done (2026-12-12: a live `ops` debug query showed the dense, sparse, fused and reranked stages with timings, and a cache hit with no stages) |
-| 2 | OpenInference spans for `ops` to Phoenix through the OTLP gateway | rag-platform | One `ops` query visible in Phoenix | In progress (built, deploys with phase 6 step 3) |
+| 2 | OpenInference spans for `ops` to Phoenix through the OTLP gateway, the trace id in the response, "View trace" in the console and the portal chat (operators only) | rag-platform, homelab-gitops, self-service-portal | One `ops` query visible in Phoenix | In progress (live 2026-12-14: traces seen in Tempo, with the gateway's own spans of the answer under ours; the owner's look in Phoenix is left) |
 | 3 | ADR 0145 accepted with the measured numbers (task 092) | homelab-gitops | The ADR's status is accepted | In progress (proposed; ADR 0149 accepted 2026-12-13, so 0145 is next for the owner) |
 
 ### Phase 5 steps

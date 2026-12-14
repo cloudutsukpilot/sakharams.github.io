@@ -100,7 +100,7 @@ belongs to the hub, which has the originals.
 | Qdrant | Vectors and state | 503 `store_unavailable` |
 | Redis | Answer cache | A miss |
 | Keycloak | Token keys (JWKS) | Calls refused with 401 |
-| OTLP collector to Phoenix | `ops` spans (built, deploys with the app move) | Spans dropped, query unaffected |
+| OTLP collector to Phoenix | `ops` spans (live since 2026-12-14) | Spans dropped, query unaffected |
 
 ## Event and messaging contracts
 {: #event-and-messaging-contracts }

@@ -74,11 +74,16 @@ or the log: missed questions are named by their number in the set.
 ## Distributed tracing
 {: #distributed-tracing }
 
-For `ops` only: with `RAG_OTLP_ENDPOINT` set, one trace per answered query in Phoenix's project `rag`, with spans
-`rag.query`, `rag.embed`, `rag.retrieve`, `rag.rerank` and `rag.generate`, as OpenInference over OTLP/HTTP to the
-cluster's collector. `ops` passage text is in the spans, cut at 4,000 characters, because `ops` sources are public or
-internal. The client is our own on httpx. Built and tested; it deploys with the app move. A `personal` query never
-reads the tracer, and a test proves no personal text reaches the collector even next to `ops` traffic.
+For `ops` only: one trace per query in Phoenix's project `rag`, with spans `rag.query`, `rag.cache.exact`,
+`rag.cache.similar`, `rag.embed`, `rag.retrieve`, `rag.rerank` and `rag.generate`, as OpenInference over OTLP/HTTP
+to the cluster's collector. `ops` passage text is in the spans, cut at 4,000 characters, because `ops` sources are
+public or internal. The client is our own on httpx. Live since 2026-12-14.
+
+The trace id is picked before the query runs, so the response carries it and the console's Playground and the portal
+chat can offer "View trace" (the portal only to the groups Phoenix lets in). The chat model's request carries a
+`traceparent` naming `rag.generate`, so the gateway's own spans of the answer land under it: one trace from question
+to model. A `personal` query never reads the tracer and gets no trace id, and a test proves no personal text reaches
+the collector even next to `ops` traffic.
 
 The `"debug": true` output is the same record returned in the response: each stage's candidates (named by point id,
 path, chunk index and title, never by text), ranks, scores and milliseconds.
