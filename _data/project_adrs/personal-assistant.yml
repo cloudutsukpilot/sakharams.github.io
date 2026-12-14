@@ -18,3 +18,5 @@ adrs:
   - {id: "0014", title: "The personal Qdrant keeps its index on a volume inside the ai node, rebuilt by re-ingest", status: accepted, date: 2026-12-11, anchor: adr-0014, repos: [personal-hub, apps-personal-hub, infra-local]}
   - {id: "0015", title: "The hub API's public name admits only flashy's service token, for its /v1 routes", status: accepted, date: 2026-12-12, anchor: adr-0015, repos: [personal-hub, infra-local, apps-personal-hub, flashy, infra-cloudflare]}
   - {id: "0016", title: "The owner's own flashy routes keep Cloudflare Access", status: proposed, date: 2026-12-14, anchor: adr-0016, repos: [personal-hub, flashy, infra-local]}
+  - {id: "0017", title: "An invite with an email creates the invited person's realm user, and the hub keeps no address", status: accepted, date: 2026-12-14, anchor: adr-0017, repos: [personal-hub, flashy, infra-local, apps-personal-hub]}
+  - {id: "0019", title: "Members' Google tokens live outside the cluster's secret sync, and the hub connects Gmail itself", status: accepted, date: 2026-12-14, anchor: adr-0019, repos: [personal-hub, apps-personal-hub, infra-openbao, infra-local, flashy, expense-tracker]}

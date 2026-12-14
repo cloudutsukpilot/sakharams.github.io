@@ -764,6 +764,168 @@ flashy's `tests/api-gate.test.ts` lists every `/api` Function with its gate and 
 - Flashy as the hub; steps, checks and rollback in
   first-deploy.md, "Access off flashy's site"
 
+## ADR-0017: An invite with an email creates the invited person's realm user, and the hub keeps no address
+{: #adr-0017 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-14 · `personal-hub`, `flashy`, `infra-local`, `apps-personal-hub`</span>
+
+#### Context
+
+The hub realm is invite-only (ADR 0011, task 006): its first-login flow never creates a user, it links a Google
+sign-in to the realm user with the same email or refuses. That user had to be made by the owner, on the homelab PC,
+with infra-local `host/personal-hub/configure-realm.sh --invite <email>`, once per person, next to the workspace
+invite the person gets in flashy. The first-deploy runbook already said where this was going: "Later: the hub
+creates the realm user when an invite is made (task 008)".
+
+The hub has kept no address of anybody so far: `hub.users` holds the identity provider's opaque subject and an
+optional display name, and an invite is a role, an expiry and the SHA-256 of a token (architecture, section 9).
+The owner decided on 2026-12-14 how the hub may now take an address without becoming a place that keeps one.
+
+#### Decision
+
+- **The invite form takes the invited person's Google email** (optional). `POST /v1/workspaces/{id}/invites`
+  takes `email`; the response says what happened to the realm user in `account`: `created`, `exists`, `not_asked`
+  (no email) or `off` (this hub has no invite client).
+- **The hub uses the address once and forgets it.** It creates the realm user in realm `hub` and nothing else: the
+  address is not written to personal-db, the audit event (`invite.created` holds the role and the `account`
+  outcome), a log line, a metric label or a response. It exists only in Keycloak, as it did with `--invite`.
+- **The call** is the one `configure-realm.sh --invite` makes for a new user:
+  `POST /admin/realms/hub/users` with `{username: email, email, enabled: true, emailVerified: true}` and no
+  credential, the address in the body only (never in a URL, so no access log holds it). **An existing user is a
+  no-op**: a 409 counts as done, the user is never read or changed, so a user `--disable` turned off is never
+  enabled again by an invite (`--invite` on the PC still does that, by hand).
+- **The client** is `personal-hub-invites` in realm `hub`: confidential, service account only (client credentials,
+  5-minute tokens), whose only roles are realm-management's `manage-users` and `view-users`, on the service account
+  and as its whole scope (`fullScopeAllowed` off). `configure-realm.sh` creates it idempotently, stores its secret
+  first in OpenBao `kv/ai/personal-hub/keycloak-invite` (`client_id`, `client_secret`) and compares all of it in
+  `--check`. apps-personal-hub reads that path with an ExternalSecret of its own, `hub-api-keycloak-invite`, which
+  the hub API reads as an optional Secret (`PERSONAL_HUB_KEYCLOAK_INVITE_CLIENT_ID`, `…_CLIENT_SECRET`). Keycloak's
+  address and realm are the API's token issuer's.
+- **Order: the account first, then the invite.** The owner check runs first (nobody else can get a realm user made),
+  then the Keycloak call, then the invite row and its audit event. If the account step fails, the API answers 502
+  `account_not_created` and no invite is made, so an owner never hands out a link that cannot be used to sign in.
+  The step is retried in the call (three attempts, a short wait between, on no answer, a 5xx or a 429; a refused
+  token is fetched again once): asking again is safe, because a second create answers 409. A refusal (403, a
+  client without its roles) is not retried.
+- **Off until the secret exists.** Without the two variables the API makes invites as before and answers
+  `account: off`; flashy says the admin still adds the account. The apps-personal-hub change merges only after the
+  owner has run `configure-realm.sh`, because an ExternalSecret whose path does not exist cannot sync.
+
+#### Considered options
+
+1. **The hub creates the realm user with a narrow client (chosen)**: one step for the owner, the address in
+   Keycloak only, and the hub's client can manage users of its own realm and nothing else.
+2. **Keep `--invite` on the PC per person**: no new credential in the hub, but every invite needs the admin at a
+   shell, and a family member cannot invite anyone themself.
+3. **Store the address on the invite and create the user at accept**: the user does not exist before the first
+   Google sign-in, which the first-login flow refuses, so accept would come too late; and the hub would keep
+   addresses.
+4. **Let the first-login flow create users** (self-registration through Google): anybody with a Google account
+   could make a realm user; the realm stops being invite-only.
+
+#### Consequences
+
+- Good: an invite with an email is all the owner does; the person can sign in with Google straight away.
+- Good: still no address in the hub's database, logs, metrics or audit; the leak sweep, its end-to-end run over the
+  running API and the invite tests check it with a stand-in Keycloak.
+- Bad: the hub API holds a credential that can create, change and disable users of realm `hub`. It is that realm
+  only (the `homelab` realm is untouched), the API uses only the create call, and a leaked secret is rotated by
+  deleting the OpenBao property and running `configure-realm.sh` again.
+- Bad: an invite with an email made by mistake leaves a realm user, which can sign in but sees nothing until it
+  accepts an invite; the owner removes it with `--disable` (and deletes it in the admin console if wanted).
+
+#### Related
+
+- The phase: 20, accounts and family workspaces, task 008
+- [ADR 0011: personal data is isolated from the platform](#adr-0011)
+- infra-local `host/personal-hub/configure-realm.sh` and its README, "The invite client"
+
+## ADR-0019: Members' Google tokens live outside the cluster's secret sync, and the hub connects Gmail itself
+{: #adr-0019 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-14 · `personal-hub`, `apps-personal-hub`, `infra-openbao`, `infra-local`, `flashy`, `expense-tracker`</span>
+
+#### Context
+
+Tasks 053 and 020 let each member connect their own Gmail once, so their mail becomes records in the hub (ADR 0010:
+the hub is the only Gmail reader). ADR 0013 put each member's Google refresh token at
+`kv/ai/personal-hub/google/<member id>`. Two facts make that path wrong:
+
+- The ai cluster's External Secrets Operator reads every path under `kv/ai/*` (policy `ai-eso`). A member's token
+  there could be copied into a Kubernetes Secret by one `ExternalSecret` in any namespace's app on that cluster.
+- Tokens are written while the hub runs (a member presses "Connect Gmail"), not by an owner's script, so the hub
+  itself needs write access to them, and a member's token has to be deleted the moment they disconnect.
+
+The consent itself also needs a home: flashy holds its sign-in in memory only (ADR 0007), so a full-page redirect
+to Google and back must not lose the member's place, and the PKCE verifier must survive that trip without being
+stored in the browser or in personal-db.
+
+Gmail's `gmail.readonly` is a restricted scope. An unverified app is capped at 100 users and shows a warning; a
+verified one needs Google's review and, for restricted scopes, a security assessment (CASA).
+
+#### Decision
+
+- **Tokens:** each member's Google refresh token is at `kv/personal-hub/users/<member id>/google`, outside `kv/ai/*`,
+  so no External Secret can read it. Two OpenBao roles on the ai cluster's Kubernetes auth reach it:
+  `personal-hub-api` (service account `hub-api`: write, read, delete) and `personal-hub-gmail` (service account
+  `hub-gmail`, the sync job: read, list, delete). Nothing else has a policy on `kv/personal-hub/users/*`.
+- **The hub's Google app** (client id and secret) is at `kv/ai/personal-hub/google`, read by the hub at run time
+  through its own role, not through an `ExternalSecret`. Until it is there the hub says Gmail is "not available"
+  and keeps running. This amends ADR 0013's token path; the app and its project stay ADR 0013's.
+- **No token or session in personal-db.** personal-db holds the connection's state (connected, needs reconnect,
+  disconnected), the scopes granted and error codes. A connect attempt is kept as the SHA-256 of its one-time state;
+  the PKCE verifier is an HMAC of the state under a key derived from the hub's redaction key, so it is never stored.
+- **The consent flow** runs from flashy: the hub returns Google's consent URL, Google sends the member back to
+  flashy's root with `?code&state` (Keycloak uses the fragment, so the two returns never clash), flashy signs the
+  member in again if it must and posts both to the hub, which exchanges the code, stores the token in OpenBao and
+  only then writes the connection and the member's `collect` consent for `gmail`.
+- **Consent for Gmail is its own.** A workspace-wide `collect` consent for every source (`*`) does not cover Gmail;
+  only a `collect` consent for `gmail`, given by the connect flow, does. Withdrawing it, disconnecting or being
+  forgotten stops the sync and deletes the token within one run; a sweep deletes any token path that no live
+  connection owns once it is an hour old.
+- **Mail is private.** Every email record is `private` to the member whose mailbox it came from; row-level security
+  keeps it from every other member, whatever their role.
+- **Bank alerts** found in a member's mail go to expense-tracker's existing ingest API (the contract Hermes uses),
+  only for members listed in the hub's ingest settings who ticked "pass bank alerts on" at connect. expense-tracker
+  dedupes by the bank reference and the Gmail message id, so the hub and Hermes can both send during the overlap.
+  Hermes keeps running until the owner switches it off (ADR 0010).
+- **The app stays published in production, unverified,** while the hub has fewer than 100 users. Verification and
+  the security assessment come before a 100th user, or before anyone outside the owner's family and friends.
+
+#### Considered options
+
+1. **Tokens under `kv/personal-hub/users/` with the hub's own roles** (chosen): out of ESO's reach, one path per
+   member, deleted on disconnect.
+2. **Tokens under `kv/ai/personal-hub/google/<member>`** (ADR 0013): any `ExternalSecret` on the ai cluster could
+   read them.
+3. **Tokens encrypted in personal-db** (with OpenBao transit): one store less, but tokens would be in every dump and
+   backup, against the task's done-when.
+4. **Google app's client through an `ExternalSecret`**: an `ExternalSecret` for a path that does not exist yet goes
+   Degraded and holds the deploy back; reading at run time lets the hub ship before the owner stores the client.
+5. **Keep Google's app in testing mode** with the members as test users: no warning, but refresh tokens expire after
+   7 days, so every member would reconnect weekly.
+
+#### Consequences
+
+- Good: no member's token can reach a Kubernetes Secret, personal-db, a dump or a backup of it; disconnecting deletes
+  the path and revokes the grant at Google.
+- Good: the hub deploys and runs before the owner's Google and OpenBao steps; the feature turns on when they are done.
+- Bad: the hub API now talks to Google and OpenBao, so it needs egress on 443 and a `system:auth-delegator` binding
+  for its service accounts (as External Secrets has); a stolen hub-api service account token could read every
+  member's Google token until OpenBao's 15-minute token expires.
+- Bad: members see Google's "unverified app" warning once, and the app is capped at 100 users.
+- Bad: a member who leaves the hub without disconnecting keeps a grant at Google until the sweep or their next run
+  revokes it; they can also remove it themselves in their Google account.
+
+#### Related
+
+- Connectors for mail, chat and work data
+- Gmail for each user (task 020)
+- Users' tokens in OpenBao (task 053)
+- [ADR 0010](#adr-0010), [ADR 0011](#adr-0011),
+  [ADR 0013](#adr-0013)
+- The Gmail connector
+
 {% endraw %}
 <!-- adr:end -->
 
