@@ -84,7 +84,9 @@ models in `gpu` sit on their own Docker network and are reached through the mode
 
 Compute is tiny for the services and large for the models. The DGX Spark's 128 GB of unified memory holds chat,
 embeddings, image and video models in turn; the reranker had to fit in a 0.06 slice and scale to zero after 15 idle
-minutes. On its first start it loaded 1.12 GiB of weights and a 5.17 GiB KV cache. Storage is Qdrant's 20 GiB volume
+minutes. On its first start it loaded 1.12 GiB of weights and a 5.17 GiB KV cache. Since 2026-12-14 the embedding model and the
+reranker get a fixed KV cache (8 GiB and 5 GiB), like the chat model: vLLM otherwise sizes it from the machine's
+free memory at start, and on unified memory a neighbour loading at the same moment is counted against it. Storage is Qdrant's 20 GiB volume
 and Redis's memory; neither is backed up, both are rebuildable.
 
 ## Configuration and secret management

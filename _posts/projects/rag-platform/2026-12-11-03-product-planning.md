@@ -79,6 +79,8 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 |---|---|---|---|---|
 | 1 | `vllm-rerank` in `gpu`: Qwen3-Reranker-0.6B, scaled to zero by KEDA, named in LiteLLM, admitted by the model arbiter (task 093) | homelab-gitops, infra-local | A rerank call through LiteLLM answers from zero | Done (2026-12-11: first call from zero 73 s); left: the arbiter's size from a measured drop |
 | 2 | `hybrid_rerank` as the `ops` default and its gate (task 094) | homelab-gitops | MRR@10 at least hybrid's and warm p95 under 1.5 s | Done (2026-12-11: 0.933 against 0.848, p95 0.17 s; 2026-12-12: cold fallback checked live, one query bears the rerank timeout and the next answers in 0.06 s, [L009](/posts/projects/rag-platform/lessons-learned/#lesson-l009)) |
+| 3 | Fixed KV caches for the embedding model and the reranker (8 GiB and 5 GiB), as for the chat model, so a neighbour loading on the shared memory at the same moment can't fail their start (task 121) | homelab-gitops | Both start with the fixed size and answer | Done (2026-12-14: profiled sizes from the logs 7.7 to 10.1 GiB and 4.8 to 5.9 GiB; both started side by side with the fixed size and answered) |
+| 4 | A cold embedding model no longer holds an `ops` query: 5 s, then the BM25 sparse vector alone while a probe wakes the model; `personal` never falls back (task 115) | rag-platform, homelab-gitops | With the embedding model at zero a query answers in seconds and names the fallback; the golden set scored on the sparse path | In progress (deployed 2026-12-14; left: the live cold query and the golden-set numbers) |
 
 ### Phase 4 steps
 {: #phase-4-steps }
