@@ -299,3 +299,14 @@ lessons:
     cause: "Two routes relied on Access without saying so. The app's own routes checked only that Access's header was present, and anyone can send a header. The hub forwarder added its service token to any request carrying a bearer token of any value. Deleting the application would not have made the site public either: a wildcard catch-all application would have taken over the custom name, and the Pages name would have been left with no Access at all."
     fix: "The forwarder now verifies the Keycloak token (signature against the realm's keys, issuer, audience, expiry) before it adds the service token. Access comes off by path, not as a whole: the site and the forwarder are public, the owner's own routes keep an admins-only application, and a new route falls under it until it gets its own gate. A test lists every API route with its gate, calls each one without credentials and fails when a new route has no gate. The Access script gained --only, --delete, --dry-run and a rollback copy, so the change touches nothing else."
     lesson: "Before removing a proxy that authenticates, list every route behind it and what each one checks itself. A check that a header is present is only as good as the proxy that sets it. And read the proxy's own rules: with a catch-all, deleting the specific application closes the name, it doesn't open it."
+
+  - id: L030
+    date: 2026-12-14
+    step: "Phase 20, step 008: withdraw invites and change roles"
+    title: "The site's forwarder passed only the routes it was told about, and two buttons had been answering 404"
+    tags: [flashy, forwarder, testing, api]
+    symptom: "While adding the Manage screen's three hub routes to the site's forwarder, its list showed that the entity page's Split and Wrong link, and the parts list they need, were missing. On the live site those buttons answered 404 from the forwarder, while every test passed."
+    cause: "The forwarder allows only the routes and methods on its list, which is right, but nothing compared that list with the calls the app makes. The screen tests call a mock hub directly, so they never pass through the forwarder."
+    fix: "The missing routes are on the list now, and the forwarder's test lists every call the app makes next to the routes it must refuse."
+    lesson: "When an allow-list sits between an app and its API, every new client call needs a matching entry in it. Test the list against the client's calls, not only against routes that should be refused, because screen tests against a mock skip the hop that refuses."
+
