@@ -143,7 +143,7 @@ A step is `Done (date)` only when its check is verified.
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
 | 015 | taskboard and job-hunter exports | personal-hub, apps-personal-hub, taskboard, job-hunter-agent | Both sources pass the contract validator (+1 more) | In progress |
-| 016 | Calendars from Hermes | personal-hub, homelab-gitops, hermes | Next week's meetings are answered for each user | In progress |
+| 016 | Calendars from each member's published link, then Google | personal-hub, flashy, apps-personal-hub | Next week's meetings are answered for each user | In progress: 2026-12-14, each member adds their own published calendar link in flashy (My calendars); the link is kept as a secret of that member, never in the database, and every calendar is a source of its own, so removing one forgets only its events. The collector reads links over https to public addresses only. Built and tested; it switches on when the store for users' secrets (053) is deployed. Google Calendar follows on the same store |
 | 017 | expense-tracker and the learning app exports | personal-hub, expense-tracker, the learning app | October's food spend is answered exactly (+1 more) | In progress |
 | 053 | Users' Google and WhatsApp tokens in OpenBao | personal-hub | No token or session is in personal-db or a dump of it (tested) (+1 more) | Not started |
 | 057 | Tenant columns and the export in expense-tracker, after its v1 PRs merge | personal-hub, expense-tracker | expense-tracker PRs #5 to #8 are merged (+4 more) | Done (2026-12-10) |
