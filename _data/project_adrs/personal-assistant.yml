@@ -17,3 +17,4 @@ adrs:
   - {id: "0013", title: "Calendars come through the hub's own Google app and a copy of the Outlook link", status: accepted, date: 2026-12-11, anchor: adr-0013, repos: [personal-hub, infra-local, infra-openbao, homelab-gitops]}
   - {id: "0014", title: "The personal Qdrant keeps its index on a volume inside the ai node, rebuilt by re-ingest", status: accepted, date: 2026-12-11, anchor: adr-0014, repos: [personal-hub, apps-personal-hub, infra-local]}
   - {id: "0015", title: "The hub API's public name admits only flashy's service token, for its /v1 routes", status: accepted, date: 2026-12-12, anchor: adr-0015, repos: [personal-hub, infra-local, apps-personal-hub, flashy, infra-cloudflare]}
+  - {id: "0016", title: "The owner's own flashy routes keep Cloudflare Access", status: proposed, date: 2026-12-14, anchor: adr-0016, repos: [personal-hub, flashy, infra-local]}

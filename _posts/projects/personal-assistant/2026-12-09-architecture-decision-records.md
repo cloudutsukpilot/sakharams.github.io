@@ -706,6 +706,64 @@ taken under that standing go-ahead.
 - [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
 - First deploy runbook, "Public hostname"
 
+## ADR-0016: The owner's own flashy routes keep Cloudflare Access
+{: #adr-0016 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-14 · `personal-hub`, `flashy`, `infra-local`</span>
+
+#### Context
+
+ADR 0007 takes Cloudflare Access off flashy's site and says every `/api` call needs a valid Keycloak token. Flashy's
+own API predates the hub. The owner's briefs (written from Gmail and Outlook), to-dos, goals, events and push
+subscription are one person's data. Their Pages Functions have no Keycloak check: they only check that Access's
+`cf-access-jwt-assertion` header is present, which anyone can send once Access is not in front. The service worker's
+reminders read `/api/notifications/current` with no page around to hold a token. Removing the Flashy Access app
+outright would not make the site public either: the `*.cloudutsuk.com` catch-all (admins only) would take over the
+custom name, and the `pages.dev` names would lose Access altogether.
+
+#### Decision
+
+Access comes off flashy's site by path, not as a whole (infra-local `host/cloudflare/access.yaml`; the most specific
+path wins):
+
+- `flashy.cloudutsuk.com`, the app shell and the flashcards: bypass, public.
+- `flashy.cloudutsuk.com/api/hub`, the hub forwarder: bypass. The forwarder verifies the person's Keycloak token
+  (hub realm, audience `personal-hub-api`, RS256 signature, expiry) before it adds the hub's service token, and
+  the hub checks it again (flashy #64).
+- `flashy.cloudutsuk.com/api`, everything else under `/api`: admins only, as before. A new route lands here until it
+  gets its own gate (fail closed). Access's identity provider is the homelab realm's Keycloak, so these calls are
+  still behind a Keycloak sign-in, through Access.
+- `/api/ingest` keeps its service-token app; the `pages.dev` names stay admins only.
+
+flashy's `tests/api-gate.test.ts` lists every `/api` Function with its gate and fails for a new one without one.
+
+#### Considered options
+
+1. **Access by path** (proposed here): the owner's data stays exactly as protected as today, and nothing in flashy's
+   own features changes. It is the most restrictive choice that still makes the site and the hub public.
+2. **Hub-realm tokens on the owner's routes too**: matches ADR 0007 to the letter, but needs an owner check in every
+   Function, the token sent by every screen, and a way for the service worker's reminders to authenticate. That is a
+   project of its own and left for later.
+3. **Remove the Flashy app**: the catch-all closes the custom name again, and the `pages.dev` names become public
+   with the owner's routes behind a forgeable header. Refused.
+
+#### Consequences
+
+- Good: the site, the flashcards and the hub are open to invited families; the owner's data keeps its gate.
+- Good: rolling back is one command (runbook) that deletes the three new apps and restores the old one.
+- Bad: two sign-ins for the owner (Access for the owner's tiles, the hub realm for the hub). A signed-out visitor's
+  app still calls the owner's routes and shows a Sign in banner until those tiles are hidden for anyone but the
+  owner.
+- Bad: "every `/api` call needs a Keycloak token" holds through Access for the owner's routes, not in the
+  Functions themselves. Option 2 would close that.
+
+#### Related
+
+- [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
+- [ADR 0015: The hub API's public name admits only flashy's service token](#adr-0015)
+- Flashy as the hub; steps, checks and rollback in
+  first-deploy.md, "Access off flashy's site"
+
 {% endraw %}
 <!-- adr:end -->
 
