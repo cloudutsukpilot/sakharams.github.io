@@ -204,6 +204,7 @@ this project:
 | [0144](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0144) | First version: state in the index, tokens per realm, a server-built personal filter (amended: hybrid, rerank client, `ops` cache) | Accepted |
 | [0145](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0145) | A reranker on the gpu cluster, an `ops` debug output and an operator console | Proposed |
 | [0149](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0149) | Keep the custom engine after measuring Haystack against it (planned as 0146) | Accepted |
+| [0152](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0152) | Playbooks and platform skills: two kinds of runbook document in two folders, with one front matter | Accepted |
 
 ADR 0149 settled the engine on 2026-12-13, so ADR 0145 can now be accepted; it stays proposed until I accept it,
 although its reranker part is live: the reranker passed the gate the ADR set for it.
