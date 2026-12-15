@@ -26,7 +26,8 @@ step's status.
 {: #product-roadmap }
 
 Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-api`), which became this project on
-2026-12-10. The rest are the phases of the engine's own plan.
+2026-12-10. The rest are the phases of the engine's own plan: phases 1 to 9 are its first plan phase, and phase 10
+is its second (playbooks and platform skills, planned 2026-12-14).
 
 | Phase | Delivers | Needs | Status |
 |---|---|---|---|
@@ -40,6 +41,7 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 7. RAG console | Read-only ingest endpoints, a backend-for-frontend, the app, live traffic | 4, 5 | Done |
 | 8. Evals and alerts | Nightly golden-set run and faithfulness to Mimir; quality and staleness alerts | 2 | Done (2026-12-13) |
 | 9. Consumers | `mcp-rag` for the wardens agents, the portal chat, Hermes, wardens RCAs, playbooks and platform skills as sources; Keycloak in front of the Qdrant dashboard | 5 | In progress (steps 3 and 4 done 2026-12-13, step 2 on 2026-12-14) |
+| 10. Playbooks and platform skills | Generic playbooks linked to platform skills that name the exact GitOps change, indexed in `ops` with their kind and clusters, scored in the golden set, a catalogue page in the console, and a wardens agent that turns a skill into a draft pull request | 2, 9 | In progress (format and six pairs merged 2026-12-15; indexing waits on the read-only GitHub App) |
 
 ### Phase 0 steps
 {: #phase-0-steps }
@@ -139,7 +141,26 @@ Phase 0 is the platform roadmap's Phase 5 steps 3 and 4 (`rag-ingest` and `rag-a
 | 3 | Hermes answers platform questions from `rag-api` (task 109): a caller of its own with the query role only, the `ops` space only, numbered source links, and "I don't know" when the docs have nothing | infra-local, homelab-gitops | A WhatsApp question gets a cited answer | Done (2026-12-13): on my phone, questions starting with `ops:` came back with an answer and numbered blog source links, and an off-topic question got "I don't know" instead of a guess |
 | 4 | Keycloak sign-in in front of the Qdrant dashboard, admins only, the proxy adds the API key (task 110) | infra-local, homelab-gitops | Nobody handles the Qdrant key to open the dashboard | Done (2026-12-13): I signed in over Tailscale through Keycloak and the collections opened without anyone pasting the key; requests without a sign-in are sent to Keycloak, and services keep calling the API with their own key |
 | 5 | Wardens RCAs as an `ops` source (task 103) | rag-platform | An RCA is found by a question about its incident | Not started |
-| 6 | Playbooks and platform skills as `ops` sources (phase 20 of the engine's plan): generic playbooks (a pod is OOMKilled) linked to platform skills that name the exact gitops change, in two docs folders next to the runbooks; six pairs written and all 12 documents marked reviewed (2026-12-14); a Skills catalogue page in the console lists each one with its review state | homelab-gitops, rag-platform, platform-wardens | A question about an alert is answered with its playbook and platform skill | In progress (2026-12-15: the documents and the catalogue page are built; the live tab and the indexing wait on the read-only GitHub App I create; left: golden-set questions and a wardens agent opening a draft PR from a skill) |
+| 6 | Playbooks and platform skills as `ops` sources: grown into [Phase 10](#phase-10-steps), which tracks each step | homelab-gitops, rag-platform, platform-wardens | A question about an alert is answered with its playbook and platform skill | In progress (see Phase 10) |
+
+### Phase 10 steps
+{: #phase-10-steps }
+
+The owner's two calls on 2026-12-14 shape this phase: a platform skill is a document that explains the exact change
+and a wardens agent may open a *draft* pull request from it, never merge one ("explain, then PR"); and the documents
+live next to the runbooks, alerts and apps they describe, in the platform's GitOps repository.
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 1 | The format: two runbook folders, one for generic playbooks and one for platform skills, one front matter (kind, clusters and apps it applies to, alerts, the linked pair, review state), and a check that every playbook links its skills and back (task 123, ADR 0152) | homelab-gitops | The ADR is accepted and the check runs on every pull request | Done (2026-12-15) |
+| 2 | The first pair: "Pod OOMKilled" and "Raise an app's memory limit", the worked example every later pair copies, linked from the OOM alerts (task 124) | homelab-gitops | Both are merged, link each other and the alert links the playbook | Done (2026-12-15) |
+| 3 | Five more pairs, picked by how many alerts reached Slack in two weeks (2,238 notifications over 66 alert names): scrape target down, CI job slow or waiting for a runner, log volume too high, model down or slow, job failed (tasks 129, 131 to 135) | homelab-gitops | Each pair is merged and linked from its alerts | In progress (2026-12-15: all ten documents merged and the twelve marked reviewed; every alert links its playbook except the job-failed one, which comes from a vendored rule set and needs an override) |
+| 4 | The documents as an `ops` source, their kind and clusters on every passage (task 125) | rag-platform, homelab-gitops | A run indexes the first pair with its kind and clusters | In progress (2026-12-15: code merged; the run waits on the read-only GitHub App I create) |
+| 5 | Optional filters by kind and cluster on `ops` queries, refused for `personal`, in the cache key; the portal chat, Hermes and `mcp-rag` show or take them (task 126) | rag-platform, self-service-portal, homelab-gitops, platform-wardens | A query for platform skills on one cluster returns only those, live | In progress (2026-12-15: the API side is merged and tested; the live check waits on step 4) |
+| 6 | A Skills catalogue page in the console: every playbook and skill with its review state, clusters, alerts, the linked pair and links to view or edit it; no editing in the console (task 136) | rag-platform | The page lists every document | In progress (2026-12-15: code merged; empty until step 4 indexes the documents) |
+| 7 | Golden-set questions for every pair, tagged `skill`, scored nightly (task 127) | rag-platform | The nightly run reports the `skill` tag | Not started |
+| 8 | A wardens agent opens a draft pull request from the memory-limit skill when a person confirms; only I merge it (task 128) | platform-wardens, wardens-deploy | A live run opens a draft pull request that I merge or close | Not started |
+| 9 | This phase on the blog: the roadmap, the ADR row, the `skill` metrics and lessons (task 130) | this blog | The roadmap matches the plan | In progress (2026-12-15: the roadmap and the ADR row; the metrics come with step 7) |
 
 Later, each on its trigger (backlog): a Docling parse job when the first PDF or Office source appears (task 104),
 and an `access` field with a caller-role filter before any restricted source enters `ops` (task 105).
@@ -162,16 +183,12 @@ the deployment switches it off. Retrofitting isolation into a working engine is 
 | Hybrid and cache live | 2026-12-11 | Keyword questions stop failing; a repeat costs no search |
 | Reranker default | 2026-12-11 | MRR@10 0.848 to 0.933 on 52 live questions, p95 still 0.17 s |
 | Engine measured | 2026-12-13 | Haystack matched quality and latency but owned only 9% less code and kept no privacy rule itself: keep the custom engine (accepted 2026-12-13) |
-| First consumer | Planned | An agent or the portal cites `ops` in real use |
-
-> **TODO:** A target date for the first consumer. The engine choice was settled on 2026-12-13; the plan's own
-> estimate is week 8 on for consumers, for one person.
-{: .prompt-warning }
+| First consumer | 2026-12-13 | Hermes answered `ops` questions on my phone with numbered source links, and "I don't know" off topic; the portal chat followed on 2026-12-14 |
 
 ## Backlog structure
 {: #backlog-structure }
 
-The plan lives in the engine's repository as an epic: one phase folder, one file per task (089 to 110), each with
+The plan lives in the engine's repository as an epic: one folder per phase, one file per task (089 to 136), each with
 a "Done when" checklist and dated comments, and a backlog folder for work waiting on a trigger. Task ids were kept
 when the plan moved from the platform's GitOps repository, so older references still resolve. Each task names one
 component of the project (ingest, retrieval API, console, models, quality, observability, deploy, docs). This post
@@ -230,11 +247,11 @@ post disagree about a step, this post is fixed.
 {: #checklist }
 
 - [x] Every phase has a steps table with a checkable "Done when"
-- [x] Statuses match the epic on 2026-12-11
+- [x] Statuses match the epic on 2026-12-15
 - [x] The engine choice gates the console and consumers
-- [ ] A target date for the first consumer
+- [x] First consumer live (2026-12-13)
 - [ ] Power cost known
-- [ ] Phase 2 step 2's report committed
+- [x] Phase 2 step 2's report committed
 - [ ] Phase 3 follow-ups closed (arbiter size, cold fallback)
 
 {% include project-nav.html %}

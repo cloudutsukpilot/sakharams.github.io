@@ -8793,6 +8793,12 @@ network-only one. None of these kinds holds a secret value (a Certificate's key 
 Secrets, ConfigMaps, logs, exec and writes stay denied, and each agent still bounds `apiVersion` and `kind` in its
 own grant.
 
+Note (2026-12-14, platform-wardens epic 105 task 142): the shared Kubernetes MCP server's read set also has get/list
+on ClusterRoleBindings and RoleBindings (`rbac.authorization.k8s.io`), in the same three places, so
+identity-access-reviewer can review who is bound to which role. A binding holds only a role reference and subject
+names, no secret value. Roles and ClusterRoles themselves, Secrets, ConfigMaps, logs, exec and writes stay denied,
+and the agent bounds `apiVersion` and `kind` in its own grant.
+
 #### Related
 
 - ADR 0028 (Keycloak sign-in for the API servers), ADR 0058 (the public Keycloak issuer), ADR 0069 (the wardens
@@ -9514,6 +9520,12 @@ pull request opened with a workflow's `GITHUB_TOKEN` doesn't trigger the reposit
   every repository, so it runs only from homelab-gitops `main`.
 - Bad: a weekly run uses the homelab runners for a few minutes per repository, and Renovate needs the package
   managers' own tools (uv, Node, yarn, Helm) on the runner to update lockfiles.
+- Bad, and limited (added 2026-12-15): each job installed Renovate itself (615 npm packages) and Yarn 1 cold through
+  Nexus, about 1,200 requests a job; the Monday run on 2026-12-14 (18 repositories) moved Nexus's 24-hour count from
+  70,000 to 98,500 against Community Edition's 100,000. The jobs now share one npm cache per Renovate version in
+  GitHub's cache (each save under its own key, found by prefix, like agent-ci's), so a week with the same version
+  installs nothing from Nexus. It stays on GitHub's cache, unlike ADR 0119 decision 6, because the `renovate` role
+  has no Zot push: a restore that stalls gives up after five minutes and the job downloads through Nexus as before.
 - Bad: when ADR 0119's step 14 blocks direct egress to the public package registries, the Renovate job's lookups of
   Docker, GitHub, Helm and Terraform registries must stay allowed (packages already go through Nexus).
 
@@ -9717,6 +9729,26 @@ in the server (names under `cloudutsuk.com` plus three exact `pages.dev` names, 
 or globally routable, a fixed port list). The PowerDNS API key (`kv/wardens/mcp-netprobe`) is read-write, so the code
 has only a GET. Its egress is wider than the other servers' by design (the probes): the homelab and gpu bridges on the
 probe ports, PowerDNS, the public resolvers on 53 and the internet on 80 and 443. Results are measured from `wardens`.
+
+Note (2026-12-13, the RAG engine's ops space, rag-platform task 101, platform-wardens task 162): `apps/mcp-rag` runs
+platform-wardens' own `mcp-rag`: one tool, `ops_search`, a passages-only query to rag-api in `ai` with its own Keycloak
+client `rag-mcp-caller` (audience `rag-api`, role `rag-ops-query` only, `kv/wardens/mcp-rag`). The space is fixed to
+`ops` in the server; rag-api refuses a homelab-realm token for any other space (ADR 0144); egress is only DNS, `ai`'s
+load balancer and Keycloak. Passages come back marked as untrusted reference text.
+
+Note (2026-12-14, the tailnet, platform-wardens phase 90 task 118): `apps/mcp-tailscale` runs platform-wardens' own
+`mcp-tailscale`: `policy_get`, `device_list`, `subnet_routes` and `dns_settings`, GETs on the Tailscale API v2 with a
+read-only OAuth client (five read scopes) that Terraform makes and writes to `kv/wardens/mcp-tailscale` (ADR 0151).
+Logins come back as `user:<n>`; no node, machine or tailnet lock keys, no posture data. The client is an optional
+volume, so the pod starts before it is stored and every call answers `NOT_CONFIGURED` until then. Egress is only DNS,
+LiteLLM's JWKS and Tailscale's own address block `192.200.0.0/24` on 443 (`api.tailscale.com`).
+
+Note (2026-12-14, OpenBao's metadata, platform-wardens task 137): `apps/mcp-openbao` runs platform-wardens' own
+`mcp-openbao`: `kv_metadata`, `auth_roles`, `policies` and `leases_summary`, read-only, never a secret's value. It is
+the one server here whose service account token is mounted: it signs in to OpenBao with Kubernetes auth (mount
+`kubernetes-wardens`, role `mcp-openbao`), so it has no stored credential, and every call answers `LOGIN_FAILED` until
+the role exists. `MCP_OPENBAO_KV` names the KV folders whose metadata it reads (the owner chose every top-level folder
+of `kv`). Egress is only DNS, LiteLLM's JWKS and OpenBao through the bridge gateway on 443.
 
 #### Related
 
@@ -12024,6 +12056,36 @@ dense retrieval with citations over the `ops` space, the blog indexed. Checked o
   waited the full 10 s rerank timeout before keeping the fused order. rag-platform#9 skips a failed reranker for a
   cooldown, brings it back with a background probe and names the fallback in the response (`"fallback": "fused"`);
   its live check with a cold model is still open (rag-platform task 094).
+- 2026-12-14, decision 2's latency gate measured in Mimir (rag-platform task 092): warm p95 of `POST /query`
+  without an answer, from rag-api's own histogram `rag_api_query_seconds{space="ops"}`, over the nightly eval's
+  passages-only phase (52 golden questions per mode, past the cache, the models warm). The phase is cut out of the
+  counters by their values at the scrape before and after each mode's minute, not by `increase()`, and the bucket
+  bounds give the ceiling:
+
+  | Night (UTC) | Mode | Queries | p50 | p95 | Under 0.5 s |
+  |---|---|---|---|---|---|
+  | 2026-12-12 21:32-21:33 | `hybrid_rerank` (deployed) | 54 | 0.18 s | 0.32 s | 52 |
+  | 2026-12-13 21:31-21:32 | `hybrid_rerank` (deployed) | 54 | 0.18 s | 0.44 s | 52 |
+  | 2026-12-13 21:30-21:31 | `dense` and `hybrid` | 106 | 0.03 s | 0.05 s | 105 |
+
+  Each `hybrid_rerank` minute also holds the first of the answered questions (the `generate` stage counted one
+  then), which is the one query between 2.5 and 5 s; the p95 is inside the 0.25 to 0.5 s bucket either way. Query:
+  `histogram_quantile(0.95, sum by (le)(rag_api_query_seconds_bucket{space="ops"} @ <end>) - sum by
+  (le)(rag_api_query_seconds_bucket{space="ops"} @ <start>))` (`gcx metrics query -d mimir`). The gate (under
+  1.5 s) holds, in line with the 0.17 s of 2026-12-11 measured from the client. The histogram has no `answer`
+  label, so a window with answered queries mixes both: this is why the passages-only phase is used.
+- 2026-12-14, amendment, a cold embedding model (rag-platform task 115; rag-platform#48, deployed by #758): decision
+  1's "a reranker that is cold or fails leaves the fused order" now has a twin one step earlier. Every `ops` mode
+  needs the question's embedding, and `vllm-embeddings` takes about 75 s from zero (76.8 s measured in task 094).
+  The `ops` query embedding waits 5 s (`RAG_OPS_EMBED_TIMEOUT_SECONDS`); then the query is answered from the BM25
+  sparse vector alone, without the reranker (`"retrieval": "sparse"`, `"fallback": "sparse"`,
+  `rag_api_retrieval_total{fallback="sparse"}`, never cached), while one background probe wakes the model; queries
+  are hybrid and reranked again once it answers. Chosen over keeping the model warm, which would hold its
+  `size_gb: 15` (ADR 0063) of the Spark's shared memory all day; the fallback costs no GPU memory. Decision 6 is
+  unchanged: `personal` never falls back (a cold model there waits, then 503 `embedding_unavailable`). The golden
+  set's numbers for the sparse path and a live cold-model query are still to be recorded in task 115. Also on
+  2026-12-14 (task 121, #756): `vllm-embeddings` and `vllm-rerank` have fixed KV caches (8 GiB, 5 GiB) like
+  `vllm-chat`, so a neighbour loading at the same time can't fail their start.
 
 ## ADR-0146: CI runners in a ci cluster of their own on the homelab PC
 {: #adr-0146 }
@@ -12510,6 +12572,185 @@ The owner approved option A ("Yes go ahead", 2026-12-13): a work queue in three 
 - [0010](#adr-0010): local LLM serving with vLLM
 - [0051](#adr-0051): scale idle models to zero with KEDA
 - [0063](#adr-0063): the model arbiter
+
+## ADR-0151: Tailscale OAuth clients as code with the official provider; CI signs in as a bootstrap OAuth client from OpenBao and writes the clients it creates to OpenBao
+{: #adr-0151 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-13 · `platform-as-code`, `infra-local`, `infra-openbao`, `platform-wardens`, `homelab-gitops`</span>
+
+#### Context
+
+platform-wardens' `mcp-tailscale` (its task 118; platform-wardens decision 0051, agents reach external systems only through MCP)
+reads the homelab tailnet: the policy file, devices, subnet routes and DNS. It needs a read-only Tailscale OAuth
+client in OpenBao `kv/wardens/mcp-tailscale` (`client_id`, `client_secret`). Nothing creates Tailscale objects as code
+today. The tailnet policy is `infra-local/host/tailscale/policy.hujson` (ADR 0037), applied by hand. Tailscale shows a
+client's secret only once, when the client is created.
+
+The owner was offered three options on 2026-12-13: (A) create the client by hand in the console and store it, (B) let
+Terraform create it from a bootstrap credential, (C) a host script calling the API. The owner chose **B**: "add the
+provider and modules and resources.yaml; provide instructions to create the admin creds for Terraform authentication."
+
+#### Decision
+
+- platform-as-code registers the official `tailscale/tailscale` provider (0.30.0, pinned exactly: 0.x minor versions
+  rename arguments) and adds `cloud/tailscale/terraform/tailscale_oauth_client`. An entry's `openbao: {mount, path}`
+  writes the new client's `client_id` and `client_secret` to OpenBao KV v2. The write uses `vault_kv_secret_v2` with
+  the write-only `data_json_wo` and `disable_read`, so the value is never read back and never stored twice.
+- infra-local gets a `tailscale` environment. Its stack `homelab/oauth-clients` declares mcp-tailscale's client with
+  the scopes `devices:core:read`, `devices:routes:read`, `devices:posture_attributes:read`, `policy_file:read` and
+  `dns:read`, and no tags. `policy_file:read` requires the two device read scopes on the same client.
+- Terraform signs in as a **bootstrap OAuth client `terraform-iac`**. The owner creates it once in the admin console
+  with `oauth_keys` (write) plus the read scopes it grants: a client can't hand out a scope it doesn't hold. The owner
+  stores it in `kv/ci/tailscale-iac` (`client_id`, `client_secret`). It is never a GitHub secret.
+- The pipeline reads the bootstrap credential through infra-local's `config.yaml` `openbao` block (cloud
+  `tailscale`, `env` → `TAILSCALE_OAUTH_CLIENT_ID` / `_SECRET`). It uses infra-local's existing roles:
+  `ci-iac-tailscale` (read `kv/data/ci/tailscale-iac`) on `iac-local-plan` and `iac-local-apply`, and
+  `ci-iac-tailscale-apply` (create, update, delete on `kv/data/wardens/mcp-tailscale` only) on `iac-local-apply`.
+  The policies are in infra-openbao's `ci` stack.
+
+#### Considered options
+
+- **(A) A client made by hand and stored by the owner**: nothing to build. But nothing records the client or its
+  scopes, and a rotation is another manual round. Not chosen.
+- **(C) A host script calling the API**, as the Grafana tokens are (ADR 0138): the secret stays out of Terraform state.
+  But it is one more script with its own credential handling, and there is no plan to review. Not chosen.
+- **A personal API key** for Terraform: it has every permission of its user and expires in at most 90 days. Rejected.
+- **Workload identity federation** (GitHub OIDC to Tailscale, no stored secret): Tailscale supports it. But the
+  runners' OIDC tokens already go to OpenBao, and one more trust relationship isn't worth it for one client today.
+  Revisit if the bootstrap secret becomes a burden.
+
+#### Consequences
+
+- A new API credential for a service is a YAML entry, a reviewed plan and a merge, and its secret lands in OpenBao
+  with no one copying it.
+- Unlike the Grafana tokens (ADR 0138), **the client secret is in the stack's Terraform state.** The provider keeps it
+  as a computed sensitive attribute, and 0.30.0 has no write-only or ephemeral variant. State is in the Azure state
+  account with the other stacks, under the same access.
+- The bootstrap client can create OAuth clients with any of the scopes it holds. Its own scopes are the limit. Keep
+  them to what the stack grants, and add a scope there first when a new client needs it.
+- The plan role can read the bootstrap credential, as `iac-grafana`'s token is readable by the grafana plan. The role
+  is bound to infra-local, platform-as-code's workflows on `main` and self-hosted runners.
+- Out of scope: the policy file as `tailscale_acl` (a migration of `policy.hujson`; it needs `policy_file` and
+  `devices:posture_attributes` write on the bootstrap client), DNS settings, device routes and tags.
+
+#### Related
+
+- ADR 0037 (private remote access through Tailscale), platform-wardens decision 0051 (agents reach external systems
+  only through MCP), ADR 0137 (OpenBao configuration as code), ADR 0138 (Grafana service accounts as code).
+- platform-as-code `cloud/tailscale/terraform/tailscale_oauth_client`; infra-local `environments/tailscale`
+  (its README has the owner's bootstrap steps); infra-openbao `ci` stack.
+
+## ADR-0152: Playbooks and platform skills: two kinds of runbook document in two folders, with one front matter
+{: #adr-0152 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-15 · `homelab-gitops`, `rag-platform`, `platform-wardens`</span>
+
+#### Context
+
+On 2026-12-14 the owner asked for skills-like documents for the Cloudutsuk Platform (rag-platform epic phase 20):
+**generic playbooks** (what to do when a pod is OOMKilled: symptoms, checks, causes) and **platform skills** (the
+exact Cloudutsuk way to fix it: raise an app's memory limit through a homelab-gitops PR). The same day the owner
+chose "explain, then PR": a platform skill is a document, not code, and the plan lives in rag-platform while the
+documents live here, next to the alerts, apps and runbooks they describe.
+
+Later work depends on one agreed shape:
+
+- rag-platform task 124 writes the first pair (Pod OOMKilled and Raise an app's memory limit), tasks 131 to 135 the
+  next five pairs, ranked by the alerts that reached Slack.
+- rag-platform tasks 125 and 126 index them into the `ops` space (ADR
+  [0143](#adr-0143)) through task 090's homelab-gitops
+  source, which already reads `docs/runbooks/**`, and filter queries by `kind` and `applies_to`.
+- rag-platform task 128 lets a wardens agent turn a platform skill into a draft PR.
+
+The existing runbooks (`docs/runbooks/*.md`) are one page per alert group or system (the wardens alerts, Agent
+Substrate); they stay as they are. The owner also noted that several alerts re-send far more often than they
+resolve, so a playbook must say when the alert, not the workload, is what needs fixing.
+
+#### Decision
+
+The owner decided the format on 2026-12-15:
+
+1. **Two kinds, two folders** in homelab-gitops:
+   - **Playbook** (`kind: playbook`): generic, true on any Kubernetes or cloud setup.
+     `docs/runbooks/playbooks/<id>.md`.
+   - **Platform skill** (`kind: platform-skill`): the exact Cloudutsuk way to do one fix.
+     `docs/runbooks/skills/<id>.md`.
+
+   Every playbook links to its platform skills and every skill to its playbook. Templates:
+   playbooks/template.md and skills/template.md;
+   like `docs/adr/template.md`, they are excluded from indexing. Index: docs/runbooks/README.md,
+   one row per document with kind, title and status.
+
+2. **One front matter for both kinds** (YAML):
+
+   | Key | Value |
+   |---|---|
+   | `kind` | `playbook` or `platform-skill` |
+   | `id` | the file name without `.md` |
+   | `title`, `summary` | a title and one sentence on what the document covers |
+   | `status` | `draft` or `reviewed` |
+   | `reviewed_by`, `reviewed_at` | the owner's GitHub login and `YYYY-MM-DD` once reviewed, empty before |
+   | `updated` | `YYYY-MM-DD` of the last change |
+   | `alerts` | alert names from `alerts/` that the document answers; `[]` if none |
+   | `symptoms` | error strings and signals people search for (`OOMKilled`, `exit code 137`) |
+   | `skills` | playbook only: the ids of its platform skills |
+   | `playbook` | platform skill only: the id of its playbook |
+   | `applies_to` | `clusters` and `apps`: real names for a skill; `[any]` for a playbook |
+
+3. **Sections, in order.**
+   - Playbook: Symptoms, Impact, Checks (numbered, cheapest first, with a good and a bad result), Causes and fixes
+     (cause, generic fix, link to the skill), When the alert is the problem, Escalate, Platform skills, Background
+     (optional: the google-sre-skills chapters copied into the wardens agents by platform-wardens decision 0057, and
+     upstream docs).
+   - Platform skill: When to use, Before you start (access and the platform's guard rails), Steps (exact repo,
+     file, key and commands, checked against the repo), Verify (the query or read that shows it worked, and the
+     alert resolving), Roll back, Draft PR recipe (what an agent may change and what it must never do), Notes.
+
+4. **Review.** A document lands as `status: draft`. Its PR merges without the owner's approval once every check
+   passes. The owner reviews drafts later on a catalogue page in the RAG console (rag-platform) and changes them
+   through PRs; a reviewed document sets `status: reviewed`, `reviewed_by` and `reviewed_at`.
+
+5. **Indexing.** Both kinds are indexed into the `ops` space (rag-platform tasks 125 and 126) with `kind`,
+   `status` and `applies_to` on each passage, so a caller can ask for the platform skills for one cluster or app.
+   Nothing restricted goes in them: no secret values, tokens, emails, personal data, addresses outside
+   documentation ranges, or links to private repositories other than this repository's own relative links (ADR
+   [0145](#adr-0145)).
+   An alert's `runbook_url` may point to a playbook.
+
+6. **Changes only by PR.** A platform skill describes a change made through a homelab-gitops PR that Argo CD syncs
+   from `main` (ADR [0008](#adr-0008)); never `kubectl edit` of a managed object or a
+   live apply. A wardens agent may open a **draft** homelab-gitops PR from a skill's Draft PR recipe (rag-platform
+   task 128), finding the skill through `mcp-rag` and opening the PR through the GitHub MCP server only, never a
+   client or SDK of its own (ADR [0126](#adr-0126), the workspace's
+   `wardens.mcp` rule). No agent merges, applies or touches a secret.
+
+#### Considered options
+
+1. **Two folders, `docs/runbooks/playbooks/` and `docs/runbooks/skills/`** (chosen): the kind shows in the path,
+   the existing runbooks stay where they are, and task 090's source already reads `docs/runbooks/**`.
+2. **One folder (`docs/runbooks/skills/`) with the kind only in the front matter**: fewer folders, but a reader of
+   the tree cannot tell a generic page from a platform one, and every tool must parse the front matter to tell.
+3. **Skills next to the app they change (`apps/<app>/skills/`)**: close to the values they edit, but a skill often
+   spans apps or clusters (a memory limit on any app), a playbook has no app, and Argo CD would read Markdown in
+   app folders; indexing would have to walk every app.
+
+#### Consequences
+
+- Good: one shape for every later task (124 to 135); the RAG engine can filter by `kind` and `applies_to`; agents
+  and people get the same exact steps; drafts do not wait on the owner to merge.
+- Good: "When the alert is the problem" gives noisy alerts a fix path in the rule or target, not the workload.
+- Bad: a draft can be wrong until reviewed; readers and the RAG answers must show `status` so a draft is not taken
+  as reviewed.
+- Bad: two documents per fix to keep in step; a check that every `skills` and `playbook` link resolves is still to
+  write (a later task).
+
+#### Related
+
+- ADR [0143](#adr-0143): the `ops` space
+- ADR [0145](#adr-0145): nothing restricted in `ops`, the operator console
+- ADR [0126](#adr-0126): shared MCP servers for the wardens agents
+- ADR [0027](#adr-0027): alert rules as code, their `runbook_url`
+- rag-platform epic phase 20, tasks 123 to 135; platform-wardens decision 0057 (google-sre-skills)
 
 {% endraw %}
 <!-- adr:end -->
