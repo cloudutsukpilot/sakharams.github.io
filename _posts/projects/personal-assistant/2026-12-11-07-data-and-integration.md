@@ -42,6 +42,18 @@ workspace's adults whatever their visibility says.
 A class on a field covers its nested fields; a longer path overrides it. A computed value takes the strictest class
 of its inputs. The validator warns on an unclassified field and fails on it with `--strict`, which is how CI runs it.
 
+**Documents** (bills, warranty cards, manuals, policy papers, claim papers) are the one kind of data the hub keeps
+as files, and they are split in two (ADRs 0021 and 0022):
+
+| Part | Lives in | Guarded by |
+|---|---|---|
+| The bytes | One bucket in the hub's own Garage on the `ai` cluster, named by workspace id and document id, with the file's SHA-256 | The hub API, which holds the only key |
+| The metadata (workspace, owner, visibility, the record it belongs to, kind, label, content type, size, SHA-256) | personal-db, next to the records | The records' row-level security |
+| What the apps keep | A document id and its metadata in their own D1, never the bytes | The app, and the hub for the file itself |
+
+Nothing on Cloudflare (R2, D1, KV) or in the browser's cache holds a document's bytes. A download starts from the
+metadata row: if the caller can't read it, the API never asks Garage for the object.
+
 ## Data retention and deletion
 {: #data-retention-and-deletion }
 
@@ -52,6 +64,10 @@ of its inputs. The validator warns on an unclassified field and fails on it with
   event of counts. A whole-app forget also withdraws the consent to collect.
 - **No role may delete a record.** Forgetting goes through the schema owner's functions, which check the caller
   with the same rules as the policies.
+- **Documents are forgotten with their record**, across two stores: the metadata rows go in the forget's
+  transaction, and the object's delete goes through the outbox as a delete sink, retried until the object is gone.
+  For a short time an object can outlive its row, but nothing can read it then, because every read starts from the
+  row.
 - **Forgotten stays forgotten:** the collector skips anything a mark covers, so a later sync doesn't bring it back
   (it counts as `forgotten` in the run's result).
 - **Removing a member** takes two calls and a ten-minute, single-use token, and forgets their rows first.
@@ -130,7 +146,7 @@ WhatsApp through an unofficial bridge each user accepts the risk of.
 There's no message broker. The "events" are rows:
 
 - **The outbox** (`hub.sync_outbox`): after a commit, the graph sink and the embedding sink get the keys of changed
-  and deleted records. A sink that fails keeps its keys; the next run hands them over first. A row holds a key and
+  and deleted records, and the document sink the documents to delete from Garage. A sink that fails keeps its keys; the next run hands them over first. A row holds a key and
   `upsert` or `delete`, never a value.
 - **Sync requests** (`hub.sync_requests`): a person's "sync now", one waiting request per source, finished by the
   collector with its outcome and reason.
@@ -148,6 +164,13 @@ folder readable only by the backup user, a restore test, and personal-db exclude
 Azure (ADR 0008). Until task 058 there is **no backup of personal-db at all**, which is acceptable only because it
 holds no real data yet: it runs since 2026-12-12 with no source
 connected.
+
+Documents are worse off, because they can't be collected again. Uploads don't wait for backups (my decision on
+2026-12-16): until the nightly backup covers the Garage bucket as well as personal-db, the apps show "Documents are
+not backed up yet" on their upload screens. The bucket is not in the platform's Velero backups either, which go to
+the platform's own store with the platform's keys (ADR 0011). What does wait is storage: Garage runs on a volume
+inside the `ai` node until its data moves to a host folder at the next planned recreation of the cluster, and no
+upload opens before that, because a recreation would empty the volume.
 
 > **TODO:** Is the restore test a monthly manual check, or an automated job that restores into a throwaway
 > database and recomputes some of the demo answers?
@@ -178,6 +201,8 @@ than one family (task 057, done 2026-12-10).
 - [ ] Each app's export switched on with its secrets and collector entry
 - [ ] Calendars through a source the collector can pull
 - [ ] Nightly backups to the Spark with a tested restore
+- [x] Documents' bytes in the hub's own Garage, their metadata under row-level security
+- [ ] Documents backed up, and Garage's data on a host folder before the first upload
 - [ ] Embeddings into the `personal` space from the outbox
 
 {% include project-nav.html %}

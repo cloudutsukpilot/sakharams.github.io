@@ -328,3 +328,25 @@ lessons:
     cause: "The demo family's members had each given one consent to collect from every source, written as a wildcard. The sync's check accepted either a consent for Gmail or the wildcard, so withdrawing the Gmail one changed nothing while the wildcard stood. No earlier source had a consent of its own, so nothing had tested the two against each other."
     fix: "Mail now needs its own consent. Only a consent for Gmail counts, and only the Connect Gmail flow gives it. Withdrawing it, disconnecting or being forgotten deletes the token at the next run, and the data policy says a consent for every source doesn't cover mail."
     lesson: "When a source is more sensitive than the ones before it, decide whether a broad consent should cover it, and test withdrawing the narrow consent while the broad one is still active. A check that accepts either consent turns a withdrawal into a no-op."
+
+  - id: L033
+    date: 2026-12-16
+    step: "Phase 91, step 082: the document store"
+    title: "A readiness probe on Garage's /health keeps the pod out of the Service that the setup needs"
+    tags: [garage, kubernetes, probes, documents]
+    symptom: "The obvious readiness probe for the hub's Garage was its own health endpoint. On a new Garage it answers 503, so the pod would never become ready and the setup job, which reaches Garage through its Service, could never connect."
+    cause: "Garage's /health reports 503 until a cluster layout is assigned, and a new node has none. Assigning the layout is the setup job's first step, and a pod that isn't ready gets no Service endpoints. Each waited for the other."
+    fix: "Readiness checks the S3 port instead, which answers before a layout exists. The pod joins its Service, and the setup job assigns the layout through the admin API on its first run."
+    lesson: "Before using a service's health endpoint as a readiness probe, check what it reports before the service is configured. If the configuration happens through the Service, readiness must mean 'reachable', not 'configured', or the pod and its setup wait on each other for ever."
+    adrs: ["0022"]
+
+  - id: L034
+    date: 2026-12-16
+    step: "Phase 91, step 082: the document store"
+    title: "Garage won't import a key id it has seen before, so the hub's key is made once and never rotated in place"
+    tags: [garage, secrets, openbao, documents]
+    symptom: "The plan was the usual one for a secret: generate the hub's key in OpenBao, import it into Garage, and rotate it by writing new values and importing again."
+    cause: "Garage refuses to import a key id it has seen before, even after that key was deleted. Rotating the secret under the same id, or deleting the key and importing it again, would fail, and a setup job that overwrote a key whose secret differs would hide the mismatch."
+    fix: "The key's id and secret are generated once and never changed in place. The setup job imports the key only when Garage doesn't have it, and a key Garage holds with a different secret is an error, never overwritten."
+    lesson: "Read how a store treats a deleted key before designing its rotation. When ids can't be reused, rotation means a new id, and the setup should stop on a mismatch rather than try to repair it."
+    adrs: ["0022"]

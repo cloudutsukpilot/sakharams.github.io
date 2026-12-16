@@ -42,6 +42,7 @@ Two paths, two roles. The collector writes; everything that serves a person read
 | Hub API | FastAPI `/v1`: ask, reveal, timeline, records, entities, workspaces, consents, forget, export | Built, deployed 2026-12-12 (sign-in check end to end left) |
 | Front end | flashy's Ask, Timeline, Family and entity screens | Built behind a flag that is off |
 | Text search | The shared RAG engine's `personal` space | Engine live for `ops`; `personal` comes with the hub |
+| Document store | The warranty and insurance trackers' bills, warranty cards, manuals and policy papers: the bytes in the hub's own Garage bucket, the metadata in personal-db | Built 2026-12-16 (task 082); no uploads until its data is on a host folder |
 
 The text engine is shared with the platform and has its own playbook,
 <a href="/tags/rag-platform/" data-proofer-ignore>RAG Platform</a>. This project only uses its `personal` space.
@@ -55,6 +56,8 @@ The text engine is shared with the platform and has its own playbook,
 | FastMCP (the `mcp` package) | The assistant's tools are an MCP server, so the same tools can later be granted through the platform's MCP guard | ADR 0005 |
 | Postgres 17 for records **and** the graph | One store, one row-level security rule for rows and links; no second database to keep consistent | ADR 0002 |
 | Its own Postgres and Qdrant instance | Personal data never shares a server with platform data | ADR 0011 |
+| Its own Garage (S3-compatible), one node | Documents are files: they stream from a store made for them, and personal-db and its dumps stay records only | ADR 0022 |
+| S3 requests signed by the hub itself | AWS Signature V4 is about 60 lines; no SDK added to the image for one bucket and four calls | ADR 0022 |
 | Local models through the homelab gateway | Personal data never leaves the homelab for inference | ADR 0001 |
 | AES-SIV field tokens | Deterministic, authenticated, opaque tokens that hold no value | ADR 0003 |
 | flashy (React, Vite) as the front end | An installed phone app I already use daily | ADR 0004 |
@@ -80,6 +83,35 @@ There are three interfaces, each with one job:
 
 "Sync now" is deliberately not an API call into the collector: it's a row in `hub.sync_requests` that the
 collector's own process runs. Two processes, two database roles, and a request that survives a restart of either.
+
+### The document store
+{: #the-document-store }
+
+The warranty and insurance trackers keep their bills, warranty cards, manuals, policy schedules and claim papers on
+the homelab, behind the hub; the apps on Cloudflare keep only a document id and its metadata, and no bytes reach R2,
+D1, KV or the browser's cache (ADR 0021). Where the bytes live was the second question. The first version of ADR 0022
+proposed `bytea` rows in personal-db; on 2026-12-16 I chose a Garage bucket in the `ai` cluster from the start, so
+the database and its nightly dumps stay records only.
+
+- **Its own Garage, not the platform's.** A single-node Garage v2.5.0 (replication 1) in the hub's namespace, next to
+  personal-db and the personal Qdrant. The Garage on the DGX Spark that holds the platform's Velero backups was
+  never an option: personal data doesn't share a store, a key or a network path with the platform (ADR 0011).
+- **One bucket, one key.** The hub API holds the only S3 key, with read and write on that one bucket and nothing more
+  (not its owner, it can't create buckets). Objects are named by workspace id and document id, opaque ids and never
+  a file name, and each carries its SHA-256, checked on every read so a damaged object is refused.
+- **The API guards the bytes, the database guards the rows.** Row-level security can't reach into an object store.
+  So a document's metadata row lives in Postgres under the records' policies, and the API fetches an object only
+  after the caller could read that row. The trade-off I accepted: a bug in the API isn't caught by row-level
+  security, so the leak tests must cover the document routes (task 083).
+- **A small network.** Only the hub API reaches the S3 port; the setup job reaches the S3 and admin ports; the
+  monitoring namespace scrapes the admin port's metrics; Garage itself has no egress at all.
+- **One interface.** The code reads and writes through `DocumentStore` (`put`, `get`, `delete`, `usage`, `check`),
+  with the Garage implementation and an in-memory one for tests, so the store can change without touching the
+  routes or the apps. The routes themselves (upload, list, download, delete) are the next step, task 083.
+
+The hub signs its S3 requests itself rather than adding a dependency: AWS Signature V4 in about 60 lines, tested
+against AWS's published S3 signing examples, against a fake S3 that verifies every signature, and against a real
+throwaway Garage container.
 
 ## Data architecture and data models
 {: #data-architecture-and-data-models }
@@ -150,11 +182,19 @@ deployment repo holds two apps:
 |---|---|
 | `personal-db` | Its own Postgres 17, one pod, data in a host folder of its own, login roles for the owner, the API and the collector |
 | `personal-hub` | One image: the hub API, the collector's CronJobs (`sync` every 6 hours, `run-requests` every 2 minutes), the migration Job as a sync hook |
+| `personal-documents` | The hub's Garage, one pod, and the setup CronJob from the hub's image (since 2026-12-16) |
 
 Argo CD in the `platform` cluster will sync them. **It doesn't yet:** the owner decided on 2026-12-09 not to hand-wire
 an Argo CD application and to wait for the platform-as-code tooling for project repos (its tasks 088 and 089).
 Until then the manifests are merged and not synced, and the image digest is a placeholder of 64 zeros that the
 deployment repo's own check refuses to deploy.
+
+Garage is set up by a CronJob, not by hand and not by an Argo CD sync hook. Every 15 minutes it assigns the one
+node's layout, creates the bucket, imports the hub's key from OpenBao, sets its permissions and checks the key
+reaches the bucket. Each step looks first and changes only what's missing; a key Garage already holds with a
+different secret is an error, never overwritten. Nobody runs commands inside the Garage pod. A sync hook would have
+been the obvious place, but a hook that fails holds the whole app's sync, and a CronJob that runs again simply
+finishes the job next time.
 
 ## Scalability and performance strategy
 {: #scalability-and-performance-strategy }
@@ -187,6 +227,13 @@ manual entries, lab reports and graph corrections can't. The plan (task 058, own
 - A restore test from last night's backup.
 - **Not encrypted for now**; encryption is decided with task 059 before outside families join.
 
+Documents are the harder case, because nobody can collect them again. Garage's data sits on a volume inside the
+`ai` node today, not in a host folder, because adding a host mount recreates the `ai` cluster. The personal Qdrant
+made the same trade-off and kept it (ADR 0014), since its index is rebuilt by re-ingest; documents can't be rebuilt,
+so **no upload opens until Garage's data moves to a host folder on the homelab PC** at the next planned recreation of
+`ai`. Uploads don't wait for backups, though (my decision): until the nightly backup covers the bucket, the apps say
+"Documents are not backed up yet" on their upload screens. Garage is not in the platform's Velero backups.
+
 The collector is built to recover on its own: a failed page leaves the cursor at the last good page, a failed sink
 keeps its keys in the outbox, and a repeat run writes nothing.
 
@@ -211,6 +258,7 @@ Every decision is an ADR in the project's repo, synced here. The full text of ea
 - [x] The graph's performance target is measured and met
 - [x] Every decision is an ADR, synced to this playbook
 - [ ] The hub is deployed on the `ai` cluster
+- [ ] Garage's data on a host folder before the first document is uploaded
 - [ ] Users per GPU is measured
 - [ ] RPO and RTO are agreed, and the backup is encrypted or the risk accepted in writing
 
