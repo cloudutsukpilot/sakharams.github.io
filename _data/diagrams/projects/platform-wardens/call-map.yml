@@ -1491,8 +1491,8 @@ edges:
      why: "Each call the guard lets through: the new read tools are deployed (task 119); no network agent is granted them yet.", certs: {none: "Loopback inside the pod: the server listens on 127.0.0.1 only."}}
   - {id: n_h_triage_path, from: triage, to: net_path, kind: control, label: network.path.triage, view: network,
      why: "A blackbox probe alert (EndpointDown) with an instance: incident-triage 0.6.0+ lists path triage in mayRequest and path triage accepts alert.triage; it runs once path triage is in shadow.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
-  - {id: n_h_triage_dns, from: triage, to: net_dnscert, kind: control, label: "network.dnscert.check · planned", view: network, dashed: true,
-     why: "Planned: dns-cert-health accepts alert.triage for certificate alerts; incident-triage's mayRequest doesn't list it yet.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: n_h_triage_dns, from: triage, to: net_dnscert, kind: control, label: network.dnscert.check, view: network,
+     why: "A certificate or cert-manager alert, or EndpointDown on an https URL: incident-triage 0.8.0+ lists dns-cert-health in mayRequest (owner decision 2026-12-17) and dns-cert-health accepts alert.triage.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
   - {id: n_h_dns_path, from: net_dnscert, to: net_path, kind: control, label: network.path.triage, view: network,
      why: "A name whose record and certificate are right but whose probe fails: both manifests allow it (dns-cert-health 0.3.x, path triage 0.3.0).", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
   - {id: n_h_path_k8s, from: net_path, to: k8sts, kind: control, label: k8s.troubleshoot, view: network,
@@ -1501,8 +1501,8 @@ edges:
      why: "The broken hop is a record or a certificate: both manifests allow it (dns-cert-health accepts network.path.triage).", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
   - {id: n_h_exp_corr, from: net_exposure, to: correlator, kind: control, label: change.correlate, view: network,
      why: "Who opened an Azure or AWS exposure: both manifests allow it; it runs once exposure-auditor is deployed.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
-  - {id: n_h_author_addr, from: author, to: net_address, kind: control, label: "network.addressspace.plan · planned", view: network, dashed: true,
-     why: "Planned: stack-author asks for a free range for a new network; the planner accepts it, stack-author's mayRequest doesn't list it yet.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
+  - {id: n_h_author_addr, from: author, to: net_address, kind: control, label: network.addressspace.plan, view: network,
+     why: "A free range for a new network: stack-author 0.10.0+ may request it (owner, 2026-12-17) and the planner accepts it. Consent only: a chat can't start a child task yet.", certs: {none: "A suggested handoff in the run record; the router starts the child task through Temporal."}}
 
   # --- security agents (phase 105, 2026-12-13): agent -> LiteLLM /mcp -> mcp-guard -> server; handoffs; findings ---
   - {id: s_access_gw, from: sec_access, to: litellm, proto: HTTPS, port: 443, label: /mcp, view: security,
