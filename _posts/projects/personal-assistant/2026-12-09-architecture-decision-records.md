@@ -1556,6 +1556,218 @@ not as public clients in the browser.
 - [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
 - Runbook: the tracker apps (the cutover and the troubleshooting entry)
 
+## ADR-0027: Document intake: one reader routes an uploaded document to its tracker, matches it to existing entries and links it across the apps
+{: #adr-0027 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-17 · `personal-hub`, `flashy`, `home-inventory`, `insurance-tracker`, `subscription-tracker`, `vehicle-tracker`, `investment-tracker`, `document-tracker`, `expense-tracker`, `apps-personal-hub`, `infra-local`</span>
+
+#### Context
+
+The family's paper arrives as photos and PDFs: bills and invoices, warranty cards, policy schedules and renewal
+notices, subscription receipts and mails, vehicle papers (RC, PUC, motor insurance) and identity documents. Each
+belongs to one of seven trackers (home-inventory, insurance-tracker, subscription-tracker, vehicle-tracker,
+investment-tracker, document-tracker, expense-tracker), and most of them also touch a record in another one: a TV
+in the inventory and its purchase in expense-tracker, a subscription and its monthly payments, a policy and its
+premiums, a vehicle and its motor policy.
+
+The plan so far had pieces of this, each on its own: task 089 reads a stored document with a local vision model and
+each app shows a review screen; task 091 turns Gmail mails into suggestions per app; tasks 080, 087, 097, 103 and
+111 suggest links from expense-tracker's `GET /api/matches` and the user confirms each. Nothing decided which
+tracker a document goes to, whether it is new, a renewal of an entry already kept or a copy of one, or how a
+proposal reaches an app's D1 once it is confirmed.
+
+The owner decided on 2026-12-17:
+
+- **Upload in both places**: one "Add from a document" inbox in flashy, the hub's front end, that routes a document
+  to the right tracker, and an upload button in each app for its own kinds. The same reader is behind both.
+- **Matching**: the hub proposes "update this existing entry" or "new entry" and the links it found. Exact matches
+  (the same serial number, the same transaction id, the same amount on the same date) are linked automatically and
+  shown to the owner afterwards with an undo; everything else waits for confirmation. A new entry is never created
+  without confirmation.
+
+Standing decisions this builds on: documents live on the homelab only (ADR 0021) in a Garage bucket in `ai` (ADR
+0022), and uploads stay off until the bucket's data is on its host folder (ADR 0022 decision 6, an owner sudo step);
+only local models read personal data, and only demo data goes to a model during development and evaluation;
+sensitive ids are masked and classed `identity` (ADR 0024); entities resolve by exact keys (ADR 0012); the hub is the
+only Gmail reader (ADR 0010); the apps sign in on their server (ADR 0025) and take their workspaces and members from
+the hub (ADR 0026, tasks 123 to 129).
+
+#### Decision
+
+### 1. One pipeline, in the hub, on the homelab
+
+| Step | What happens | Where it runs |
+|---|---|---|
+| Upload | The browser sends the file to its own app's Function (flashy's or a tracker's), which forwards it with the user's token and the app's service token to `POST /v1/intake` | App Function (transit only), hub API |
+| Store | The hub checks the file (ADR 0021 decision 6), writes the bytes to Garage and a `hub.documents` row with no record yet (`status = inbox`), and queues an intake job | Hub API |
+| Classify | The worker decides the document's kind (bill, warranty card, policy schedule, renewal notice, premium receipt, subscription receipt, RC, PUC, ID document, statement, other) and so its tracker and entity; an upload from an app's button carries that app's kinds as a hint | Extraction worker |
+| Extract | The kind's extractor reads the fields of the contract entity it maps to (product, warranty, insurance_policy, premium, subscription, subscription_payment, vehicle, personal_document, holding, transaction), with a confidence per field and the page it came from; one bill with several items gives one proposal per item | Extraction worker, local model through the gateway |
+| Match | The worker looks for the entry in the hub's copy of the apps' records (the collector's records in personal-db, read under the uploader's row-level security): same entry, a renewal or update of one, a duplicate, or none; and the links to records in other apps | Extraction worker |
+| Propose or auto-link | The worker writes one suggestion per proposal (decision 4); exact links and the document's attachment to an exactly matched record are applied at once (decision 3) and recorded in the audit | Extraction worker |
+| Confirm | The user accepts (after correcting fields and picking a candidate), re-routes or dismisses, in flashy's inbox or the app's suggestions list, which call the same hub routes | flashy or the app, hub API |
+| Write | The hub's applier calls the owning app's machine write route `POST /api/hub/apply` (decision 2); the app validates, writes to its D1 and answers the record's id; the hub then sets the document's record | Extraction worker, app Function |
+
+The extraction worker is a separate deployment in the personal namespace of `ai` (task 089), never the API process:
+it is the only process that parses a PDF or an image. Jobs are queued in personal-db and run one at a time per
+model, behind the model gateway's local-only key; a busy or cooling gpu cluster delays a job, it never fails it.
+
+### 2. Writes go to each app through a machine write route, not a pull
+
+Each tracker app gains `POST /api/hub/apply`, guarded like `/api/hub/export` and `/api/links` (ADR 0020 decision 4,
+ADR 0025 decision 7): its own bearer token (not the export's) and an Access service token for that path only. The
+body is one typed operation: `create` an entity, `update` named fields of a record (with the `updated_at` the
+proposal saw), `link` or `unlink` an exact key between two records, `attach` or `detach` a document, or `revert` an
+earlier operation. Every operation carries the suggestion id (the idempotency key: a repeat answers the first
+result), the workspace and the confirming member (or `auto` for an automatic link). The app checks the member
+against its workspace's members from the hub (ADR 0026), validates the fields with its own rules, writes, keeps an
+`applied_operations` row with the prior values so `revert` can restore them, and answers the record's id. A stale
+`updated_at` is refused with 409 and the hub matches the suggestion again.
+
+The app's own suggestions list calls the hub's accept route like flashy does, so there is one write path, through
+the same applier, whoever confirms.
+
+Pulling accepted suggestions from the app was rejected: Pages Functions have no schedule, so an accepted suggestion
+(and every automatic link) would sit unwritten until someone opened that app; the hub could not tell the user it was
+saved; and the state would live in two places.
+
+### 3. Matching rules: exact keys act, everything else proposes
+
+A match is **exact** only on a stored key, compared after normalising (case, spaces and separators), and only when
+exactly one record in the workspace has it:
+
+| Kind | Exact key of the same entry | Proposed only (fuzzy candidates) |
+|---|---|---|
+| product (home-inventory) | serial number, IMEI, MAC address | brand and model with a purchase date within 30 days |
+| warranty | the product (by its exact key) and the warranty or certificate number | the product and an overlapping period |
+| insurance_policy | insurer and policy number; a later period on the same number is a **renewal** | insurer, type and insured members |
+| premium | receipt number | the policy and an amount and date near the due date |
+| subscription | provider and account or subscription id | provider and plan name |
+| subscription_payment | invoice or order number | the subscription and an amount within 10% in its billing rhythm |
+| vehicle and its papers | registration number; PUC certificate number; motor policy number | make and model |
+| holding and statement lines | account or folio number | institution and holder |
+| personal_document | document type and number; a new expiry on the same number is a **renewal** | type and holder |
+
+Links to expense-tracker are exact on the transaction's own id or bank reference (UTR, UPI or order reference) found
+on the document, or on **the same amount on the same date with one transaction only**; a shop or merchant name alone
+never makes a match exact. The same SHA-256 already in the workspace is a duplicate upload: the hub points at the
+first document and its suggestion and runs nothing again.
+
+What happens at once, without a confirmation, and nothing else:
+
+- a **link** between two records that already exist, both found by exact keys (a device and its purchase
+  transaction, a premium and its payment, a subscription payment and its transaction, a vehicle and its motor policy);
+- **attaching** the document to the one record it matches exactly.
+
+Everything else waits for the user: a new entry (never created without confirmation), a change to an existing
+entry's fields, a renewal, a fuzzy candidate. Two exact matches that disagree (the serial number names one device
+and the transaction is already linked to another) are a **conflict**: nothing is applied and both candidates are
+shown.
+
+Every automatic action is a row in the hub's append-only `hub.intake_actions` (the suggestion, the operation, the
+rule and keys that fired, the app's answer, when, and when it was undone) and shows in a "Linked automatically" list
+in flashy's inbox and on the record's suggestions list in the app, with **Undo**, which sends the app a `revert`.
+Undo stays available as long as both records exist. Matches inform the knowledge graph only through the refs the
+apps then export; a fuzzy candidate is never a graph merge (ADR 0012).
+
+### 4. One suggestions model, shared with Gmail
+
+Uploads (this ADR), Gmail mails (task 091) and later recurring-payment candidates are rows of one table,
+`hub.suggestions`, under the records' row-level security: the workspace, the owner and visibility, the origin
+(`upload`, `gmail`) and its reference (the document id or the mail's id), the target app and entity, the action
+(`create`, `update`, `renewal`, `link`, `attach`, `duplicate`), the matched record and other candidates, the proposed
+fields with their confidence and page, and a state (`queued`, `unreadable`, `needs-routing`, `pending`, `accepted`,
+`applied`, `auto-applied`, `undone`, `dismissed`, `conflict`, `failed`). A dismissed suggestion keeps a fingerprint
+(origin, entity, exact keys) so the same document or mail does not offer it again.
+
+Routes on the hub API, reached by flashy's forwarder and each app's (ADR 0021 decision 5 already admits the apps'
+service tokens on `/v1/suggestions`): `POST /v1/intake`, `GET /v1/suggestions` (by app, state, origin),
+`GET /v1/suggestions/{id}`, `POST /v1/suggestions/{id}/accept` (corrected fields, the chosen candidate),
+`POST /v1/suggestions/{id}/route` (another tracker; extracts again for that kind), `POST /v1/suggestions/{id}/dismiss`
+and `POST /v1/intake-actions/{id}/undo`. An app's token sees only its own app's suggestions (the `azp` check of ADR
+0021 decision 5); flashy's sees them all for its user.
+
+### 5. Privacy
+
+- Bytes, extracted text and proposed fields stay on the homelab: Garage, personal-db and the worker. Only local
+  models through the gateway's local-only key; no cloud model, no Cloudflare storage (ADR 0021).
+- Proposed fields carry the contract's privacy classes. Identity-class values (serial, IMEI and MAC, policy,
+  account, folio, registration and document numbers, nominees) are masked in every suggestion answer, in flashy's
+  inbox and in the apps' lists, and revealed one at a time through the same step-up as the records (ADR 0023
+  decision 7, ADR 0025 decision 8). Matching compares the full values inside the worker only.
+- No document text, field value or model output in logs, traces or metrics: only ids, kinds, states, timings and
+  confidences (the leak check covers the new routes and the worker).
+- The model's raw output is deleted when a suggestion is decided; the decided fields stay on the suggestion for
+  the audit until its document or record is forgotten, and forget removes both (ADR 0021 decision 7).
+- Development, tests and evaluation use only the demo family's documents (task 139); a real document is never a test
+  fixture or an evaluation case.
+
+### 6. Failure modes
+
+- **Unreadable** (blurred, password-protected, an unknown layout, below the confidence floor): the document is kept,
+  the suggestion is `unreadable` with the reason, and the user can enter the entry by hand with the document
+  attached, or try again after rotating or picking pages.
+- **Wrong or unsure routing**: below the routing threshold, or when an app's button gets a document of another
+  app's kind, the suggestion is `needs-routing` and asks "which tracker?" with the two likeliest; the user can
+  re-route any suggestion, which extracts again for the new kind.
+- **Conflicting matches**: nothing is applied; both candidates are shown, and the user picks one or a new entry.
+- **App down or refusing**: an accepted suggestion stays `accepted` and the applier retries with backoff (the
+  suggestion id makes it idempotent); a 409 re-matches it; a validation error is `failed` with the app's reason.
+- **Homelab or gpu down**: uploads are unavailable in the apps (ADR 0021); queued jobs wait.
+- **Duplicate**: the same file is not processed twice, and an entry that already holds every proposed value is
+  offered as `duplicate` with the document attached, not as a new entry.
+
+### 7. The model is not chosen here
+
+The classifier and the extractors use the model or models task 089 picks by a measured comparison on the demo
+documents of task 139 (the chat model's vision encoder on the gpu cluster, or a small dedicated vision model), in
+its own ADR.
+
+### What this amends
+
+- **Task 089**: extraction becomes the per-kind *Extract* step of this pipeline, its output is a suggestion
+  (decision 4), and the review happens in the shared suggestions list instead of a review screen per app.
+- **Task 091**: Gmail's suggestions are rows of the same model and go through the same matching and applier.
+- **ADR 0021**: decision 2 gains `POST /v1/intake` and documents in the inbox before they have a record (the record
+  is set when a suggestion is applied or the user attaches it); decision 3's apps still keep only the document's id;
+  the hub now writes to the apps through `POST /api/hub/apply` (decision 2 here).
+- **ADR 0020 decision 4 and ADR 0025 decision 7**: the apps' machine routes gain `/api/hub/apply`, with its own token.
+
+#### Considered options
+
+1. **One reader in the hub, writes through each app's machine write route** (chosen): one place for models, documents
+   and matching on the homelab; the apps keep their own validation and their D1 as the only store of their records;
+   automatic links are written at once and can be undone.
+2. **The apps pull accepted suggestions and write them themselves**: no new write route into the apps, but nothing
+   is written until the app is opened, automatic links wait for a visit, and the hub can't say "saved".
+3. **Each app reads its own documents** (a reader per app): simpler routing, but seven copies of the model calls and
+   matching, no hub inbox, and no cross-app links from one document.
+4. **Match by a model's judgement (embeddings or an LLM check)**: finds more, but a wrong automatic update or merge is
+   the costly mistake; a model may rank fuzzy candidates later, never make a match exact.
+
+#### Consequences
+
+- Good: one upload anywhere ends in the right tracker with its links, and the owner sees every automatic action with
+  an undo.
+- Good: Gmail suggestions, uploads and later recurring matches share one list, one matcher and one write path.
+- Good: nothing about the documents leaves the homelab, and the apps stay the only writers of their D1.
+- Bad: a new write route into every app, with a token to rotate and an `applied_operations` table each.
+- Bad: matching reads the collector's copy, which can be minutes old; the app's 409 and its own unique keys catch a
+  record changed or added since.
+- Bad: everything waits on the documents' host folder (ADR 0022 decision 6) before real uploads, and on task 089's
+  model before real extraction.
+
+#### Related
+
+- Home inventory, insurance, subscription, vehicle, investment and document trackers,
+  tasks 089, 091 and 130 to 139
+- [ADR 0010: The hub is the only Gmail reader](#adr-0010)
+- [ADR 0012: Entities resolve by exact keys, and what is one thing is decided per reader](#adr-0012)
+- [ADR 0020: Warranty and insurance are two apps shaped like expense-tracker](#adr-0020) (decision 4 amended)
+- [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021) (decisions 2 and 3 amended)
+- [ADR 0022: Documents are kept in a Garage bucket in ai](#adr-0022)
+- [ADR 0024: Identity document numbers are stored masked](#adr-0024)
+- [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (decision 7 amended)
+
 {% endraw %}
 <!-- adr:end -->
 
