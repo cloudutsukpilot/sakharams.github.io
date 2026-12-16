@@ -1098,6 +1098,7 @@ workspace; a claims and service log in v1; health, life and term, motor, and hom
 - [ADR 0012: Entities resolve by exact keys](#adr-0012)
 - [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
 - [ADR 0023: The warranty tracker becomes a home inventory, and subscriptions, investments, vehicles and documents get apps of their own](#adr-0023) (amends this ADR)
+- [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (amends decision 3: confidential clients through each app's server, not public PKCE in the browser)
 
 ## ADR-0021: Documents stay on the homelab behind the hub, and the apps keep only a document id
 {: #adr-0021 }
@@ -1400,6 +1401,160 @@ insurance tracker keeps its name and `insurance.cloudutsuk.com`.
 - [ADR 0020: Warranty and insurance are two apps shaped like expense-tracker](#adr-0020) (amended by this ADR)
 - [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
 - [ADR 0012: Entities resolve by exact keys](#adr-0012)
+- [ADR 0024: Identity document numbers are stored masked in D1](#adr-0024) answers decision 8 (owner, 2026-12-16). The owner also confirmed on 2026-12-16 that expense-tracker's planned v2 investment snapshots are dropped in favour of investment-tracker (the second *Open* consequence).
+- [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025): the six apps sign in through their own server as confidential clients (amends ADR 0020 decision 3, which this ADR reuses).
+
+## ADR-0024: Identity document numbers are stored masked in D1 like the other sensitive ids
+{: #adr-0024 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-16 · `personal-hub`, `document-tracker`</span>
+
+#### Context
+
+[ADR 0023](#adr-0023) decision 8 left open where document-tracker keeps
+identity document numbers (Aadhaar, passport, PAN): masked in Cloudflare D1 like the other sensitive ids (the
+default), or only in the hub on the homelab with D1 holding the last four characters (the plan's recommendation).
+The recommendation weighed that these numbers are the most harmful to leak and can't be changed after a leak, that
+document-tracker needs them for none of its own logic, and that the scans are already on the homelab only (ADR
+0021). Against it: revealing a number would need the homelab up, and the app would have two stores for one record.
+
+The apps built since keep their sensitive ids the same way: home-inventory (serial numbers, IMEI and MAC addresses)
+and insurance-tracker (policy numbers, registrations, names) store them in D1, send them out of the API only masked,
+reveal one value at a time through an audited, rate-limited route, and export them classed `identity` (their ADRs
+0004). The owner answered on 2026-12-16.
+
+#### Decision
+
+1. Identity document numbers (Aadhaar, passport, PAN, and the other numbers document-tracker keeps) are stored in
+   document-tracker's D1 like every other sensitive id: masked in every API answer, revealed one value at a time
+   with the eye through an audited, rate-limited route, and exported classed `identity` (contract
+   `personal_document`). They are not moved to the homelab.
+2. ADR 0023 decision 8 is answered by this ADR; the rest of ADR 0023 stands. The scans stay on the homelab only
+   (ADR 0021).
+
+#### Considered options
+
+1. **Masked in D1, like the other sensitive ids** (chosen by the owner): one store per app, the same masking,
+   reveal and export code as home-inventory and insurance-tracker, and a reveal that works when the homelab is down.
+2. **Only in the hub on the homelab, D1 keeping the last four characters** (the plan's recommendation): the numbers
+   never reach Cloudflare, but every reveal needs the homelab and the hub API, and document-tracker would be the
+   only app with a second store.
+3. **Not kept at all, only the scan**: nothing to leak, but no number to quote without opening the scan.
+
+#### Consequences
+
+- Good: document-tracker is built like the apps before it (task 116 starts from home-inventory's masking, reveal
+  and export), and a number can be revealed from anywhere the app opens.
+- Bad: the most harmful numbers the family has are in Cloudflare D1, protected by the app's sign-in, server-side
+  masking and the audit of each reveal, not by staying on the homelab. The data policy (task 003) names them with
+  expense-tracker's account numbers (ADR 0009).
+- Bad: a leak of the D1 database would expose them in clear; encryption at rest before the first outside family
+  joins (task 059) covers them with the rest.
+
+#### Related
+
+- Home inventory, insurance, subscription, vehicle, investment and document trackers
+- [ADR 0023: The warranty tracker becomes a home inventory](#adr-0023) (decision 8, answered here)
+- [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
+- [ADR 0009: expense-tracker keeps its data in Cloudflare D1](#adr-0009)
+
+## ADR-0025: The hub's tracker apps sign in on their server, and the browser keeps only a session cookie
+{: #adr-0025 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-16 · `personal-hub`, `home-inventory`, `insurance-tracker`, `subscription-tracker`, `vehicle-tracker`, `investment-tracker`, `document-tracker`, `infra-local`, `infra-openbao`</span>
+
+#### Context
+
+[ADR 0020](#adr-0020) decision 3 gave each tracker app a **public**
+Keycloak client with PKCE in the hub realm (issuer `https://auth.cloudutsuk.com/realms/hub`), like flashy
+([ADR 0007](#adr-0007)). The browser does the whole flow itself: it fetches the realm's
+discovery document, navigates to the authorization endpoint, and then calls the token endpoint with `fetch` to swap
+the code for tokens, which it keeps. home-inventory (`inventory.cloudutsuk.com`), insurance-tracker and
+subscription-tracker are live this way; vehicle-, investment- and document-tracker are still to be built.
+
+On 2026-12-16 the owner could not sign in to home-inventory from their phone with Tailscale on. On the tailnet,
+`auth.cloudutsuk.com` resolves to a private address, and Chrome's **Local Network Access** rule stops a page served
+from a public address from calling a private one. The fetch to discovery fails with:
+
+> blocked by CORS policy: Permission was denied for this request to access the `local` address space
+
+The same day it was reproduced with Playwright: with the issuer resolving privately the fetch was blocked; with the
+public address the same flow went on to Google. Keycloak logged nothing from the phone, because no request left the
+browser. Job-hunter, behind the same Keycloak, works on the same phone: its server does the code exchange and the
+browser only navigates, and top-level navigation is not subject to the rule.
+
+So any app whose browser code calls the issuer with `fetch` breaks for every member whose device resolves the issuer
+privately, and fixing it per device does not scale to a family.
+
+#### Decision
+
+1. **Backend for frontend (BFF).** Each tracker app's Pages Functions run the OpenID Connect authorization code flow
+   themselves, with PKCE, `state` and `nonce`, as a **confidential** client in the hub realm. The browser only
+   navigates (to the app's login route, then Keycloak, then back to the app's callback); it never calls Keycloak with
+   `fetch` and never sees a token.
+2. **The client secret** is generated per app and kept in OpenBao at `kv/host/personal-hub/oidc/<app>`; a host
+   script in infra-local copies it to the Pages project's secret `OIDC_CLIENT_SECRET`. It never enters a repository.
+3. **Tokens stay on the server.** The access, refresh and ID tokens are kept in the app's D1, in a session row keyed
+   by a random session id. The browser holds only a `__Host-session` cookie: `HttpOnly`, `Secure`,
+   `SameSite=Lax`, `Path=/`, no `Domain`.
+4. **Routes** (the same in every app):
+   - `GET /api/auth/login` starts the flow (optional `returnTo`, same-origin paths only; optional `max_age`);
+   - `GET /api/auth/callback` checks `state`, swaps the code with the verifier and the secret, checks the ID
+     token's `nonce`, issuer and audience, creates the session and sets the cookie;
+   - `POST /api/auth/logout` deletes the session row, clears the cookie and sends the browser to Keycloak's end
+     session endpoint;
+   - `GET /api/auth/session` tells the UI who is signed in (user id, name, workspace), never a token.
+5. **Refresh happens on the server**: a request with an expired access token uses the stored refresh token; if that
+   fails, the session is deleted and the API answers 401, and the UI sends the user to `/api/auth/login`.
+6. **CSRF**: every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) must carry an `Origin` equal to the
+   app's own origin, on top of `SameSite=Lax`.
+7. **Machine endpoints keep their tokens**: `/api/hub/export` and `/api/links` still take their bearer and Access
+   service tokens (ADR 0020 decision 4); the session cookie is not accepted there, and a bearer token is not accepted
+   on the user routes.
+8. **The masked-id reveal step-up** (ADR 0023 decision 7) sends the user through `/api/auth/login` with `max_age`,
+   so Keycloak asks again, and the callback records the new `auth_time` on the session.
+9. **Rollout**: home-inventory is the reference implementation; insurance-tracker and subscription-tracker copy it;
+   vehicle-, investment- and document-tracker are built with it from their first commit. Each client's redirect URI
+   becomes `https://<host>/api/auth/callback`; the old `https://<host>/` redirect is removed once the app has moved.
+
+This amends ADR 0020 decision 3 (and ADR 0023, which reuses it for the four later apps): the apps still sign in
+with the hub realm behind an Access `bypass` application, but as confidential clients through their own server,
+not as public clients in the browser.
+
+#### Considered options
+
+1. **Keep browser PKCE and fix DNS** (tailnet split DNS so the issuer resolves publicly on every device): no code
+   change, but fragile: it has to hold on every member's device and network, the next private-address rule in a
+   browser breaks it again, and tokens stay in the browser.
+2. **Proxy only discovery and the token call through the app** (the browser calls `/api/oidc/token` on its own
+   origin): fixes the blocked fetch with a small change, but tokens still live in the browser's storage, open to any
+   script injection, and the app still runs a public client.
+3. **Backend for frontend** (chosen): the browser only navigates, so the private-address rule never applies; tokens
+   never reach the browser; the client is confidential; this is what the current IETF guidance for browser-based apps
+   (OAuth 2.0 for Browser-Based Applications) recommends first, and it is the shape job-hunter already uses
+   successfully.
+
+#### Consequences
+
+- Good: sign-in works on any device, whatever the issuer resolves to; Keycloak sees a normal confidential-client
+  exchange.
+- Good: no token in browser storage; an XSS can act within a session but cannot steal a token to use elsewhere.
+- Good: one auth module, written once in home-inventory and copied, with the same routes and tests in every app.
+- Bad: each app gets a D1 sessions table, a secret per app in OpenBao and Pages, and a rotation step in the runbook.
+- Bad: the cutover of each live app is a realm change, a secret copy and a deploy in order; a member signed in the
+  old way signs in once more.
+- Bad: every API call needs a session lookup in D1 (one indexed read).
+- Open: flashy (ADR 0007) and the other hub-realm browser clients sign in the same old way and may hit the same
+  block; they are not changed by this decision.
+
+#### Related
+
+- Task 122: the tracker apps sign in on their server
+- Home inventory, insurance, subscription, vehicle, investment and document trackers
+- [ADR 0020: Warranty and insurance are two apps shaped like expense-tracker](#adr-0020) (decision 3 amended by this ADR)
+- [ADR 0023: The warranty tracker becomes a home inventory, and subscriptions, investments, vehicles and documents get apps of their own](#adr-0023)
+- [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
+- Runbook: the tracker apps (the cutover and the troubleshooting entry)
 
 {% endraw %}
 <!-- adr:end -->
