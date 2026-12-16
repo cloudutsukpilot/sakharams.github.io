@@ -840,6 +840,67 @@ The owner decided on 2026-12-14 how the hub may now take an address without beco
 - [ADR 0011: personal data is isolated from the platform](#adr-0011)
 - infra-local `host/personal-hub/configure-realm.sh` and its README, "The invite client"
 
+## ADR-0018: Each member adds their own calendar link, kept in the store of users' secrets
+{: #adr-0018 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-14 · `personal-hub`, `flashy`, `apps-personal-hub`, `infra-openbao`</span>
+
+#### Context
+
+[ADR 0013](#adr-0013) planned one Outlook link, the owner's, copied by hand
+into `kv/ai/personal-hub/sources` and synced as a source of the collector's sources file. The hub is now for a family:
+each adult has a calendar of their own, and the owner asked (2026-12-14) for each user's events to become records so
+that "next week's meetings" is answered per user. A published calendar link (Outlook's ICS link, Google's secret
+iCal address) is a key: anyone with it reads the calendar. Task 053 builds the hub's store for users' secrets in
+OpenBao (one path per member and account, never in personal-db).
+
+#### Decision
+
+- **A member adds their own link in flashy** (`POST /v1/calendars`). That request is the consent flow: the link goes
+  to the store of users' secrets under the member's id, and one transaction writes the link's row, the member's
+  `collect` consent for it, a first "sync now" request and an audit event. Only owners and adults add links; a
+  child's calendar is an adult's consent and comes with the Google part.
+- **Each link is a source of its own**, with its own slug (`ics-<8 hex>`): its own consent, cursor and records.
+  Removing a link is a forget of that slug (its records go and do not come back), and its secret is deleted.
+- **personal-db holds no link**: `hub.calendar_links` has the slug, the member's label, the link's host and the
+  snapshot of what was read (record ids and SHA-256 fingerprints).
+- **The collector reads the links itself**: every hop checked (https on 443, public names, public addresses only,
+  at most three redirects), and its network policy admits the public internet on 443 only.
+- **The store is task 053's**: OpenBao, `kv/personal-hub/users/<member>/ics-<8 hex>`, outside `kv/ai/*` like the
+  Google tokens (ADR 0019). The API writes and deletes links as `personal-hub-api`; the collector's sync jobs read
+  and delete them as their own role, `personal-hub-calendars`.
+- **Until that store is deployed**, the hub runs without it: the list says `available: false`, adding a link
+  answers 503, and the collector skips calendar links.
+
+This replaces the Outlook half of ADR 0013 (the link copied into `kv/ai/personal-hub/sources`). Its Google half
+stands: the hub's own Google app, each member's refresh token in the same store.
+
+#### Considered options
+
+1. **The owner's link copied into the deployment's secrets** (ADR 0013): one calendar only, and every new member
+   means a change by the owner in OpenBao.
+2. **The link in personal-db, encrypted with a key from OpenBao**: one store less, but the link would be in every
+   dump and backup of personal-db, which task 053 rules out for every user's token.
+3. **All of a member's links as one source**: one consent for several calendars, and removing one calendar could
+   not forget only its events.
+
+#### Consequences
+
+- Good: each member connects and disconnects their own calendar without the owner, and their events are private to
+  them by the visibility rule.
+- Good: removing a link, withdrawing its consent, forgetting its source or leaving the workspace deletes the secret
+  (the collector's sweep).
+- Bad: the collector calls addresses that members typed. The checks above and the network policy keep it off the
+  homelab and the cluster.
+- Bad: a slug per link adds a consent row and a cursor per calendar.
+
+#### Related
+
+- Phase 40: connectors for the apps, task
+  016; the store: task
+  053
+- [ADR 0013](#adr-0013)
+
 ## ADR-0019: Members' Google tokens live outside the cluster's secret sync, and the hub connects Gmail itself
 {: #adr-0019 }
 
@@ -925,6 +986,259 @@ verified one needs Google's review and, for restricted scopes, a security assess
 - [ADR 0010](#adr-0010), [ADR 0011](#adr-0011),
   [ADR 0013](#adr-0013)
 - The Gmail connector
+
+## ADR-0020: Warranty and insurance are two apps shaped like expense-tracker, linked to it by exact transaction ids
+{: #adr-0020 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-16 · `personal-hub`, `expense-tracker`, `flashy`, `infra-local`, `infra-github`, `apps-personal-hub`</span>
+
+#### Context
+
+The owner asked on 2026-12-16 for two new sources of the hub: a warranty tracker (the products the family bought,
+their bills, warranty cards, manuals, how to reach customer support and every repair or service request) and an
+insurance tracker (the family's policies and their details). Both feed the hub's RAG and the assistant. The warranty
+tracker has to link to expense-tracker, so that a purchase and its warranty open each other and the assistant can
+answer "what did my TV cost and is it still under warranty?".
+
+What is already decided around it:
+
+- every source app is multi-tenant, signed in with the hub's Keycloak, and exports the record contract
+  ([ADR 0006](#adr-0006));
+- expense-tracker keeps its data in Cloudflare D1 and the hub pulls it
+  ([ADR 0009](#adr-0009)); its export is `GET /api/hub/export`, reached
+  with a bearer token of its own and an Access service token (expense-tracker ADR 0003);
+- the hub is the only Gmail reader ([ADR 0010](#adr-0010));
+- entities in the graph resolve by exact keys, never by a guess
+  ([ADR 0012](#adr-0012));
+- flashy is public with Keycloak as the only gate ([ADR 0007](#adr-0007)).
+
+The owner answered the plan's questions the same day: two separate apps; documents on the homelab only (ADR 0021);
+four ways to enter data; four kinds of link; reminders in flashy's briefing; everything shared in the family
+workspace; a claims and service log in v1; health, life and term, motor, and home, travel and other policies.
+
+#### Decision
+
+1. **Two apps, each shaped like expense-tracker.** `warranty-tracker` and `insurance-tracker` (working names, the
+   owner may rename them before the repos are created) are each their own repository in `cloudutsukpilot`, a
+   Vite + React PWA on Cloudflare Pages with its API in Pages Functions and its data in D1, on its own subdomain
+   (working names `warranty.cloudutsuk.com` and `insurance.cloudutsuk.com`). Each app is the only writer of its
+   records (homelab-gitops ADR 0035); the hub reads them through the export.
+2. **Multi-tenant from the first migration.** Every user-owned table has `workspace_id` and `owner_user_id`,
+   `NOT NULL` without a default, and every statement goes through a `Scope` (expense-tracker ADR 0003). In v1 every
+   member of a workspace sees every product, policy and claim of that workspace (the owner's answer: shared within
+   the family); a record is still owned by the member who entered it, for the audit and for forget.
+3. **Sign-in with the hub's Keycloak realm, not Cloudflare Access.** Each app has a public client with PKCE in the
+   hub realm, like flashy (ADR 0007). The site gets an Access `bypass` application so the zone's admins-only
+   catch-all doesn't stand in front of it; Keycloak is the only gate. The app maps the token's `sub` to its own
+   member row and the workspace the user chose.
+4. **The export is the contract's**: `GET /api/hub/export?since=&limit=`, the same route, cursor, tombstones,
+   bearer token and Access service token as expense-tracker's. The new entities and their privacy classes are
+   contract v1 additions (task 076). Policy numbers, member and nominee names, vehicle registrations, serial numbers
+   and support account ids are `identity`; sums, premiums, prices and bills `financial`; health cover details
+   `health`; free-form coverage and notes `content`.
+5. **Links are exact keys, written by the app that owns the record.**
+   - A warranty (or product) holds `purchase_transaction_id`, the id expense-tracker gives the transaction, with
+     the workspace it belongs to. A premium holds `payment_transaction_id` the same way. That key is the link;
+     nothing matches by name or amount at read time.
+   - The record's export carries it as a ref to another app's record (`kind: record`, the source, the entity and
+     the id), which the graph resolves to the transaction's own entity row by its exact key (ADR 0012). The
+     assistant then joins a product, its warranty and its purchase without guessing.
+   - expense-tracker shows the other side (a warranty or policy badge on a transaction, and its link back) by asking
+     each tracker for the links of the transactions on screen: `GET /api/links?transaction_ids=…` on the tracker,
+     called from expense-tracker's Functions with a service token, the same shape as the hub's export (a bearer
+     token of the tracker's plus an Access service token for that path only). expense-tracker stores no copy of the
+     link, so there is one writer and nothing to keep in step.
+   - **Add warranty** on a transaction opens warranty-tracker's new-product form with the price, date and shop
+     filled in (a deep link carrying the transaction id; the tracker reads the values from expense-tracker, it does
+     not trust the URL).
+   - **A suggested match** comes from expense-tracker's `GET /api/matches?amount_minor=&date=&merchant=` (amount
+     within a tolerance, date within days, merchant by its normalised name), called by the tracker's Functions with
+     the same kind of service token. The user confirms a suggestion before the key is written.
+6. **Workspace mapping across apps.** Each app keeps its own ids and maps them to the hub's (expense-tracker ADR
+   0003, decision 2). A cross-app call names the hub workspace; each app answers only for the workspace that its
+   token stands for. While expense-tracker is Access-only and has one workspace (until task 048), the links work
+   for the owner's workspace only; for the family once expense-tracker is multi-tenant.
+7. **Entry**: a manual form; a photo or PDF read by a local model and reviewed before saving (task 089, through the
+   hub, ADR 0021); suggestions from the hub's Gmail reader (task 091, ADR 0010); and Add warranty from a
+   transaction. No path saves a record the user hasn't confirmed.
+8. **Reminders** (a warranty ending within 30 days, a policy renewal, a premium due) are computed by the hub from
+   the records it already holds and shown in flashy's hub briefing; no push notifications in v1.
+
+#### Considered options
+
+1. **Two apps like expense-tracker** (chosen by the owner): each app does one job, can be shared or retired on its
+   own, and follows a shape that is already built and tested.
+2. **One app with two sections**: one repo, one sign-in and one D1, but a bigger app whose two halves change for
+   different reasons, and the owner asked for two.
+3. **Sections inside flashy, writing straight to the hub**: no new Pages projects, but the hub would become a writer
+   of records, against ADR 0006 and homelab-gitops ADR 0035, and the data would have no home outside the homelab.
+4. **Links by matching names and amounts at read time**: no stored key, but wrong answers when two purchases look
+   alike, and nothing the user ever confirmed (against ADR 0012).
+5. **A link table in expense-tracker written by the trackers**: badges without a cross-app read, but two writers of
+   one fact and a second copy to forget.
+
+#### Consequences
+
+- Good: both apps reuse expense-tracker's code shape, tests and export; the contract validator checks them in CI
+  from a vendored copy.
+- Good: a link is one key that a person confirmed, so cross-source answers are exact and a forget of either side
+  removes the link.
+- Bad: product, warranty and policy metadata (not the documents) is in Cloudflare D1, like expense-tracker's
+  (ADR 0009). The data policy (task 003) names both apps among the data kept in Cloudflare.
+- Bad: expense-tracker gains two small server-to-server routes and an Access application for them, and its badges
+  depend on the trackers being up (a badge that can't load is left out, never an error).
+- Bad: until expense-tracker has sign-in and workspaces (task 048), the family sees the trackers but only the
+  owner's workspace has links to transactions.
+
+#### Related
+
+- Warranty and insurance trackers
+- [ADR 0006: Each source app becomes multi-tenant](#adr-0006)
+- [ADR 0009: expense-tracker and [removed]-learning-app keep their data in Cloudflare D1](#adr-0009)
+- [ADR 0012: Entities resolve by exact keys](#adr-0012)
+- [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
+
+## ADR-0021: Documents stay on the homelab behind the hub, and the apps keep only a document id
+{: #adr-0021 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-16 · `personal-hub`, `apps-personal-hub`, `infra-local`, `flashy`</span>
+
+#### Context
+
+The warranty and insurance trackers ([ADR 0020](#adr-0020)) hold papers:
+bills, warranty cards, manuals, policy schedules, claim forms and their replies. They are photos and PDFs with
+names, addresses, policy numbers and health details on them. The apps themselves run on Cloudflare Pages with D1,
+which could store files in R2 or in D1 itself.
+
+The owner decided on 2026-12-16 that documents are stored on the homelab only, never in Cloudflare storage, and go
+through the hub: the hub API takes and serves them for the signed-in user's workspace, like flashy's forwarder does
+for the rest of the hub. The hub's API is reachable publicly only through `hub.cloudutsuk.com`, whose Access
+application admits flashy's service token and nothing else
+([ADR 0015](#adr-0015)).
+
+#### Decision
+
+1. **No document byte is stored outside the homelab.** No R2, no D1 blob, no KV, no Cache API, no browser cache of a
+   download (`Cache-Control: no-store`). The bytes pass Cloudflare in transit only (the app's Function and the
+   tunnel), as answers already do.
+2. **The hub owns the documents.** The hub API has `POST /v1/documents` (upload), `GET /v1/documents/{id}` (the
+   bytes), `GET /v1/documents/{id}/meta`, `GET /v1/documents?record=<source>/<entity>/<id>` and
+   `DELETE /v1/documents/{id}`. Each document row carries the workspace, the owner (the uploader), the visibility,
+   the source app and the key of the record it belongs to, and is read under the same row-level security rule as
+   the records. The store behind it is [ADR 0022](#adr-0022).
+3. **The apps keep only a reference**: the hub's document id with its kind (bill, warranty card, manual, policy
+   schedule, claim paper, other), a label, the content type, the size and the SHA-256, in D1. Their export carries a
+   `document` record with that metadata and no content.
+4. **Each app reaches the hub through its own forwarder**, the pattern flashy uses: a Pages Function under the app's
+   own `/api/hub/` that adds the app's Access service token, passes the user's `Authorization` header and the body
+   through unchanged and streams the answer back. The browser never calls `hub.cloudutsuk.com` and never sees the
+   service token.
+5. **The apps' tokens reach only their routes.** A second Access application on `hub.cloudutsuk.com/v1/documents`
+   and `hub.cloudutsuk.com/v1/suggestions` admits the service tokens of flashy and of the two apps; the application
+   for the rest of `/v1` stays flashy's alone. The hub API also checks the user token's client (`azp`) against the
+   routes each app may call, so a token issued to warranty-tracker can't read the assistant's routes. This amends
+   ADR 0015 for these paths; the rest of ADR 0015 stands.
+6. **Uploads are checked on the server.** At most 15 MiB a file; PDF, JPEG, PNG, WebP and HEIC only, by their first
+   bytes, not their name or declared type; images may be re-encoded and downscaled to the stored size; downloads go
+   out as `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff`, never rendered inline as HTML.
+   A PDF is never parsed in the API process (extraction, task 089, runs it in its own worker).
+7. **Forget and deletion follow the record.** Deleting a document in the app deletes it in the hub (through the
+   forwarder, with the user's token). A tombstone of the record a document belongs to, a forget of the source, a
+   member's removal or retention all delete its documents in the same transaction as the record's rows
+   (architecture section 14).
+
+#### Considered options
+
+1. **On the homelab, behind the hub API** (chosen by the owner): one place for personal files, under the hub's
+   rules for who reads what, forget and backup.
+2. **Cloudflare R2 with signed URLs**: simplest for the apps and always up, but the owner ruled out Cloudflare
+   storage for documents.
+3. **Each app talks to a store on the homelab directly**: no change to the hub API, but each app would need its own
+   way in through the tunnel and would enforce the workspace rules again.
+4. **Documents in Google Drive or the user's mail**: nothing to store, but a third copy outside the homelab and a
+   consent per user.
+
+#### Consequences
+
+- Good: a document is visible only to who may read its record, and forget removes it with the rest.
+- Good: the extraction model (task 089) reads documents where they already are, on the homelab.
+- Bad: uploads and downloads need the homelab up; the apps show "documents are unavailable" and keep working for
+  everything else when it is down.
+- Bad: three service tokens now reach part of the hub API; each is a Pages secret of production deployments only
+  (as in ADR 0015) and rotated the same way.
+- Bad: until task 058 (nightly backups) is built, documents have no backup, like the rest of personal-db.
+
+#### Related
+
+- Warranty and insurance trackers, tasks 082, 083, 084, 086, 089
+- [ADR 0008: Personal data backups stay on the homelab](#adr-0008)
+- Amends [ADR 0015](#adr-0015) for `/v1/documents` and `/v1/suggestions`
+
+## ADR-0022: Documents are kept as rows in personal-db under row-level security
+{: #adr-0022 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-16 · `personal-hub`, `apps-personal-hub`</span>
+
+#### Context
+
+[ADR 0021](#adr-0021) keeps the trackers' documents on the homelab behind the hub API.
+It leaves open where the bytes live. The owner asked for the options with their trade-offs and a recommendation,
+marked proposed while it needs his word.
+
+The volumes are small: a family keeps a few hundred bills, warranty cards and manuals and a few dozen policies, most
+under 2 MiB after an image is downscaled, so a few GiB at most for years. What matters more than scale:
+
+- **One rule for who reads what.** Records are read under Postgres row-level security in personal-db
+  ([ADR 0011](#adr-0011), architecture section 9); a document has to follow
+  the same rule as its record.
+- **Forget in one transaction** (architecture section 14): rows, outbox, the mark and the audit event together.
+- **Backups**: personal-db's nightly dumps go to the DGX Spark (ADR 0008, task 058).
+- **Isolation**: nothing personal in a store the platform uses.
+
+#### Decision
+
+Proposed: **documents are rows in personal-db.** A table `hub.documents` holds the metadata (workspace, owner,
+visibility, source, the record key, kind, label, content type, size, SHA-256, created) and `hub.document_parts` the
+bytes as `bytea` in parts of at most 1 MiB, both under the same row-level security policies as `hub.records` and
+deleted by the same forget functions. The hub API reads and writes them through a small `DocumentStore` interface
+(`put`, `get`, `delete`, `usage`), so the store can change later without a change to the routes or the apps.
+
+Limits: 15 MiB a file, 2 GiB a workspace to start (a setting), with the usage on the hub's dashboard. If the
+documents outgrow that, or a file type needs more, the next step is a Garage bucket in the `ai` cluster next to
+personal-db (option 3) behind the same interface, decided in a new ADR.
+
+#### Considered options
+
+1. **`bytea` rows in personal-db** (recommended): no new service; row-level security, forget and backups apply as
+   they are; one transaction covers a document and its record. Bad: the database and its dumps grow with the files;
+   reading a file holds a connection while it streams; not for large media.
+2. **Postgres large objects** in personal-db: streaming reads, but `pg_largeobject` has no row-level security (only
+   per-object ownership and grants), so the hub's rule would not apply below the API. Rejected.
+3. **A Garage (S3) instance in the `ai` cluster**, data in a host folder next to personal-db's: made for files,
+   streams, scales to anything a family keeps. Bad: a new service with its own keys, network policy, metrics and
+   backup; the hub API becomes the only guard (no row-level security under it); forget spans two stores and needs
+   a delete sink in the outbox. The right next step if option 1 outgrows its limits.
+4. **A volume on the hub API's pod**: plain files, but the API becomes stateful (one replica), with forget, backup
+   and access rules all by hand.
+5. **The Garage on the DGX Spark that holds Velero's backups**: already running, but it mixes personal files with
+   the platform's backups and keys, against ADR 0011. Rejected.
+6. **Cloudflare R2**: ruled out by the owner (ADR 0021).
+
+#### Consequences
+
+- Good: a document can't be read by anyone who can't read its record, by construction, and the leak and inference
+  tests cover it with the records.
+- Good: the first slice needs no new deployment, only a migration.
+- Bad: personal-db grows by the documents' size and its nightly dump with it; task 058's disk on the Spark is sized
+  for it.
+- Bad: until personal-db's host folder is mounted and task 058 is built, documents have no backup.
+- To decide with the owner: this option, or the Garage bucket in `ai` from the start (task 082 waits on it).
+
+#### Related
+
+- Warranty and insurance trackers, task 082
+- [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
+- [ADR 0011: Personal data is isolated from the platform](#adr-0011)
 
 {% endraw %}
 <!-- adr:end -->
