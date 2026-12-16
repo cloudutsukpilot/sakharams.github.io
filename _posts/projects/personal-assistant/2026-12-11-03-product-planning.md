@@ -44,6 +44,7 @@ in the project's repo. Status is the plan's own on 2026-12-12.
 | 80 | Insights | Not started |
 | 85 | Knowledge graph from text | Done |
 | 90 | Health and planning trackers | Not started |
+| 91 | Warranty and insurance trackers | Not started (planned 2026-12-16) |
 | 93 | Systems graph and the bridge | Not started |
 | 95 | Knowledge for the wardens agents | Not started (its one task moved to the RAG Platform plan) |
 | 98 | Cloud-ready and capacity | Not started |
@@ -240,6 +241,20 @@ A step is `Done (date)` only when its check is verified.
 | 039 | Health tracker with manual entry and wearable import | personal-hub, flashy | Last week's average sleep is answered (+1 more) | Not started |
 | 040 | Lab reports into structured results | personal-hub | A sample lab report becomes structured results | Not started |
 | 041 | Planning tracker for goals and plans | personal-hub, flashy | A goal's progress is answered | Not started |
+
+### Phase 91 steps
+{: #phase-91-steps }
+
+*Warranty and insurance trackers* · Not started. Two new apps the family uses directly, which are also sources of
+the hub. Both are shaped like the expense tracker (Cloudflare Pages and D1, signed in with the hub's Keycloak, shared
+within the family workspace), and their bills, warranty cards and policy papers are stored on the homelab only,
+behind the hub. Shared steps (089 to 093) read bills and policies with a local model for the user to review,
+suggest entries from mail and put warranty endings and renewals in the hub's briefing.
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 076 to 084 | Warranty tracker: products, warranties, customer support details, a service log and documents, linked both ways to the purchase in expense-tracker | personal-hub, expense-tracker, warranty-tracker | A product and its purchase open each other, and the assistant answers what it cost and whether it is still under warranty (+ more) | Not started |
+| 085 to 088 | Insurance tracker: health, life and term, motor and other policies with members, nominees, premiums and claims; premiums linked to their payments | personal-hub, expense-tracker, insurance-tracker | A premium paid in expense-tracker shows on its policy's year (+ more) | Not started |
 
 ### Phase 93 steps
 {: #phase-93-steps }
