@@ -1097,6 +1097,7 @@ workspace; a claims and service log in v1; health, life and term, motor, and hom
 - [ADR 0009: expense-tracker and [removed]-learning-app keep their data in Cloudflare D1](#adr-0009)
 - [ADR 0012: Entities resolve by exact keys](#adr-0012)
 - [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
+- [ADR 0023: The warranty tracker becomes a home inventory, and subscriptions, investments, vehicles and documents get apps of their own](#adr-0023) (amends this ADR)
 
 ## ADR-0021: Documents stay on the homelab behind the hub, and the apps keep only a document id
 {: #adr-0021 }
@@ -1280,6 +1281,125 @@ checkable against the bucket (`usage`).
 - [ADR 0011: Personal data is isolated from the platform](#adr-0011)
 - [ADR 0014: The personal Qdrant keeps its index inside the node](#adr-0014)
 - Runbook first-deploy.md, "The document store"
+
+## ADR-0023: The warranty tracker becomes a home inventory, and subscriptions, investments, vehicles and documents get apps of their own
+{: #adr-0023 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-16 · `personal-hub`, `home-inventory`, `insurance-tracker`, `subscription-tracker`, `investment-tracker`, `expense-tracker`, `flashy`, `infra-local`, `infra-github`</span>
+
+#### Context
+
+[ADR 0020](#adr-0020) planned two new source apps on 2026-12-16, a
+warranty tracker and an insurance tracker, with working names. The same day, before any repo existed, the owner
+made more decisions:
+
+1. The warranty tracker should keep every device and household product the family owns, not only what is under
+   warranty: phones, TVs, monitors, laptops, appliances and network gear, where each one is, who uses it, whether it
+   is in use, spare, lent, sold or recycled, and what was done to wipe it. A warranty is one fact about a device.
+2. Subscriptions and recurring plans (OTT, internet, mobile, domains, cloud, software) need a tracker of their own,
+   with prices over time and the dates to renew or cancel by, linked to the payments expense-tracker already holds.
+3. Investments (bank accounts, FDs, PPF and EPF, mutual funds, stocks, NPS, gold) need a tracker of their own, with
+   values over time, maturities and nominees, linked to the contributions and redemptions in expense-tracker.
+4. Vehicles need a tracker of their own: registration, service history, odometer and fuel logs, tyres and battery,
+   PUC, fitness and permit dates, and their papers, linked to fuel, service and toll payments, to the motor policy
+   in insurance-tracker and optionally to the home inventory.
+5. Important personal and household documents (passport, Aadhaar, PAN, driving licence, voter id, birth and
+   marriage certificates, property papers, rent agreements, education certificates) need a tracker of their own,
+   per family member: number, dates, issuing authority, where the original is kept, and a scan.
+6. expense-tracker gets a Transfers and investments category kept out of spending totals, and investment
+   contributions show there with a badge that opens the holding.
+
+The repos are created by IaC: `home-inventory` and `infra-home-inventory` (renamed from the warranty tracker's),
+`subscription-tracker` and `infra-subscription-tracker`, `investment-tracker` and `infra-investment-tracker`,
+`vehicle-tracker` and `infra-vehicle-tracker`, `document-tracker` and `infra-document-tracker`. The
+insurance tracker keeps its name and `insurance.cloudutsuk.com`.
+
+#### Decision
+
+1. **The warranty tracker is the home inventory.** The app is `home-inventory` at `inventory.cloudutsuk.com`. Its
+   record is the device (a product): model, serial number, IMEI and MAC addresses, room or location, the members who
+   use it, its state (in use, spare, lent, sold, recycled; a wipe and reset checklist when it is sold or recycled),
+   its accessories and spare parts, and links to firmware or OS updates. Its warranties and extended warranties, the
+   bill, warranty card, manual, customer support instructions and the service log hang off the device. Everything
+   else ADR 0020 decided for the warranty tracker (the shape, tenancy, sign-in, export, the link to the purchase
+   transaction, reminders) holds for home-inventory.
+2. **A subscription tracker is a source app of its own**: `subscription-tracker` at `subscriptions.cloudutsuk.com`,
+   shaped as ADR 0020 decisions 1 to 4 say (Pages, Functions and D1, multi-tenant, Keycloak hub-realm sign-in,
+   shared in the family workspace, the record contract's export). It keeps each subscription's plan, price and price
+   history, billing cycle, renewal date, cancel-by date and payment method (a label, never a card number). Its
+   payments are links to expense-tracker transactions by their exact ids, both ways, as ADR 0020 decision 5 says;
+   the suggestions come from expense-tracker's recurring transactions and the user confirms each one.
+3. **An investment tracker is a source app of its own**: `investment-tracker` at `investments.cloudutsuk.com`, the
+   same shape. It keeps accounts and holdings of every kind above, their values over time, maturity dates and the
+   nominees on each account; contributions, redemptions, interest and dividends link two ways to expense-tracker
+   transactions by exact ids. Values are entered by hand in v1; statements read by a local model come later (task
+   107); there are no live broker or bank APIs in v1.
+4. **A vehicle tracker is a source app of its own**: `vehicle-tracker` at `vehicles.cloudutsuk.com`, the same
+   shape. A vehicle holds its registration, make, model and purchase, service history (date, odometer, workshop,
+   work done, cost), odometer and fuel logs, tyres and battery, PUC, fitness and permit dates; its papers (RC, PUC,
+   service bills) are documents in the homelab store. Fuel, service and toll payments link two ways to
+   expense-tracker by exact ids; the vehicle links to its motor policy in insurance-tracker and, optionally, to its
+   home-inventory item. Reminders: a service due by date or kilometres, PUC, fitness and insurance renewal.
+5. **A document tracker is a source app of its own**: `document-tracker` at `documents.cloudutsuk.com`, the same
+   shape. Each family member's documents with number, issue and expiry dates, issuing authority, where the original
+   is kept, and a scan in the homelab store only. Reminders: passport, licence and rent agreement renewals. Whether
+   identity document numbers are kept in D1 at all is open (decision 8).
+6. **expense-tracker counts transfers apart**: a Transfers and investments category is left out of spending totals
+   and budgets, and an investment contribution shows there with a badge that opens its holding.
+7. **Sensitive ids are masked with an eye to reveal** on the apps' own screens and in the hub: serial numbers, IMEI
+   and MAC addresses, account and folio numbers, policy numbers, registration numbers, document numbers and nominee
+   names, all classed `identity` in the contract.
+8. **Identity document numbers** (Aadhaar, passport, PAN) are, for now, masked in D1 like the other sensitive ids.
+   The plan recommends keeping them off Cloudflare altogether, only in the hub on the homelab, with D1 holding a
+   masked form (the last four characters) and the hub the full number: they are the most harmful numbers to leak,
+   they can't be changed after a leak, the app never needs them for its own logic (dates, reminders and links work
+   without them), and D1 is outside the homelab, where ADR 0021 keeps the documents. The owner decides before the
+   document tracker's first migration (task 116).
+9. **The contract grows in a task of its own** (task 094) after task 076: device fields on `product`, and
+   `subscription`, `subscription_price`, `subscription_payment`, `investment_account`, `holding`, `valuation`,
+   `investment_movement`, `vehicle`, `vehicle_service`, `vehicle_log` and `personal_document`.
+10. **Reminders** for subscription renewals, price increases and cancel-by dates, investment maturities and
+   renewals, vehicle services and renewals, and document expiries come from the hub's reminders route and show in flashy's hub briefing, as ADR 0020 decision 8 says.
+11. **Home Assistant and the router are a future source** of devices (what is on the network, by MAC address), not
+   planned now.
+
+#### Considered options
+
+1. **Six apps, one job each** (chosen by the owner): each follows expense-tracker's shape, can be shared or retired
+   on its own, and links to the others only by exact ids.
+2. **Subscriptions inside expense-tracker** (recurring transactions with a plan attached): no new app, but
+   cancel-by dates, plans and price history are not transactions, and expense-tracker's scope would grow.
+3. **Investments inside expense-tracker** (its planned v2 investment snapshots): one app for money, but holdings,
+   nominees and maturities are a different record with different sensitivity, and the owner asked for an app.
+4. **Vehicles inside home-inventory**: one app for things the family owns, but services by kilometres, fuel logs,
+   PUC and fitness dates are a different record; the optional link keeps a vehicle visible in the inventory.
+5. **Personal documents inside the hub only** (no app): the safest home for the numbers, but no screen to keep
+   where the originals are or to add a scan, and the owner asked for an app. Decision 8 keeps this option open for
+   the numbers alone.
+6. **Keep the warranty tracker narrow and add an inventory later**: smaller first app, but the same device would be
+   entered twice, and a warranty without its device has nothing to hang the service log, state or wipe on.
+
+#### Consequences
+
+- Good: a device, its warranty and its purchase are one record and one link; the inventory is useful after the
+  warranty ends (who has the old phone, was it wiped).
+- Good: subscriptions, investments, vehicles and documents reuse the shape, tests and export the first two apps build, so each is mostly
+  its own schema and screens.
+- Bad: six apps means six Pages projects, six Keycloak clients, six sets of export secrets and six sources in the
+  collector, each set up by hand from the same pattern.
+- Bad: investment account and folio numbers and nominees are kept in Cloudflare D1 like expense-tracker's account
+  numbers (ADR 0009), masked and classed `identity`; the data policy (task 003) names the new apps.
+- Bad: expense-tracker gains more badges and match filters; a badge that can't load is left out, never an error.
+- Open: where identity document numbers are kept (decision 8).
+- Open: whether expense-tracker's planned v2 investment snapshots are dropped in favour of investment-tracker (the
+  plan assumes yes).
+
+#### Related
+
+- Home inventory, insurance, subscription, vehicle, investment and document trackers
+- [ADR 0020: Warranty and insurance are two apps shaped like expense-tracker](#adr-0020) (amended by this ADR)
+- [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
+- [ADR 0012: Entities resolve by exact keys](#adr-0012)
 
 {% endraw %}
 <!-- adr:end -->
