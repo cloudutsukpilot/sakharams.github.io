@@ -249,8 +249,8 @@ A step is `Done (date)` only when its check is verified.
 directly, which are also sources of the hub. All are shaped like the expense tracker (Cloudflare Pages and D1, signed
 in with the hub's Keycloak, shared within the family workspace) and link to its transactions both ways by exact ids,
 suggested and confirmed. Bills, warranty cards, policy papers, statements, vehicle papers and document scans are stored on the homelab only, behind
-the hub, and sensitive numbers are masked until revealed. Shared steps (089 to 093) read bills and policies with a
-local model for the user to review, suggest entries from mail and put warranty endings and renewals in the hub's
+the hub, and sensitive numbers are masked until revealed. Shared steps (089 to 093, and the document intake 130 to 139) read bills and policies with a
+local model for the user to confirm, suggest entries from mail and put warranty endings and renewals in the hub's
 briefing. Order: the home inventory first, then insurance, subscriptions, vehicles, investments and, last, personal
 documents, the most sensitive.
 
@@ -262,6 +262,7 @@ documents, the most sensitive.
 | 101 to 108 | Investment tracker: bank accounts, deposits, provident and pension funds, mutual funds, stocks and gold with values over time, maturities and nominees; contributions and redemptions linked to their transactions and kept out of spending in expense-tracker; maturity reminders | personal-hub, expense-tracker, investment-tracker, flashy | The assistant answers "who is the nominee on everything?" across investments and policies (+ more) | Not started |
 | 109 to 115 | Vehicle tracker: each vehicle's services, odometer and fuel logs, tyres and battery, pollution and fitness dates and papers; payments and the motor policy linked; service and renewal reminders | personal-hub, expense-tracker, insurance-tracker, vehicle-tracker, flashy | The assistant answers when the car was last serviced and what was done (+ more) | Not started |
 | 116 to 121 | Document tracker: each family member's passports, licences, certificates and property papers with numbers masked, dates, where the original is kept and a scan on the homelab; renewal reminders | personal-hub, document-tracker, flashy | The assistant answers "when does my passport expire and where is it?" (+ more) | Not started |
+| 089, 091, 130 to 139 | Document intake: one "Add from a document" inbox in the hub and a button in each app; a local model reads the document, routes it to its tracker, tells a new entry from an update, a renewal or a duplicate, and links it to related records in the other trackers; exact matches are linked automatically with an undo, everything else waits for confirmation | personal-hub, flashy, home-inventory, insurance-tracker, subscription-tracker, expense-tracker | A bill dropped in the inbox becomes a confirmed device linked to its purchase (+ more) | Not started |
 
 ### Phase 93 steps
 {: #phase-93-steps }
