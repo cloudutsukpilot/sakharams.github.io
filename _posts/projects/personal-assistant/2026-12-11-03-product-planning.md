@@ -45,6 +45,7 @@ in the project's repo. Status is the plan's own on 2026-12-12.
 | 85 | Knowledge graph from text | Done |
 | 90 | Health and planning trackers | Not started |
 | 91 | Home inventory, insurance, subscription, vehicle, investment and document trackers | Not started (planned 2026-12-16) |
+| 92 | My Hub: one mobile-first installable app where each person manages their hub (profile and privacy, family, connected accounts, their data, a document inbox), with the family's trackers as its modules under one sign-in; the separate tracker apps redirect to it and retire | Not started (planned 2026-12-17) |
 | 93 | Systems graph and the bridge | Not started |
 | 95 | Knowledge for the wardens agents | Not started (its one task moved to the RAG Platform plan) |
 | 98 | Cloud-ready and capacity | Not started |

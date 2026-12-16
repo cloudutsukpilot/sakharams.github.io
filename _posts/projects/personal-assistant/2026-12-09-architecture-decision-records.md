@@ -210,6 +210,7 @@ flashcards keep working offline. Hermes stays an optional channel for insights.
 #### Related
 
 - Flashy as the hub
+- [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
 
 ## ADR-0005: Services in Python with FastAPI and uv
 {: #adr-0005 }
@@ -706,6 +707,7 @@ taken under that standing go-ahead.
 - [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
 - First deploy runbook, "Public hostname"
 - [ADR 0026: The tracker apps take their workspaces and members from the hub](#adr-0026) (amends this ADR: a second Access application admits each tracker app's own service token for the app routes only, and the hub API limits a tracker's token to those routes)
+- [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
 
 ## ADR-0016: The owner's own flashy routes keep Cloudflare Access
 {: #adr-0016 }
@@ -1101,6 +1103,7 @@ workspace; a claims and service log in v1; health, life and term, motor, and hom
 - [ADR 0023: The warranty tracker becomes a home inventory, and subscriptions, investments, vehicles and documents get apps of their own](#adr-0023) (amends this ADR)
 - [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (amends decision 3: confidential clients through each app's server, not public PKCE in the browser)
 - [ADR 0026: The tracker apps take their workspaces and members from the hub](#adr-0026) (amends decisions 2 and 6: the apps' workspaces are the hub's, with the hub's ids, so nothing maps across apps)
+- [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
 
 ## ADR-0021: Documents stay on the homelab behind the hub, and the apps keep only a document id
 {: #adr-0021 }
@@ -1405,6 +1408,7 @@ insurance tracker keeps its name and `insurance.cloudutsuk.com`.
 - [ADR 0012: Entities resolve by exact keys](#adr-0012)
 - [ADR 0024: Identity document numbers are stored masked in D1](#adr-0024) answers decision 8 (owner, 2026-12-16). The owner also confirmed on 2026-12-16 that expense-tracker's planned v2 investment snapshots are dropped in favour of investment-tracker (the second *Open* consequence).
 - [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025): the six apps sign in through their own server as confidential clients (amends ADR 0020 decision 3, which this ADR reuses).
+- [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
 
 ## ADR-0024: Identity document numbers are stored masked in D1 like the other sensitive ids
 {: #adr-0024 }
@@ -1558,6 +1562,7 @@ not as public clients in the browser.
 - [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
 - Runbook: the tracker apps (the cutover and the troubleshooting entry)
 - [ADR 0026: The tracker apps take their workspaces and members from the hub](#adr-0026) (amends decision 4: the session names the hub's workspace, read from the hub at sign-in)
+- [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
 
 ## ADR-0026: The tracker apps take their workspaces and members from the hub, and keep no invites of their own
 {: #adr-0026 }
@@ -1675,6 +1680,7 @@ mapping part of its ADR 0005 decision 1.
 - [ADR 0023: the warranty tracker becomes a home inventory](#adr-0023)
 - The hub API: `GET /v1/me/workspaces`
 - Runbook: the tracker apps, section *Workspaces from the hub*
+- [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
 
 ## ADR-0027: Document intake: one reader routes an uploaded document to its tracker, matches it to existing entries and links it across the apps
 {: #adr-0027 }
@@ -1887,6 +1893,181 @@ its own ADR.
 - [ADR 0022: Documents are kept in a Garage bucket in ai](#adr-0022)
 - [ADR 0024: Identity document numbers are stored masked](#adr-0024)
 - [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (decision 7 amended)
+- [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
+
+## ADR-0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules
+{: #adr-0029 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-17 · `personal-hub`, `my-hub`, `infra-my-hub`, `flashy`, `home-inventory`, `insurance-tracker`, `subscription-tracker`, `vehicle-tracker`, `investment-tracker`, `document-tracker`, `expense-tracker`, `infra-local`, `infra-openbao`, `infra-github`, `infra-cloudflare`, `platform-as-code`, `homelab-gitops`</span>
+
+#### Context
+
+A person's hub is managed in several places today:
+
+- **flashy** (flashcards, the morning briefing and Ask) also holds the hub's account screen, the family screen
+  (members, roles, invites, removal, rename; task 141), Gmail and the calendar links (ADRs 0013, 0018, 0019), the
+  redaction settings and the export and forget screens. It grew into the hub's front end
+  ([ADR 0004](#adr-0004)), so every hub setting sits next to the flashcards.
+- **Each tracker app** is its own repository, Pages project, D1 database, hostname, Keycloak client, Access
+  application, infra repository, runner scale set and OpenBao CI roles
+  ([ADR 0020](#adr-0020), [ADR 0023](#adr-0023)).
+  home-inventory, insurance-tracker and subscription-tracker are live and sign in on their server
+  ([ADR 0025](#adr-0025)); vehicle-, investment- and document-tracker are empty
+  repositories. Six apps mean six installs on the phone, six sign-ins, six copies of the same sign-in, tenancy and
+  reveal code (the sign-in module alone is about 800 lines, the same in all three), and six sets of infrastructure to
+  keep and rotate. [ADR 0026](#adr-0026) already took workspaces and
+  invites away from them.
+- The Cloudflare account has 8 of its 10 free D1 databases in use; the plan as it stood needed three more.
+- No member has created a workspace in any tracker app (ADR 0026, checked with the owner), so their D1 databases hold
+  no family records.
+
+The owner decided on 2026-12-17: one app, **My Hub**, at `my.cloudutsuk.com`, where each person manages their hub,
+and the tracker apps become its modules. The phone is an Android phone and the app is installed as a PWA.
+
+#### Decision
+
+### 1. One app, one of everything
+
+My Hub is one repository (`my-hub`), one Cloudflare Pages project with Pages Functions, **one D1 database**
+(`my-hub`), one hostname (`my.cloudutsuk.com`), one confidential Keycloak client `my-hub` in the hub realm, one Access
+`bypass` application, one infra repository (`infra-my-hub`), one runner scale set and one pair of OpenBao CI roles. It
+is mobile-first and installable.
+
+### 2. What it holds
+
+| Area | Route | What |
+|---|---|---|
+| Home | `/` | The modules with their state (records, last sync from `GET /v1/sources`), what needs attention |
+| Profile and privacy | `/me` | Name, passkeys (Keycloak's own registration, decision 6), masking on or off, the classes shown, the reveal window |
+| Family | `/family` | Members and roles, invites by email or link, open invites, removal, rename, a child's settings (ported from flashy) |
+| Connected accounts | `/accounts` | Gmail and calendar links (ported from flashy) |
+| Your data | `/data` | Export, forget, retention, the audit of reveals, exports and automatic links |
+| Document inbox | `/inbox` | ADR 0027's "Add from a document" (task 134 moves here from flashy) |
+| Modules | `/inventory`, `/insurance`, `/subscriptions`, then `/vehicles`, `/investments`, `/documents` | The tracker apps' screens, unchanged in what they do |
+
+The modules' list replaces an "app launcher": they are sections of the same app. expense-tracker stays its own app for
+now; it holds real data and moves in later as its own phase, with its own migration plan.
+
+### 3. One D1 database: core tables and a prefix per module
+
+- **Core tables**, shared by every module: `users`, `auth_attempts`, `auth_sessions`, `rate_limits`, the copy of the
+  hub's workspaces and memberships (ADR 0026 decisions 6 to 8, with `synced_at`), and `reveals` (the audit of each
+  value revealed, with its module).
+- **Module tables** carry the module's prefix: `inventory_devices`, `inventory_warranties`, `insurance_policies`,
+  `subscriptions_payments`, and so on, including each module's `*_documents`, `*_deletions` and export tables. Every
+  module table keeps `workspace_id` and `owner_user_id`, NOT NULL, with a foreign key to the core members table.
+- **Migrations**: `migrations/core/` and one folder per module (`migrations/inventory/` …), applied in that order by
+  one `scripts/d1-setup.ts`, each migration one transaction, recorded with its folder; a deploy stops if any table has
+  fewer rows after migrating than before (as in the trackers today).
+- Forget, export and restore work per module through the prefix: a module's forget deletes from its own tables only.
+
+### 4. The machine routes stay per module
+
+`/api/<module>/hub/export` (the collector's export, ADR 0020 decision 4), `/api/<module>/links` (expense-tracker's
+link badges) and later `/api/<module>/hub/apply` (ADR 0027 decision 2) keep a bearer token **per module**
+(`HUB_EXPORT_TOKEN_INVENTORY`, `LINKS_TOKEN_SUBSCRIPTIONS` …), never the session cookie. No caller uses the old
+apps' machine routes yet, so nothing has to move.
+
+### 5. Sign-in and the hub
+
+- **Server-side sign-in** exactly as [ADR 0025](#adr-0025): the `/api/auth/*` routes, the
+  `__Host-session` cookie, tokens only in D1, refresh on the server, the `Origin` check on every write, the reveal
+  step-up through `/api/auth/login?max_age=…`. Secret in OpenBao at `kv/host/personal-hub/oidc/my-hub`, copied to the
+  Pages secret `OIDC_CLIENT_SECRET`; redirect `https://my.cloudutsuk.com/api/auth/callback` only.
+- **The `my-hub` client gets the hub API's audience `personal-hub-api` and, like flashy, the whole user API**: My
+  Hub's server manages family, invites, roles, connected accounts, settings, export and forget for the signed-in
+  person. It is not in `TRACKER_APP_CLIENTS`, so ADR 0026 decision 3's limit (only the app routes) does not apply to
+  it. Every rule of the hub still holds: the identity is the token's `sub`, row-level security decides, values are
+  masked, a reveal needs a step-up.
+- **The way in**: My Hub's server calls `https://hub.cloudutsuk.com/v1/…` with the user's access token and its own
+  Access service token `my-hub-hub` (OpenBao `kv/host/personal-hub/hub-access/my-hub`, Pages secrets
+  `HUB_ACCESS_CLIENT_ID` and `HUB_ACCESS_CLIENT_SECRET`, variable `HUB_API_URL`), admitted by the "Personal Hub API"
+  Access application next to flashy's. The browser calls only My Hub's own `/api/hub/*` forwarder, which passes on an
+  allowlist of routes (`/v1/me`, settings, workspaces, invites, members, consents, sources, connections, calendars,
+  forget, export, retention, reveal, and later the suggestions and intake routes) and nothing else.
+- **Workspaces from the hub** exactly as ADR 0026 decisions 6 and 7, once for all modules: at sign-in and every 15
+  minutes, the last read serving for 24 hours when the hub is out of reach; `child` maps to `viewer` in the modules.
+- **The old tracker clients** stay in `TRACKER_APP_CLIENTS` and in the realm until their apps are retired (decision 7).
+
+### 6. Passkeys stay Keycloak's
+
+My Hub does not store credentials. "Add a passkey" sends the user through `/api/auth/login` with Keycloak's
+application-initiated action for WebAuthn registration and back; "Manage sign-in" links to the realm's account
+console. The hub never sees a credential.
+
+### 7. Moving the live trackers, then retiring them
+
+1. Each live tracker's code moves into its module with its tests (tables renamed to the prefix; routes under
+   `/api/<module>/`; screens under `/<module>`). The three empty repositories' planned work (tasks 101 to 121) is built
+   as modules, not as apps.
+2. Once a module is checked on the phone, the old hostname redirects to `https://my.cloudutsuk.com/<module>`, keeping
+   the path and query, with a Cloudflare redirect rule managed as code in infra-cloudflare (one rule per old name;
+   cheaper and steadier than keeping an old Pages deployment alive only to redirect).
+3. After the cutover is verified: the old Pages projects and their three D1 databases are deleted (an owner-confirmed
+   step; they hold no family records), the tracker repositories are **archived, not deleted** (vehicle-, investment-
+   and document-tracker at once, being empty), and their infra repositories, Keycloak clients and OIDC and hub-access
+   secrets, Access and Pages-domain entries, runner scale sets, OpenBao CI roles and placement entries are removed,
+   and their client ids leave `TRACKER_APP_CLIENTS`.
+
+### 8. flashy slims down
+
+flashy keeps flashcards, the briefing and Ask. Its account, family, connected-accounts, privacy and data screens move
+to My Hub, and flashy shows "Manage in My Hub →" in their place. Members are invited **in My Hub** from then on.
+
+### What this amends
+
+- **ADR 0004** (flashy grows into the hub's front end): flashy stays the place to *use* the hub (Ask, briefing);
+  managing it moves to My Hub.
+- **ADR 0015** (the hub API admits only flashy's service token): the "Personal Hub API" Access application admits
+  `my-hub-hub` too, for the whole of `/v1`.
+- **ADR 0020** decisions 1 to 3 and 6, **ADR 0023**: the trackers are modules of one app with one D1, one hostname
+  and one client, not apps of their own; decision 4's machine routes become per module (decision 4 here).
+- **ADR 0025**: the same sign-in, in one app and one client; its rollout list is replaced by decision 7.
+- **ADR 0026** decisions 1, 5 and 6: invites are made in My Hub (not flashy); the "ask for an invite" link points to
+  My Hub; one service token and one sync serve every module.
+- **ADR 0027**: the "Add from a document" inbox is in My Hub, and the module's upload button is in its module.
+- **The trackers' own ADRs** (home-inventory, insurance-tracker, subscription-tracker: ADR 0001 one app per domain on
+  its own hostname, ADR 0002 and 0003 tenancy, ADR 0005 export settings): superseded for the module by this ADR when
+  the module moves; the repositories are archived with a pointer here.
+
+#### Considered options
+
+1. **One app with one D1 database and a prefix per module** (chosen): one sign-in, one install, one copy of the
+   shared code, one set of infrastructure; one D1 slot instead of six. The cost is renaming every module table, cheap
+   now because the trackers' databases hold no records.
+2. **One app with one D1 database per module**: no table renames and a per-module Time Travel restore, but six D1
+   databases where the free plan has two slots left, and the tenancy copy repeated in each.
+3. **My Hub only for the hub's settings, the trackers stay separate apps** (the first brief): the smallest change,
+   but keeps six installs, six sign-ins and six sets of infrastructure, and the duplicated code.
+
+#### Consequences
+
+- Good: one install and one sign-in on the phone for the hub's settings and every tracker; one place to invite the
+  family; one session for the reveal step-up.
+- Good: the shared code (sign-in, tenancy, hub sync, masking, reveal) is written once; a fix lands everywhere.
+- Good: one Pages project, one D1, one hostname, one client, one infra repository: far less to create, rotate and
+  watch; two D1 slots stay free.
+- Bad: every module ships in one deploy, so a fault in one can stop all; per-module tests in CI and D1 Time Travel are
+  the guard.
+- Bad: one D1 means one restore point for every module; a module's bad data is repaired with its own migration, not
+  a whole-database restore.
+- Bad: My Hub's token reaches the whole user API, as flashy's does: an XSS in My Hub can act as the user within a
+  session (no token leaves the server).
+- Bad: a one-time move of three live apps and a redirect per old hostname; an installed tracker PWA is replaced by
+  My Hub.
+- Open: expense-tracker's move (real data) and when flashy's own sign-in moves to its server (ADR 0028).
+
+#### Related
+
+- Phase: My Hub
+- [ADR 0004: flashy grows into the hub's front end](#adr-0004) (amended)
+- [ADR 0015: the hub API is public only to flashy's service token](#adr-0015) (amended)
+- [ADR 0020: warranty and insurance are two apps shaped like expense-tracker](#adr-0020) (amended)
+- [ADR 0023: the warranty tracker becomes a home inventory](#adr-0023) (amended)
+- [ADR 0025: the tracker apps sign in on their server](#adr-0025) (amended)
+- [ADR 0026: the tracker apps take their workspaces from the hub](#adr-0026) (amended)
+- [ADR 0027: document intake](#adr-0027) (amended)
+- Runbook: the tracker apps
 
 {% endraw %}
 <!-- adr:end -->
