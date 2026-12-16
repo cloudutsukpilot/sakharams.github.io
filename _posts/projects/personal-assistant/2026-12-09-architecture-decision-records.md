@@ -705,6 +705,7 @@ taken under that standing go-ahead.
 - Flashy as the hub, task 027
 - [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
 - First deploy runbook, "Public hostname"
+- [ADR 0026: The tracker apps take their workspaces and members from the hub](#adr-0026) (amends this ADR: a second Access application admits each tracker app's own service token for the app routes only, and the hub API limits a tracker's token to those routes)
 
 ## ADR-0016: The owner's own flashy routes keep Cloudflare Access
 {: #adr-0016 }
@@ -1099,6 +1100,7 @@ workspace; a claims and service log in v1; health, life and term, motor, and hom
 - [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
 - [ADR 0023: The warranty tracker becomes a home inventory, and subscriptions, investments, vehicles and documents get apps of their own](#adr-0023) (amends this ADR)
 - [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (amends decision 3: confidential clients through each app's server, not public PKCE in the browser)
+- [ADR 0026: The tracker apps take their workspaces and members from the hub](#adr-0026) (amends decisions 2 and 6: the apps' workspaces are the hub's, with the hub's ids, so nothing maps across apps)
 
 ## ADR-0021: Documents stay on the homelab behind the hub, and the apps keep only a document id
 {: #adr-0021 }
@@ -1555,6 +1557,124 @@ not as public clients in the browser.
 - [ADR 0023: The warranty tracker becomes a home inventory, and subscriptions, investments, vehicles and documents get apps of their own](#adr-0023)
 - [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007)
 - Runbook: the tracker apps (the cutover and the troubleshooting entry)
+- [ADR 0026: The tracker apps take their workspaces and members from the hub](#adr-0026) (amends decision 4: the session names the hub's workspace, read from the hub at sign-in)
+
+## ADR-0026: The tracker apps take their workspaces and members from the hub, and keep no invites of their own
+{: #adr-0026 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-17 · `personal-hub`, `home-inventory`, `insurance-tracker`, `subscription-tracker`, `vehicle-tracker`, `investment-tracker`, `document-tracker`, `infra-local`, `apps-personal-hub`</span>
+
+#### Context
+
+Each tracker app (home-inventory, insurance-tracker and subscription-tracker live on Cloudflare Pages;
+vehicle-, investment- and document-tracker to come) keeps its own workspaces, members and one-time invite links
+(each app's ADR 0003 decision 4, ADR 0002). The family therefore has one workspace and one invite in the hub
+(flashy's family screen) and another in every app: six apps mean six more invites to send and six member lists that
+drift apart. The hub's export settings of each app (`HUB_WORKSPACE_ID`, `HUB_OWNER_USER_ID`, its ADR 0005) exist only
+to map an app's own ids to the hub's.
+
+Each app's ADR 0003 considered "workspaces from the hub" (option 3) and deferred it until the hub exposes them.
+Since [ADR 0025](#adr-0025) every app signs in on its server: its Pages Functions hold
+the user's access token (audience: the app's own client) server-side. The hub API is reached from Cloudflare only
+through `hub.cloudutsuk.com`, behind an Access application that admits service tokens
+([ADR 0015](#adr-0015)); task 083 already plans the apps' own
+service tokens and forwarders for the document routes. No member has created a workspace in an app yet (checked with
+the owner, 2026-12-17), so the apps' tenancy tables hold nothing to move.
+
+The owner decided on 2026-12-17 that the apps stop keeping their own workspaces and invites.
+
+#### Decision
+
+1. **The hub is the only place workspaces, members, roles and invites are made.** An app never shows "create a
+   workspace" or an invite link; one hub invite (flashy, [ADR 0017](#adr-0017))
+   covers every app.
+2. **The user's own token proves the user.** Each tracker client in the hub realm gets a second audience mapper,
+   `personal-hub-api`, next to its own (infra-local `configure-realm.sh`). The app's server sends the access token
+   it already holds (ADR 0025) to the hub unchanged, as `Authorization: Bearer`. The browser never sees it.
+3. **The hub limits what an app's token may do.** A token whose `azp` is a tracker client (the six built into the
+   hub API, plus `PERSONAL_HUB_API_APP_CLIENTS`) may call only the app routes: today `GET /v1/me/workspaces`, later
+   task 083's document routes. Every other route answers 403 `client_not_allowed` before it runs. So adding the
+   hub's audience to an app's token gives that app the user's memberships and nothing more (no records, no
+   assistant, no reveal, no invites).
+4. **The route:** `GET /v1/me/workspaces` → `{"items": [{"workspace_id", "name", "role"}], "count"}`: the caller's
+   own memberships, read-only, scoped by the token's `sub` and nothing else. No other member is named. The name is
+   in clear (unlike `/v1/me`, where it is masked as `identity`): it is the family's label for its own workspace,
+   which the app shows as the workspace's title. A person the hub has never seen gets an empty list.
+5. **The way in:** `hub.cloudutsuk.com` through the existing tunnel, and an Access application for the app routes
+   (`hub.cloudutsuk.com/v1/me/workspaces`, then task 083's paths) that admits **one service token per app**
+   (`<app>-hub`), each in OpenBao at `kv/host/personal-hub/hub-access/<app>` and copied to the app's Pages
+   production secrets `HUB_ACCESS_CLIENT_ID` and `HUB_ACCESS_CLIENT_SECRET`. The rest of `/v1` still admits only
+   flashy's token. Each app's server also needs `HUB_API_URL` (`https://hub.cloudutsuk.com`). The service token says
+   which app is calling; the user's token says who for; both are needed.
+6. **At sign-in, and every 15 minutes of a session,** the app's server asks the hub and makes its local copy match:
+   - each hub workspace becomes the app's workspace **with the hub's id** (`ws_…`): created when missing, renamed
+     when the name changed. The app's user row stays keyed by `sub`;
+   - the member's role maps as: `owner` → `owner`, `adult` → `adult`, `viewer` → `viewer`, `child` → `viewer`
+     (a child reads the family's records in the apps and changes none in v1);
+   - a membership the hub no longer lists is ended in the app: the person loses access at once; the records they
+     entered stay with the workspace (they are shared within the family, ADR 0020 decision 2) and go only through
+     a forget, as before. A workspace the person was the last member of in the app is left, not deleted;
+   - the session holds the hub's list and the time it was read. With no hub workspace, the app shows "Ask the
+     family's owner for an invite in the hub", with a link to flashy, and nothing else.
+7. **When the hub can't be reached** (a timeout, 5xx, or Access refusing), the app keeps the last membership it read
+   for that person for **24 hours** from that read and serves from it; after that it answers 503 with "The family
+   hub can't be reached" and asks again on the next request. A 401 from the hub ends the app session (sign in
+   again); a 403 is a configuration fault, logged, and treated like an outage. The app never widens access from its
+   copy: an outage can only keep, never add, a membership.
+8. **The apps' tenancy tables change** in one migration per app: `workspaces.id` and `members.workspace_id` hold the
+   hub's id, `members` gains `synced_at`, the `invites` table and the create-workspace and invite routes and screens
+   go. No data moves (there is none); a workspace made by hand before the migration is dropped by it.
+9. **Export settings:** since an app's workspace id *is* the hub's, nothing maps. `HUB_WORKSPACE_ID` goes;
+   `HUB_EXPORT_WORKSPACE_ID` holds the hub's workspace id, and `HUB_OWNER_USER_ID` (the member's `sub`, which the
+   app stores as is) stays as the one member the export token serves (each app's ADR 0005 decision 1: a source is
+   one member's connection to one app). `LINKS_WORKSPACE_ID` (expense-tracker's link calls) is the hub's id too, so
+   ADR 0020 decision 6's mapping across apps is gone for the trackers.
+
+This amends ADR 0020 decisions 2 and 6 (the apps' workspaces and the mapping across apps), ADR 0015 (a second Access
+application on the hub's name admits the apps' tokens for the app routes only), ADR 0025 decision 4 (`/api/auth/session`
+names the hub's workspace), and supersedes decision 4 of each tracker app's ADR 0003 (option 3 is now taken) and the
+mapping part of its ADR 0005 decision 1.
+
+#### Considered options
+
+1. **Add the hub's audience to the apps' tokens and limit them by client** (chosen): no new grant and no new
+   Keycloak feature; the user's token travels from the app's server only; the hub's rule (the identity is the
+   token's) stays whole; the `azp` limit means the extra audience opens one route.
+2. **Keycloak token exchange** (the app's server swaps its token for one with the hub's audience): the cleanest
+   token per hop, but needs the exchange feature and its permissions per client in the realm, one more Keycloak call
+   per check, and gives no more safety than option 1's `azp` limit, since the hub would still have to know which
+   app asked.
+3. **The app's service token plus the user's `sub`**: simplest to call, but then any app (or a leak of its token)
+   can ask for anyone's memberships by naming a `sub`; the hub would trust a user id from a header, which its first
+   rule forbids.
+4. **Workspaces as a claim in the token** (a Keycloak mapper reading the hub's membership): Keycloak does not hold
+   the hub's members, and a stale token would carry a removed member until it expires.
+
+#### Consequences
+
+- Good: one invite for the family in one place; a removal or a role change in the hub reaches every app within 15
+  minutes, or at the next sign-in.
+- Good: the apps' and the hub's workspace ids are the same, so exports, cross-app links and the assistant join by the
+  same key, and three export settings per member become two.
+- Good: an app's token gets only the membership route; the route names only the caller.
+- Bad: sign-in now depends on the hub (on the homelab) as well as Keycloak: covered for 24 hours by the last read,
+  not beyond it. A new member can't use an app while the hub is down.
+- Bad: one more service token per app to create, store, copy and rotate every year (runbook), and a second audience
+  mapper per tracker client.
+- Bad: a child is read-only in every app in v1; giving a child their own records there is a later decision.
+- Open: expense-tracker (the older sibling) keeps its own workspaces for now (its task 048); it can move the same way
+  later with its own client in this list.
+
+#### Related
+
+- Task 123: the hub's workspaces for the tracker apps
+- [ADR 0025: the tracker apps sign in on their server](#adr-0025)
+- [ADR 0020: warranty and insurance are two apps shaped like expense-tracker](#adr-0020) (decisions 2 and 6 amended)
+- [ADR 0015: the hub API is public only to flashy's service token](#adr-0015) (amended)
+- [ADR 0006: each source app becomes multi-tenant](#adr-0006)
+- [ADR 0023: the warranty tracker becomes a home inventory](#adr-0023)
+- The hub API: `GET /v1/me/workspaces`
+- Runbook: the tracker apps, section *Workspaces from the hub*
 
 ## ADR-0027: Document intake: one reader routes an uploaded document to its tracker, matches it to existing entries and links it across the apps
 {: #adr-0027 }
