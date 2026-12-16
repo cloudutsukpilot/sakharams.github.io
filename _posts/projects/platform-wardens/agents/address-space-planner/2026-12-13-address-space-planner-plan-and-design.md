@@ -61,6 +61,8 @@ The design below is built and passes its evals on recorded answers; it hasn't ru
 
 0.2.0, built on 2026-12-13 on recorded MCP answers, with 15 eval cases (including a prompt injection in a VNet tag). Its registry entry is approved. It is at the `build` stage.
 
+Since 2026-12-17 it runs in shadow (0.3.1): deployed in the wardens cluster with its MCP grants and its weekly schedule. People check every run before it's promoted.
+
 Roadmap: [Phase 4, step 5e](/posts/projects/platform-wardens/03-product-planning/#phase-4-steps).
 
 ## What has to happen before it's built
