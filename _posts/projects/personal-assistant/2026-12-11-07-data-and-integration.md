@@ -79,8 +79,12 @@ domain give typed columns: a value of the wrong type reads as `NULL` rather than
 {: #data-validation-and-quality }
 
 The contract is the quality gate. JSON Schemas (draft 2020-12) for each entity with a `data` schema (`job`,
-`job_application`, `task`, `meeting`, `calendar_event`, `transaction`, and since 2026-12-10 `note`, `contact` and
-`lesson`), with examples that must pass. An entity without a schema passes with a warning
+`job_application`, `task`, `meeting`, `calendar_event`, `transaction`, since 2026-12-10 `note`, `contact` and
+`lesson`, and since 2026-12-16 the warranty and insurance trackers' `product`, `warranty`, `insurance_policy`,
+`premium`, `claim` and `document`), with examples that must pass. A ref of kind `record` points at another app's
+record by its exact key (source, entity, id), which is how a warranty names its purchase in expense-tracker, and
+sensitive ids such as policy numbers, nominees and vehicle registrations must be classed `identity` or the record
+fails. An entity without a schema passes with a warning
 ([lesson L003](/posts/projects/personal-assistant/lessons-learned/#lesson-l003) is about what that did to the tests).
 
 Each app's export ships **recorded pages** in its own tests, and the hub syncs those same pages through the collector
