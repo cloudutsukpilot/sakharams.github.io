@@ -44,7 +44,7 @@ in the project's repo. Status is the plan's own on 2026-12-12.
 | 80 | Insights | Not started |
 | 85 | Knowledge graph from text | Done |
 | 90 | Health and planning trackers | Not started |
-| 91 | Warranty and insurance trackers | Not started (planned 2026-12-16) |
+| 91 | Home inventory, insurance, subscription, vehicle, investment and document trackers | Not started (planned 2026-12-16) |
 | 93 | Systems graph and the bridge | Not started |
 | 95 | Knowledge for the wardens agents | Not started (its one task moved to the RAG Platform plan) |
 | 98 | Cloud-ready and capacity | Not started |
@@ -245,16 +245,23 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 91 steps
 {: #phase-91-steps }
 
-*Warranty and insurance trackers* · Not started. Two new apps the family uses directly, which are also sources of
-the hub. Both are shaped like the expense tracker (Cloudflare Pages and D1, signed in with the hub's Keycloak, shared
-within the family workspace), and their bills, warranty cards and policy papers are stored on the homelab only,
-behind the hub. Shared steps (089 to 093) read bills and policies with a local model for the user to review,
-suggest entries from mail and put warranty endings and renewals in the hub's briefing.
+*Home inventory, insurance, subscription, vehicle, investment and document trackers* · Not started. Six new apps the family uses
+directly, which are also sources of the hub. All are shaped like the expense tracker (Cloudflare Pages and D1, signed
+in with the hub's Keycloak, shared within the family workspace) and link to its transactions both ways by exact ids,
+suggested and confirmed. Bills, warranty cards, policy papers, statements, vehicle papers and document scans are stored on the homelab only, behind
+the hub, and sensitive numbers are masked until revealed. Shared steps (089 to 093) read bills and policies with a
+local model for the user to review, suggest entries from mail and put warranty endings and renewals in the hub's
+briefing. Order: the home inventory first, then insurance, subscriptions, vehicles, investments and, last, personal
+documents, the most sensitive.
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 076 to 084 | Warranty tracker: products, warranties, customer support details, a service log and documents, linked both ways to the purchase in expense-tracker | personal-hub, expense-tracker, warranty-tracker | A product and its purchase open each other, and the assistant answers what it cost and whether it is still under warranty (+ more) | Not started |
+| 076 to 084 | Home inventory: every device and household product with its room, who uses it, its state (in use, spare, lent, sold or recycled, with a wipe checklist), accessories and update links; its warranties, customer support details, service log and documents, linked both ways to the purchase in expense-tracker | personal-hub, expense-tracker, home-inventory | A device and its purchase open each other, and the assistant answers what it cost and whether it is still under warranty (+ more) | Not started |
 | 085 to 088 | Insurance tracker: health, life and term, motor and other policies with members, nominees, premiums and claims; premiums linked to their payments | personal-hub, expense-tracker, insurance-tracker | A premium paid in expense-tracker shows on its policy's year (+ more) | Not started |
+| 094 to 100 | Subscription tracker: streaming, internet, mobile, domains, cloud and software plans with price history, renewal and cancel-by dates; payments suggested from recurring transactions; reminders in the briefing | personal-hub, expense-tracker, subscription-tracker, flashy | The assistant answers "what do I pay for streaming each month?" (+ more) | Not started |
+| 101 to 108 | Investment tracker: bank accounts, deposits, provident and pension funds, mutual funds, stocks and gold with values over time, maturities and nominees; contributions and redemptions linked to their transactions and kept out of spending in expense-tracker; maturity reminders | personal-hub, expense-tracker, investment-tracker, flashy | The assistant answers "who is the nominee on everything?" across investments and policies (+ more) | Not started |
+| 109 to 115 | Vehicle tracker: each vehicle's services, odometer and fuel logs, tyres and battery, pollution and fitness dates and papers; payments and the motor policy linked; service and renewal reminders | personal-hub, expense-tracker, insurance-tracker, vehicle-tracker, flashy | The assistant answers when the car was last serviced and what was done (+ more) | Not started |
+| 116 to 121 | Document tracker: each family member's passports, licences, certificates and property papers with numbers masked, dates, where the original is kept and a scan on the homelab; renewal reminders | personal-hub, document-tracker, flashy | The assistant answers "when does my passport expire and where is it?" (+ more) | Not started |
 
 ### Phase 93 steps
 {: #phase-93-steps }
