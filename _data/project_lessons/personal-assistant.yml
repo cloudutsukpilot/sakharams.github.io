@@ -350,3 +350,14 @@ lessons:
     fix: "The key's id and secret are generated once and never changed in place. The setup job imports the key only when Garage doesn't have it, and a key Garage holds with a different secret is an error, never overwritten."
     lesson: "Read how a store treats a deleted key before designing its rotation. When ids can't be reused, rotation means a new id, and the setup should stop on a mismatch rather than try to repair it."
     adrs: ["0022"]
+
+  - id: L035
+    date: 2026-12-16
+    step: "Phase 91, step 122: the tracker apps sign in on their server"
+    title: "Chrome's Local Network Access blocks a browser's token call when the issuer resolves to a private address"
+    tags: [oidc, keycloak, browser, tailscale, security]
+    symptom: "Sign-in to the home inventory app worked on a laptop but did nothing on a phone with Tailscale on. The browser console said the request was blocked by CORS policy because permission was denied to access the local address space, and Keycloak logged nothing at all. Another app behind the same Keycloak signed in fine on the same phone."
+    cause: "The tracker apps were public OIDC clients doing PKCE in the browser, so the page fetched the issuer's discovery document and token endpoint itself. On the tailnet the issuer's name resolves to a private address, and Chrome's Local Network Access rule stops a page served from a public address from fetching a private one. The request never left the browser. The app that worked does the code exchange on its server, and a top-level navigation to the login page is not blocked."
+    fix: "The apps move to a backend for frontend: their Pages Functions run the authorization code flow with PKCE, state and nonce as a confidential client, keep the tokens server side, and give the browser only an HttpOnly, Secure, SameSite=Lax session cookie. The browser only navigates. Fixing DNS per device and proxying just the token call were considered and dropped: the first is fragile across a family's devices, the second still leaves tokens in the browser."
+    lesson: "If a browser app's identity provider can resolve to a private address for some users (a VPN, split DNS, the home network), any fetch from the page to the provider can be blocked by the browser itself. Reproduce it with the private address before blaming CORS settings, and prefer a server-side code exchange: navigation keeps working and no token reaches the browser."
+    adrs: ["0025"]
