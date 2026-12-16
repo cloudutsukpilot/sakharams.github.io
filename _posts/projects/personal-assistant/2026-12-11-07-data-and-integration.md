@@ -42,7 +42,8 @@ workspace's adults whatever their visibility says.
 A class on a field covers its nested fields; a longer path overrides it. A computed value takes the strictest class
 of its inputs. The validator warns on an unclassified field and fails on it with `--strict`, which is how CI runs it.
 
-**Documents** (bills, warranty cards, manuals, policy papers, claim papers) are the one kind of data the hub keeps
+**Documents** (bills, warranty cards, manuals, policy papers, claim papers, statements, vehicle papers, scans of
+identity documents) are the one kind of data the hub keeps
 as files, and they are split in two (ADRs 0021 and 0022):
 
 | Part | Lives in | Guarded by |
@@ -97,10 +98,16 @@ domain give typed columns: a value of the wrong type reads as `NULL` rather than
 The contract is the quality gate. JSON Schemas (draft 2020-12) for each entity with a `data` schema (`job`,
 `job_application`, `task`, `meeting`, `calendar_event`, `transaction`, since 2026-12-10 `note`, `contact` and
 `lesson`, and since 2026-12-16 the warranty and insurance trackers' `product`, `warranty`, `insurance_policy`,
-`premium`, `claim` and `document`), with examples that must pass. A ref of kind `record` points at another app's
-record by its exact key (source, entity, id), which is how a warranty names its purchase in expense-tracker, and
-sensitive ids such as policy numbers, nominees and vehicle registrations must be classed `identity` or the record
-fails. An entity without a schema passes with a warning
+`premium`, `claim` and `document`, then the other trackers' `subscription`, `subscription_price`,
+`subscription_payment`, `investment_account`, `holding`, `valuation`, `investment_movement`, `vehicle`,
+`vehicle_service`, `vehicle_log` and `personal_document`), with examples that must pass. A device in the home
+inventory is a `product` with more fields (IMEI and MAC addresses, room, who uses it, its state and wipe checklist),
+not an entity of its own. A ref of kind `record` points at another app's record by its exact key (source, entity,
+id), which is how a warranty names its purchase in expense-tracker, a subscription payment or a fill-up its
+transaction, and a vehicle its motor policy. Sensitive ids such as policy, account, folio, registration and document
+numbers, serial numbers, IMEI and MAC addresses, and holder and nominee names must be classed `identity` or the
+record fails. An identity document's full number is optional, so it can stay on the homelab with only its last four
+characters in the app. An entity without a schema passes with a warning
 ([lesson L003](/posts/projects/personal-assistant/lessons-learned/#lesson-l003) is about what that did to the tests).
 
 Each app's export ships **recorded pages** in its own tests, and the hub syncs those same pages through the collector
