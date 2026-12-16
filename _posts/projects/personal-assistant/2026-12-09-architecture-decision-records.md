@@ -1174,71 +1174,112 @@ application admits flashy's service token and nothing else
 - [ADR 0008: Personal data backups stay on the homelab](#adr-0008)
 - Amends [ADR 0015](#adr-0015) for `/v1/documents` and `/v1/suggestions`
 
-## ADR-0022: Documents are kept as rows in personal-db under row-level security
+## ADR-0022: Documents are kept in a Garage bucket in the ai cluster, reached only by the hub API
 {: #adr-0022 }
 
-<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-16 · `personal-hub`, `apps-personal-hub`</span>
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-16 · `personal-hub`, `apps-personal-hub`, `infra-local`</span>
 
 #### Context
 
-[ADR 0021](#adr-0021) keeps the trackers' documents on the homelab behind the hub API.
-It leaves open where the bytes live. The owner asked for the options with their trade-offs and a recommendation,
-marked proposed while it needs his word.
+[ADR 0021](#adr-0021) keeps the trackers' documents (bills, warranty cards, manuals,
+policy schedules, claim papers) on the homelab behind the hub API, and the apps keep only a document id. It left
+open where the bytes live. The first version of this ADR proposed `bytea` rows in personal-db, with a Garage bucket
+in the `ai` cluster as the next step; on 2026-12-16 the owner chose the Garage bucket from the start.
 
-The volumes are small: a family keeps a few hundred bills, warranty cards and manuals and a few dozen policies, most
-under 2 MiB after an image is downscaled, so a few GiB at most for years. What matters more than scale:
+The volumes are small: a family keeps a few hundred bills, cards and manuals and a few dozen policies, most under
+2 MiB after an image is downscaled, so a few GiB at most for years. What matters:
 
-- **One rule for who reads what.** Records are read under Postgres row-level security in personal-db
-  ([ADR 0011](#adr-0011), architecture section 9); a document has to follow
-  the same rule as its record.
-- **Forget in one transaction** (architecture section 14): rows, outbox, the mark and the audit event together.
-- **Backups**: personal-db's nightly dumps go to the DGX Spark (ADR 0008, task 058).
-- **Isolation**: nothing personal in a store the platform uses.
+- **Who reads what.** Records are read under Postgres row-level security in personal-db
+  ([ADR 0011](#adr-0011), architecture section 9); a document must be
+  readable by exactly who can read its record.
+- **Forget** (architecture section 14): a forget, a tombstone, a member's removal or retention removes the record's
+  documents too.
+- **Backups**: personal data stays on the homelab ([ADR 0008](#adr-0008));
+  personal-db's own backup (task 058) is not built yet.
+- **Isolation**: nothing personal in a store, a key or a network path the platform shares (ADR 0011).
 
 #### Decision
 
-Proposed: **documents are rows in personal-db.** A table `hub.documents` holds the metadata (workspace, owner,
-visibility, source, the record key, kind, label, content type, size, SHA-256, created) and `hub.document_parts` the
-bytes as `bytea` in parts of at most 1 MiB, both under the same row-level security policies as `hub.records` and
-deleted by the same forget functions. The hub API reads and writes them through a small `DocumentStore` interface
-(`put`, `get`, `delete`, `usage`), so the store can change later without a change to the routes or the apps.
+**The documents' bytes are objects in a Garage (S3-compatible) bucket in the `ai` cluster; their metadata are rows
+in personal-db.**
 
-Limits: 15 MiB a file, 2 GiB a workspace to start (a setting), with the usage on the hub's dashboard. If the
-documents outgrow that, or a file type needs more, the next step is a Garage bucket in the `ai` cluster next to
-personal-db (option 3) behind the same interface, decided in a new ADR.
+1. **Its own Garage.** A single-node Garage (replication 1) in the `ai` cluster, namespace `personal-hub`, deployed
+   from apps-personal-hub as its own app (`personal-documents`) beside personal-db and the personal Qdrant. Not the
+   Garage on the DGX Spark that holds Velero's backups (mixing personal files with the platform's backups and keys
+   is against ADR 0011), and nothing else on the platform uses this one: the hub is its only client.
+2. **One bucket, one key.** The bucket `hub-documents`. The hub API holds the only access key that can use it,
+   with read and write on that bucket and nothing more (not owner, no bucket creation). Objects are keyed
+   `<workspace id>/<document id>`, the hub's own opaque ids, never a file name or a label. Each object carries its
+   SHA-256, checked on every read.
+3. **The hub API is the guard.** Row-level security can't reach into Garage, so the rule is held in two places
+   that must agree: the document's metadata row in personal-db (workspace, owner, visibility, source, the record
+   key, kind, label, content type, size, SHA-256) is read under the records' row-level security policies, and the
+   API fetches an object only after that row was readable for the caller. No other process, user or app gets a
+   key, and the network policy admits only hub-api to the S3 port.
+4. **Keys in OpenBao.** Garage's RPC secret and admin token in `kv/ai/personal-hub/garage`; the hub's access key in
+   `kv/ai/personal-hub/documents`, both generated by infra-local `host/personal-hub/configure-secrets.sh` (never
+   printed) and read through ExternalSecrets. Garage's admin API is used only by a setup job of the hub's image
+   (the layout, the bucket, importing the hub's key, its permissions; it changes only what is missing), so nobody
+   runs commands inside the Garage pod.
+5. **Forget spans two stores.** The metadata rows go in the same transaction as the record's rows; the object's
+   delete goes through the outbox as a delete sink (like the embedding sink), so a forget that fails half-way is
+   retried until the object is gone (task 083).
+6. **Data on the homelab PC.** Garage's data and metadata belong in a host folder mounted into the `ai` node, as
+   personal-db's are, so they outlive a recreation of the cluster. Adding a mount recreates `ai` (runbook,
+   decision D2), so the folder waits for a planned recreation; until then Garage runs on a `local-path` volume
+   inside the node, which a recreation empties. No document is uploaded before the move: the upload routes
+   (task 083) open to the apps only once the data is on the host folder.
+7. **Uploads start before backups (owner, 2026-12-16).** Documents are not backed up until personal-data backups
+   (task 058) exist; uploads don't wait for them. Until then every app shows "Documents are not backed up yet" on
+   its upload screen. Task 058 covers the bucket as well as personal-db: a copy to the same homelab disk, with a
+   read-only key of its own. Garage is not in Velero's backups (no volume annotation): those go to the platform's
+   store on the Spark, with the platform's keys (ADR 0011).
+8. **One interface.** The hub reads and writes through `DocumentStore` (`put`, `get`, `delete`, `usage`, `check`;
+   `personal_hub.documents`), with the Garage implementation and an in-memory one for tests, so the store can change
+   without a change to the routes or the apps.
+
+Limits: 15 MiB a file (ADR 0021), 2 GiB a workspace to start (a setting), counted from the metadata rows and
+checkable against the bucket (`usage`).
 
 #### Considered options
 
-1. **`bytea` rows in personal-db** (recommended): no new service; row-level security, forget and backups apply as
-   they are; one transaction covers a document and its record. Bad: the database and its dumps grow with the files;
-   reading a file holds a connection while it streams; not for large media.
-2. **Postgres large objects** in personal-db: streaming reads, but `pg_largeobject` has no row-level security (only
-   per-object ownership and grants), so the hub's rule would not apply below the API. Rejected.
-3. **A Garage (S3) instance in the `ai` cluster**, data in a host folder next to personal-db's: made for files,
-   streams, scales to anything a family keeps. Bad: a new service with its own keys, network policy, metrics and
-   backup; the hub API becomes the only guard (no row-level security under it); forget spans two stores and needs
-   a delete sink in the outbox. The right next step if option 1 outgrows its limits.
-4. **A volume on the hub API's pod**: plain files, but the API becomes stateful (one replica), with forget, backup
-   and access rules all by hand.
-5. **The Garage on the DGX Spark that holds Velero's backups**: already running, but it mixes personal files with
-   the platform's backups and keys, against ADR 0011. Rejected.
-6. **Cloudflare R2**: ruled out by the owner (ADR 0021).
+1. **A Garage bucket in `ai`** (chosen by the owner): made for files, streams, keeps personal-db and its dumps to
+   records only, scales to anything a family keeps. Bad: a new service with its own keys, network policy, metrics
+   and backup; the hub API is the only guard under the metadata; forget spans two stores.
+2. **`bytea` rows in personal-db** (this ADR's first proposal): no new service, row-level security, forget and
+   backups as they are. Bad: the database and its nightly dumps grow with the files; a download holds a database
+   connection while it streams; not for large media.
+3. **Postgres large objects** in personal-db: streaming reads, but `pg_largeobject` has no row-level security.
+   Rejected.
+4. **Garage's data inside personal-db's host folder** (a sibling of `pgdata`): no new mount, so no recreation of
+   `ai`. Rejected: Postgres's pod mounts that folder, so each could rename the other's files, and a backup or a
+   restore of one sweeps the other.
+5. **A volume on the hub API's pod**: plain files, but a stateful API (one replica) with forget, backup and access
+   rules by hand.
+6. **The Garage on the DGX Spark that holds Velero's backups**: already running, but against ADR 0011. Rejected.
+7. **Cloudflare R2**: ruled out by the owner (ADR 0021).
 
 #### Consequences
 
-- Good: a document can't be read by anyone who can't read its record, by construction, and the leak and inference
-  tests cover it with the records.
-- Good: the first slice needs no new deployment, only a migration.
-- Bad: personal-db grows by the documents' size and its nightly dump with it; task 058's disk on the Spark is sized
-  for it.
-- Bad: until personal-db's host folder is mounted and task 058 is built, documents have no backup.
-- To decide with the owner: this option, or the Garage bucket in `ai` from the start (task 082 waits on it).
+- Good: personal-db and its dumps stay small; documents stream from a store made for them; the hub API's code
+  sees only `DocumentStore`.
+- Good: a recreated or emptied Garage is set up again by the setup job with the same bucket and key; only the
+  objects themselves are data.
+- Bad: the read rule lives in the API, not in the database: the leak and inference tests must cover the document
+  routes (task 083), and a bug there is not caught by row-level security.
+- Bad: one more service in `ai` to run, watch (its metrics go to the monitoring pack) and upgrade.
+- Bad: until task 058 the documents have no backup, and the apps say so; until the host folder is mounted, the
+  documents would not survive a recreation of `ai`, so uploads wait for it.
+- Bad: forget is two steps (rows now, the object through the outbox), so for a short time an object can outlive
+  its row; nothing can read it then, since every read starts from the row.
 
 #### Related
 
-- Warranty and insurance trackers, task 082
+- Warranty and insurance trackers, tasks 082, 083, 058
 - [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
 - [ADR 0011: Personal data is isolated from the platform](#adr-0011)
+- [ADR 0014: The personal Qdrant keeps its index inside the node](#adr-0014)
+- Runbook first-deploy.md, "The document store"
 
 {% endraw %}
 <!-- adr:end -->
