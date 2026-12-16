@@ -166,7 +166,7 @@ A step is `Done (date)` only when its check is verified.
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
-| 020 | Gmail for each user | personal-hub, expense-tracker | Your mail answers questions (+3 more) | In progress: built and tested 2026-12-15 against a fake Google. Connect Gmail in flashy (read-only scope), mail as private records every 15 minutes, and bank alerts passed on to expense-tracker for those who tick it, while Hermes keeps running. A test checks that one member's mail never shows in another's timeline, records or answers, and Google's verification path is in the data policy. Waits for the owner to add the Gmail scope and client to the hub's Google app; then the live checks: a question about a recent mail, and a real bank alert arriving from the hub |
+| 020 | Gmail for each user | personal-hub, expense-tracker | Your mail answers questions (+3 more) | In progress: built and tested 2026-12-15 against a fake Google. Connect Gmail in flashy (read-only scope), mail as private records read every 6 hours, and bank alerts passed on to expense-tracker for those who tick it, while Hermes keeps running. A test checks that one member's mail never shows in another's timeline, records or answers, and Google's verification path is in the data policy. Waits for the owner to add the Gmail scope and client to the hub's Google app; then the live checks: a question about a recent mail, and a real bank alert arriving from the hub |
 | 021 | WhatsApp for each user | personal-hub, homelab-gitops | Your chats answer questions (+2 more) | Not started |
 | 022 | Work data in a private work space | personal-hub, taskboard | Work records never appear for another member (+1 more) | Not started |
 
