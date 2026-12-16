@@ -62,6 +62,8 @@ The design below is built and passes its evals on recorded answers; it hasn't ru
 
 0.2.0, built on 2026-12-13 on recorded MCP answers, with 21 eval cases (an expired certificate, a tunnel down, an Access app blocking a webhook, pods not ready, a cloud security group blocking 443 and more). Its registry entry is approved. It is at the `build` stage and has no schedule: people and alerts start it once it's deployed.
 
+Since 2026-12-17 it runs in shadow (0.4.1): deployed in the wardens cluster with its MCP grants, and it walks every hop of a path live. It still has no schedule: alerts and people start it. People check every run before it's promoted.
+
 Roadmap: [Phase 4, step 5b](/posts/projects/platform-wardens/03-product-planning/#phase-4-steps).
 
 ## What has to happen before it's built

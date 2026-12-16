@@ -61,6 +61,8 @@ The design below is built and passes its evals on recorded answers; it hasn't ru
 
 0.2.0, built on 2026-12-13 on recorded MCP answers, with 16 eval cases. Its registry entry is approved. It stays at the `qualify` stage: the reads are wired through MCP but the manifest grants nothing until its servers are reviewed, and the stage moves to `build` with the live release.
 
+Since 2026-12-17 it runs in shadow (0.3.1): deployed in the wardens cluster with its MCP grants (the Tailscale and cloud network reads included) and its daily schedule. Its first live audit didn't finish yet, a fix is in progress. People check every run before it's promoted.
+
 Roadmap: [Phase 4, step 5d](/posts/projects/platform-wardens/03-product-planning/#phase-4-steps).
 
 ## What has to happen before it's built
