@@ -2184,7 +2184,7 @@ to My Hub, and flashy shows "Manage in My Hub →" in their place. Members are i
 ## ADR-0030: Document fields are read from the document's text (its text layer, or local OCR) by the local chat model
 {: #adr-0030 }
 
-<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-17 · `personal-hub`, `homelab-gitops`, `apps-personal-hub`</span>
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-17 · `personal-hub`, `homelab-gitops`, `apps-personal-hub`</span>
 
 #### Context
 
@@ -2209,7 +2209,7 @@ the rest are scans and phone photos.
    to about 300 dpi. The text goes to a **local chat model through the gateway**, which classifies the document and
    reads its kind's fields as JSON; the worker checks and types every value and grounds it in the text for its
    confidence and page (docs/intake.md, "Read a document").
-2. **`qwen3.6-35b-a3b` is the model** for classification and extraction (proposed, pending the owner): on the golden
+2. **`qwen3.6-35b-a3b` is the model** for classification and extraction (accepted by the owner on 2026-12-17): on the golden
    set it read **96.2 % of the held-out fields** (177 of 184) and 95.3 % of the tuning fields, routed every readable
    document right, and marked the password-protected PDF unreadable (the run of 2026-12-17, recorded in
    `tests/golden/intake/runs/`).
@@ -2217,7 +2217,8 @@ the rest are scans and phone photos.
    an answer (most likely the model arbiter not loading it next to the chat model: homelab-gitops ADR 0150's cap of
    two loaded models and its memory floor; not checked further, no access to the gpu cluster from this work), so the comparison between the two local text models is left for a quieter hour
    (`python -m personal_hub.intake run --model gemma-4-26b-a4b`, then score). The chat model wins by default as
-   the one that is loaded for the assistant anyway.
+   the one that is loaded for the assistant anyway. The gemma run may happen later at a quiet hour; the model
+   switches only if gemma does better on the same golden set, and the held-out set is never tuned on.
 
    Field accuracy per kind, `qwen3.6-35b-a3b`:
 
@@ -2263,7 +2264,8 @@ the rest are scans and phone photos.
   doesn't hold them, and the user corrects them in the suggestion.
 - Bad: the worker image needs ONNX Runtime, OpenCV and the OCR models (about 100 MiB), which go through the image
   security gate when the worker is built; the API image stays without them.
-- Open: the owner accepts or changes the model choice; a vision model is measured if real photos read poorly.
+- Accepted by the owner on 2026-12-17. Still open: the gemma comparison at a quiet hour (a switch only on a better
+  score on the same golden set), and a vision model measured if real photos read poorly.
 
 #### Related
 
