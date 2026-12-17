@@ -304,6 +304,7 @@ with a service token held by flashy's Pages Functions, so only flashy can reach 
 #### Related
 
 - Flashy as the hub
+- [ADR 0028: Flashy signs in once, on its server](#adr-0028) (amends this ADR: the Keycloak check is a server-side session of the hub realm, checked by flashy's Functions on every `/api` route but ingest, instead of a token the browser sends)
 
 ## ADR-0008: Personal data backups stay on the homelab
 {: #adr-0008 }
@@ -712,7 +713,7 @@ taken under that standing go-ahead.
 ## ADR-0016: The owner's own flashy routes keep Cloudflare Access
 {: #adr-0016 }
 
-<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-14 · `personal-hub`, `flashy`, `infra-local`</span>
+<span class="adr-status adr-status-superseded">Superseded by <a href="#adr-0028">ADR-0028</a></span> <span class="adr-meta text-muted">2026-12-14 · `personal-hub`, `flashy`, `infra-local`</span>
 
 #### Context
 
@@ -766,6 +767,7 @@ flashy's `tests/api-gate.test.ts` lists every `/api` Function with its gate and 
 - [ADR 0015: The hub API's public name admits only flashy's service token](#adr-0015)
 - Flashy as the hub; steps, checks and rollback in
   first-deploy.md, "Access off flashy's site"
+- [ADR 0028: Flashy signs in once, on its server, kept for 7 days, and Cloudflare Access leaves its site](#adr-0028) (supersedes this ADR: the owner's routes check flashy's own session and an owner role, and Access leaves the site)
 
 ## ADR-0017: An invite with an email creates the invited person's realm user, and the hub keeps no address
 {: #adr-0017 }
@@ -1563,6 +1565,7 @@ not as public clients in the browser.
 - Runbook: the tracker apps (the cutover and the troubleshooting entry)
 - [ADR 0026: The tracker apps take their workspaces and members from the hub](#adr-0026) (amends decision 4: the session names the hub's workspace, read from the hub at sign-in)
 - [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
+- [ADR 0028: Flashy signs in once, on its server](#adr-0028) (answers the *Open* item: flashy moves to this pattern)
 
 ## ADR-0026: The tracker apps take their workspaces and members from the hub, and keep no invites of their own
 {: #adr-0026 }
@@ -1894,6 +1897,114 @@ its own ADR.
 - [ADR 0024: Identity document numbers are stored masked](#adr-0024)
 - [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (decision 7 amended)
 - [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
+
+## ADR-0028: Flashy signs in once, on its server, kept for 7 days, and Cloudflare Access leaves its site
+{: #adr-0028 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-17 · `personal-hub`, `flashy`, `infra-local`</span>
+
+#### Context
+
+Flashy has two sign-ins today:
+
+1. **Cloudflare Access** (identity provider: the homelab realm's Keycloak) in front of flashy's own `/api` routes:
+   briefs, to-dos, goals, events, notifications and push ([ADR 0016](#adr-0016),
+   the path rules in infra-local `host/cloudflare/access.yaml`). The Functions check only that Access's header is
+   present, so Access is their only gate.
+2. **A hub-realm sign-in in the page** for Ask and the account screens: the browser runs the code flow with PKCE as
+   the public client `flashy`, keeps the tokens in memory only, and sends the access token to the site's `/api/hub`
+   forwarder ([ADR 0007](#adr-0007), [ADR 0015](#adr-0015)).
+
+The owner is asked to sign in again on every app open, and for Ask separately (2026-12-17). The in-memory tokens go
+when the installed app closes; Access's own session is a separate one. The browser's `fetch` to the issuer is also the
+call Chrome's Local Network Access blocks when `auth.cloudutsuk.com` resolves to a private address (Tailscale), which
+is why the tracker apps moved to a server-side sign-in ([ADR 0025](#adr-0025)); ADR
+0025 left flashy open.
+
+#### Decision
+
+1. **One sign-in, on flashy's server.** Flashy's Pages Functions sign in like the tracker apps (ADR 0025), with a
+   copy of home-inventory's `server/auth-bff/`: the authorization code flow with PKCE (S256), `state` and `nonce` as
+   a **confidential** client, routes `/api/auth/login`, `/api/auth/callback`, `/api/auth/session` and
+   `/api/auth/logout`. Every server-side fetch to Keycloak uses `redirect: "manual"` (Cloudflare's runtime refuses
+   `"error"`). The browser only navigates; no token is ever in the page.
+2. **The client.** The hub realm's client `flashy` becomes confidential: client secret, standard flow only, PKCE S256
+   still required, redirect URI exactly `https://flashy.cloudutsuk.com/api/auth/callback` (the old `/` and the
+   localhost redirects go), post-logout redirect `https://flashy.cloudutsuk.com/`, no web origin. Its access tokens
+   keep the hub API's audience `personal-hub-api` and last 5 minutes. The secret is generated once into OpenBao
+   `kv/host/personal-hub/oidc/flashy` (`client_id`, `client_secret`) by infra-local
+   `host/personal-hub/configure-realm.sh` and copied to the Pages project `flashy-cards` as `OIDC_CLIENT_SECRET` by
+   `host/personal-hub/set-app-oidc-secret.sh flashy`.
+3. **The session.** Tables `auth_attempts` and `auth_sessions` in flashy's existing D1; the tokens are encrypted with
+   a key derived from the session id and stored under its hash; the browser holds only `__Host-session` (`HttpOnly`,
+   `Secure`, `SameSite=Lax`, `Path=/`). Refresh happens on the server. A flashy session lasts at most **7 days**.
+4. **Kept for 7 days in Keycloak too.** The hub realm's SSO Session Idle becomes 7 days (it was 12 hours) and its SSO
+   Session Max stays 7 days; Remember Me is on, with its idle and max also 7 days. The hub's browser flow sends a
+   person straight to Google (identity-provider redirector), so Keycloak's remember-me box never shows; the plain idle
+   and max carry the 7 days, and the remember-me values are set equal so they never shorten it. Flashy and the
+   tracker apps then open without Google for 7 days after a sign-in.
+5. **The gates, per route**, all in flashy's Functions:
+   - `/api/hub/*`: any signed-in hub-realm session. The forwarder sends the session's access token, not a token from
+     the browser, and adds the hub's Access service token as before; the hub decides workspace roles.
+   - The owner's routes (briefs, to-dos, goals, events, notifications, push): a session whose ID token carries the
+     client role **`owner` of client `flashy`** (`resource_access.flashy.roles`, from a client-role mapper on the
+     client). No session is 401, a session without the role 403. The owner gets the role with
+     `configure-realm.sh --flashy-owner <email>`; a role change takes effect at the next refresh (5 minutes at most).
+   - `/api/ingest/*`: unchanged, Access service tokens and `INGEST_TOKEN`.
+   - `/api/signin` (kept for old installed apps) sends the browser to `/api/auth/login`.
+   - flashy's `tests/api-gate.test.ts` lists every `/api` Function with its gate and fails for a new one without one.
+6. **CSRF.** A write (anything but GET, HEAD and OPTIONS) to `/api` needs the site's own `Origin`, except
+   `/api/ingest/*`, which is called server to server. The service worker leaves `/api/*` (so `/api/auth/*`) to the
+   network.
+7. **In the app.** One sign-in screen for every tab: **Sign in** navigates to `/api/auth/login?return=…`. The reveal's
+   step-up goes through the same route with `acr=2` and `max_age=300`.
+8. **Access leaves flashy's site.** The Access apps "Flashy owner API" and "Flashy hub forwarder" go; "Flashy site"
+   (bypass) covers `flashy.cloudutsuk.com`, and "Flashy ingest" keeps `/api/ingest` for the service tokens. The
+   `pages.dev` names (`flashy-cards.pages.dev` and its previews) stay admins only: nobody uses them (page loads
+   redirect to the custom name), a preview build runs unreviewed branch code with the D1 binding, and sign-in cannot
+   work there anyway (the cookie is host-only and the client has one redirect).
+
+This **supersedes ADR 0016** and **amends ADR 0007**: "every `/api` call needs a valid Keycloak token" now means a
+valid server-side session of the hub realm, checked by flashy's Functions on every route but ingest, instead of a
+token the browser sends (and, for the owner's routes, Access).
+
+#### Considered options
+
+1. **Keep Access and lengthen both sessions** (Access 7 days, keep the hub token in memory): no code change, but still
+   two sign-ins, the hub token still lost on every app open, and the in-page `fetch` to the issuer still blocked on
+   a phone that resolves it privately.
+2. **Keep the browser flow, with the tokens in IndexedDB**: one fewer sign-in per open, but a refresh token in
+   browser storage, readable by any injected script, and still the blocked `fetch`.
+3. **Access for everything** (the hub realm as Access's identity provider for the whole site): one lock, but every
+   invited family member takes a Zero Trust seat (50 free), and the hub API still needs a hub-realm token that Access
+   does not give the app. Refused for the same reason as in ADR 0007.
+4. **Server-side sign-in, the tracker apps' pattern** (chosen): one session for every tab, kept 7 days, no token in
+   the browser, no Local Network Access block, and the same code and tests as the tracker apps.
+
+#### Consequences
+
+- Good: one sign-in on the phone, kept between visits for 7 days; Ask and the owner's tiles use the same session.
+- Good: no token in the page; the gate on the owner's data is in flashy's own code and tested on every route.
+- Good: the owner's routes no longer trust a header anyone could send once Access is gone.
+- Bad: a client secret for flashy in OpenBao and Pages, with a rotation step; one D1 read per API call.
+- Bad: the cutover is ordered (realm, owner role, secret, deploy, then Access): between the realm change and the
+  deploy, the old in-page sign-in (Ask) does not work. The runbook keeps that to minutes.
+- Bad: a 7-day Keycloak session is longer than the 12-hour idle it replaces; a lost phone stays signed in until
+  `configure-realm.sh --disable` or a sign-out. Access tokens are still 5 minutes and refresh tokens still rotate.
+- Bad: the service worker's reminder fetch (`/api/notifications/current`) works only while the session lives; after 7
+  days without opening the app, notifications stop until the next sign-in.
+
+#### Related
+
+- [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (the pattern; its *Open* item for flashy is answered here)
+- [ADR 0016: The owner's own flashy routes keep Cloudflare Access](#adr-0016) (superseded by this ADR)
+- [ADR 0007: Flashy is public with Keycloak as the only gate](#adr-0007) (amended by this ADR)
+- [ADR 0015: The hub API's public name admits only flashy's service token](#adr-0015) (unchanged: the forwarder still adds that token)
+- Tasks 142,
+  143,
+  144 and
+  145 in Flashy as the hub
+- Runbook: flashy's one sign-in (the cutover order, checks and rollback)
 
 ## ADR-0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules
 {: #adr-0029 }

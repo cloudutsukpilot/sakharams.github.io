@@ -361,3 +361,23 @@ lessons:
     fix: "The apps move to a backend for frontend: their Pages Functions run the authorization code flow with PKCE, state and nonce as a confidential client, keep the tokens server side, and give the browser only an HttpOnly, Secure, SameSite=Lax session cookie. The browser only navigates. Fixing DNS per device and proxying just the token call were considered and dropped: the first is fragile across a family's devices, the second still leaves tokens in the browser."
     lesson: "If a browser app's identity provider can resolve to a private address for some users (a VPN, split DNS, the home network), any fetch from the page to the provider can be blocked by the browser itself. Reproduce it with the private address before blaming CORS settings, and prefer a server-side code exchange: navigation keeps working and no token reaches the browser."
     adrs: ["0025"]
+
+  - id: L036
+    date: 2026-12-17
+    step: "Phase 92 and phase 70, step 145: client secrets on the Pages projects"
+    title: "Setting one secret on a Cloudflare Pages project through the API removed a plain-text variable"
+    tags: [cloudflare-pages, secrets, deploy]
+    symptom: "After the script that copies an app's sign-in secret to its Pages project ran for My Hub, every page said the hub could not be reached. The project still had its secrets, but a plain-text variable with the hub's address was gone."
+    cause: "The script sent a PATCH of the production environment variables that named only the new secret. Cloudflare kept the secrets it was not sent, but dropped the plain-text variables it was not sent."
+    fix: "The PATCH now sends every plain-text variable with the value it had just before, next to the secret, and the script reads the project again afterwards and fails if one is gone or changed. It records the variable names (never values) per app, so a later check notices a missing one. My Hub also moved the address into its own config file, where a deploy sets it."
+    lesson: "Treat a partial update of a hosted app's settings as a full replace until a test against the real API shows otherwise. Read the settings back after every change, and keep plain settings in the repo, not only in the host's dashboard."
+
+  - id: L037
+    date: 2026-12-17
+    step: "Phase 70, step 145: flashy's one sign-in"
+    title: "Turning a public Keycloak client confidential took two runs of the same configuration script"
+    tags: [keycloak, oidc, idempotency]
+    symptom: "At the cutover to flashy's server-side sign-in, the realm script's first run made the flashy client confidential, but its own check still failed on one line: the client's web origins. A second run of the same script made every check pass."
+    cause: "A public client needs the site as a web origin, because the browser calls the token endpoint. The confidential client must have none. The first run's update of the client did not clear the old web origin, and only the next run, which starts from the confidential client, removed it."
+    fix: "The script was run a second time before the next step, and the cutover runbook now says to: when a check still fails after the first run, run it once more before anything else. The check caught it before any user was affected."
+    lesson: "When a script changes the kind of an identity provider's client, run it twice in the test realm and keep a check that reads every setting back. Idempotent is not the same as converging in one run."
