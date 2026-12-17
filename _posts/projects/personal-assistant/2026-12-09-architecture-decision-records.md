@@ -1897,6 +1897,7 @@ its own ADR.
 - [ADR 0024: Identity document numbers are stored masked](#adr-0024)
 - [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (decision 7 amended)
 - [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
+- [ADR 0030: Document fields are read from the document's text by the local chat model](#adr-0030) (answers decision 7)
 
 ## ADR-0028: Flashy signs in once, on its server, kept for 7 days, and Cloudflare Access leaves its site
 {: #adr-0028 }
@@ -2179,6 +2180,96 @@ to My Hub, and flashy shows "Manage in My Hub →" in their place. Members are i
 - [ADR 0026: the tracker apps take their workspaces from the hub](#adr-0026) (amended)
 - [ADR 0027: document intake](#adr-0027) (amended)
 - Runbook: the tracker apps
+
+## ADR-0030: Document fields are read from the document's text (its text layer, or local OCR) by the local chat model
+{: #adr-0030 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-17 · `personal-hub`, `homelab-gitops`, `apps-personal-hub`</span>
+
+#### Context
+
+Document intake ([ADR 0027](#adr-0027)) classifies an uploaded
+document and reads the fields of its kind. ADR 0027 decision 7 left the model to a measured comparison on the demo
+family's documents (task 139's golden set, docs/intake.md), between the vision encoder of the chat
+model already on the gpu cluster and a small dedicated vision model.
+
+What the cluster offers today (checked 2026-12-17): the hub's gateway key reaches `qwen3.6-35b-a3b` (the chat model,
+served with `--language-model-only`, so its vision encoder is not loaded) and `gemma-4-26b-a4b` (served with
+`--limit-mm-per-prompt {"image": 0, "audio": 0}`), both text only, and an embedding model. Turning a vision encoder on
+is a change to the gpu cluster's model deployments (more memory on a Spark that has shut down on heat, ADR 0150 in
+homelab-gitops), outside this repository.
+
+Most of the family's papers are PDFs with a text layer (invoices, policy schedules, receipts and mails saved as PDF);
+the rest are scans and phone photos.
+
+#### Decision
+
+1. **Text first, then a text model.** The extraction worker reads a PDF's text layer; a page without one (a scan or
+   a photo) is read by **local OCR** in the worker (RapidOCR, PP-OCR models on ONNX Runtime, CPU), after enlarging it
+   to about 300 dpi. The text goes to a **local chat model through the gateway**, which classifies the document and
+   reads its kind's fields as JSON; the worker checks and types every value and grounds it in the text for its
+   confidence and page (docs/intake.md, "Read a document").
+2. **`qwen3.6-35b-a3b` is the model** for classification and extraction (proposed, pending the owner): on the golden
+   set it read **96.2 % of the held-out fields** (177 of 184) and 95.3 % of the tuning fields, routed every readable
+   document right, and marked the password-protected PDF unreadable (the run of 2026-12-17, recorded in
+   `tests/golden/intake/runs/`).
+   `gemma-4-26b-a4b` could not be measured: on 2026-12-17 its first two requests waited 15 minutes each without
+   an answer (most likely the model arbiter not loading it next to the chat model: homelab-gitops ADR 0150's cap of
+   two loaded models and its memory floor; not checked further, no access to the gpu cluster from this work), so the comparison between the two local text models is left for a quieter hour
+   (`python -m personal_hub.intake run --model gemma-4-26b-a4b`, then score). The chat model wins by default as
+   the one that is loaded for the assistant anyway.
+
+   Field accuracy per kind, `qwen3.6-35b-a3b`:
+
+   | Kind | Tuning fields | Held-out fields |
+   |---|---|---|
+   | `bill` | 91.7 % (55/60) | 100.0 % (25/25) |
+   | `id_document` | 100.0 % (18/18) | 100.0 % (12/12) |
+   | `policy_schedule` | 94.5 % (52/55) | 100.0 % (33/33) |
+   | `premium_receipt` | 100.0 % (24/24) | 93.8 % (15/16) |
+   | `puc` | 100.0 % (15/15) | 100.0 % (10/10) |
+   | `rc` | 95.8 % (23/24) | 93.8 % (15/16) |
+   | `renewal_notice` | 94.4 % (17/18) | 75.0 % (9/12) |
+   | `statement` | 100.0 % (21/21) | 100.0 % (14/14) |
+   | `subscription_receipt` | 94.0 % (47/50) | 93.3 % (28/30) |
+   | `warranty_card` | 93.8 % (30/32) | 100.0 % (16/16) |
+   | **All** | **95.3 % (302/317)** | **96.2 % (177/184)** |
+
+   By layout over both sets: text PDFs 98.6 % (285 of 289 fields), scans 94.7 % (144 of 152), phone photos 83.3 %
+   (50 of 60). A text PDF takes about 5 s (median), a scan about 8 s (2 s of it OCR on the Spark's CPU).
+3. **No vision model for now.** Text layer plus OCR reaches the numbers above with what already runs; a vision model
+   is reconsidered when photos are a large share of real uploads (phone photos are the weakest layout: 83.3 % of
+   their fields, against 94.7 % for flat scans and 98.6 % for text PDFs), measured on the same golden set.
+4. **CI holds the recorded run to floors** (`tests/golden/intake/floors.json`): tuning fields 0.93, held-out fields
+   0.93, routing and readable 1.0 on both sets. A change to the prompts, the OCR or the model records a new run.
+
+#### Considered options
+
+1. **Text layer, local OCR, then the text chat model** (chosen): runs on what is deployed, measured, and the OCR
+   stays in the worker on CPU.
+2. **The chat model's vision encoder** (`qwen3.6-35b-a3b` without `--language-model-only`): reads layout and photos
+   directly, but more GPU memory on the Spark, a change to the gpu cluster, and every page as an image even when the
+   PDF has its text. Not measured: not served today.
+3. **A small dedicated vision or document model** (a document VLM on the gpu cluster): good at forms, but one more
+   model under the arbiter's cap of two loaded models (homelab-gitops ADR 0150), and not served today.
+4. **Rules and regular expressions per layout**: no model, but every shop's and insurer's layout is different; the
+   held-out set's unseen wording is exactly where rules break.
+
+#### Consequences
+
+- Good: no new model on the gpu cluster; extraction shares the chat model's queue and its thermal gate.
+- Good: text PDFs, the common case, read at 98.6 % of fields in about 5 s each; nothing leaves the homelab.
+- Bad: OCR drops spaces and confuses `0` and `O` on blurred photos; those values get a low confidence when the text
+  doesn't hold them, and the user corrects them in the suggestion.
+- Bad: the worker image needs ONNX Runtime, OpenCV and the OCR models (about 100 MiB), which go through the image
+  security gate when the worker is built; the API image stays without them.
+- Open: the owner accepts or changes the model choice; a vision model is measured if real photos read poorly.
+
+#### Related
+
+- Phase 91, tasks 089 and 139
+- [ADR 0027: Document intake](#adr-0027) (decision 7 answered here)
+- docs/intake.md: the golden set, the scorer, the reading steps
 
 {% endraw %}
 <!-- adr:end -->

@@ -381,3 +381,36 @@ lessons:
     cause: "A public client needs the site as a web origin, because the browser calls the token endpoint. The confidential client must have none. The first run's update of the client did not clear the old web origin, and only the next run, which starts from the confidential client, removed it."
     fix: "The script was run a second time before the next step, and the cutover runbook now says to: when a check still fails after the first run, run it once more before anything else. The check caught it before any user was affected."
     lesson: "When a script changes the kind of an identity provider's client, run it twice in the test realm and keep a check that reads every setting back. Idempotent is not the same as converging in one run."
+
+  - id: L038
+    date: 2026-12-17
+    step: "Phase 91, step 089: reading bills and policies with a local model"
+    title: "A field named for minor units made the model answer in paise, and sometimes multiply again"
+    tags: [llm, extraction, prompt, evaluation, documents]
+    symptom: "On the first runs over the intake golden set, amounts failed while the same documents' other fields were right: the model answered in paise instead of rupees, and on some documents it multiplied the value by a hundred a second time."
+    cause: "The extraction schema asked for the amount as `total_minor`, the unit the trackers store. The model read the name as an instruction to convert rupees to paise, and on some documents converted a value it had already converted."
+    fix: "The model is asked for amounts in rupees, as printed, under neutral names (`amount`, `premium`), and the code converts them to minor units after the answer is parsed. That fix came before the first full run of the tuning set, which then scored 93.7 % of fields."
+    lesson: "Ask a model for values the way the document prints them, under names that carry no unit or instruction, and do every conversion in code. A field name is part of the prompt."
+    adrs: ["0030"]
+
+  - id: L039
+    date: 2026-12-17
+    step: "Phase 91, step 089: text from scans and photos"
+    title: "The OCR dropped the spaces between words at 150 dpi; rendering the page at about 300 dpi kept them"
+    tags: [ocr, documents, extraction, evaluation]
+    symptom: "Fields read from scans and photos failed although every letter was right: two words came back joined into one ('SampleHome'), so a name or a plan name no longer equalled the expected value."
+    cause: "Pages were rendered for OCR at about 150 dpi. At that size the gap between two words is only a few pixels, and the OCR's recognition model ran neighbouring words together."
+    fix: "Pages are enlarged to about 300 dpi before OCR. The text values read with their spaces went from 29 to 35 of 45, and a scan costs about 2 s of OCR out of about 8 s per document."
+    lesson: "Before tuning the prompt on OCR text, compare the OCR's output with the page at a couple of resolutions. A wrong field can be the text the model was given, not the model's reading of it."
+    adrs: ["0030"]
+
+  - id: L040
+    date: 2026-12-17
+    step: "Phase 91, step 089: text from scans and photos"
+    title: "On a photo turned two or three degrees, one printed line's OCR boxes sit at different heights, so lines are grouped along the page's slant"
+    tags: [ocr, documents, extraction, photos]
+    symptom: "On phone photos a label and its value could end up on different lines of the text the model read, so the value was read under the wrong label or not at all."
+    cause: "The OCR returns one box per run of text. The text was put back into lines by the boxes' heights on the page, but on a photo turned by two or three degrees the right end of a printed line sits several pixels above or below its left end, so the boxes of one line fell into two."
+    fix: "Lines are grouped along the page's slant: the median slope of the boxes is measured and each box's height is corrected for it before boxes are joined into lines. Phone photos are still the weakest layout (83.3 % of fields, against 94.7 % for scans and 98.6 % for text PDFs)."
+    lesson: "When rebuilding lines from OCR boxes, don't assume the page is level. Estimate the skew from the boxes themselves, which is cheap, before grouping them."
+    adrs: ["0030"]
