@@ -39,7 +39,7 @@ in the project's repo. Status is the plan's own on 2026-12-12.
 | 45 | Knowledge graph from app data | Done |
 | 50 | Connectors for mail, chat and work data | Not started |
 | 60 | Assistant and its tools | In progress |
-| 70 | Flashy as the hub | In progress, behind a flag that is off |
+| 70 | Flashy as the hub | In progress: on in production; since 2026-12-17 one sign-in on flashy's server for every tab, kept 7 days, with Cloudflare Access off the site |
 | 75 | Redaction and the eye | In progress |
 | 80 | Insights | Not started |
 | 85 | Knowledge graph from text | Done |
@@ -187,7 +187,7 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 70 steps
 {: #phase-70-steps }
 
-*Flashy as the hub* · In progress. The owner signed in from flashy and Ask reached the hub (2026-12-12). Access coming off the site is prepared (2026-12-14, [ADR 0016](/posts/projects/personal-assistant/architecture-decision-records/#adr-0016), proposed): the site and the hub forwarder become public, with a Keycloak token check in the forwarder, and the owner's own tiles keep Access. Left: the owner's run of the Access change and its checks; then two people sign in on the installed app and an invite is joined for real (026, 028); live checks of the timeline, family view and entity page (029, 030)
+*Flashy as the hub* · In progress. The owner signed in from flashy and Ask reached the hub (2026-12-12). Since 2026-12-17 flashy signs in once, on its own server, for every tab, and stays signed in for 7 days ([ADR 0028](/posts/projects/personal-assistant/architecture-decision-records/#adr-0028), replacing [ADR 0016](/posts/projects/personal-assistant/architecture-decision-records/#adr-0016)): Cloudflare Access is off the site, the owner's own tiles check an owner role, and the browser keeps no token. Left: the owner's phone check of the new sign-in; then two people sign in on the installed app and an invite is joined for real (026, 028); live checks of the timeline, family view and entity page (029, 030)
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
@@ -196,6 +196,7 @@ A step is `Done (date)` only when its check is verified.
 | 028 | The Ask tab with streamed answers | personal-hub, flashy | An answer streams with citations on the phone | In progress |
 | 029 | Timeline and family view | personal-hub, flashy | The family view shows shared data only | In progress |
 | 030 | The entity page | personal-hub, flashy | Opening a company shows its application, meetings and expenses | In progress |
+| 142 to 145 | One sign-in for every flashy tab, on flashy's server, kept 7 days | personal-hub, flashy, infra-local | One sign-in opens every tab, and the app opens signed in the next day (+ more) | Cut over 2026-12-17 ([ADR 0028](/posts/projects/personal-assistant/architecture-decision-records/#adr-0028)): the hub realm's flashy client is confidential with an owner role, flashy's Pages Functions run the sign-in and keep the session in D1 behind an HttpOnly cookie, and Access came off the site except the ingest path. Signed out, the owner's routes answer 401 and a cross-site write 403. The owner's phone check is left |
 | 060 | The hub API service | personal-hub, flashy | Every route but the health checks refuses a missing, invalid or expired token and a wrong audience (+8 more) | Done (2026-12-09) |
 
 ### Phase 75 steps
