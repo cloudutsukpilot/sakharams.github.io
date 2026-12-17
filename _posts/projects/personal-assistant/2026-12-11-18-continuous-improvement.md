@@ -47,7 +47,7 @@ me, and each real complaint becomes a golden question so it's measured from then
 {: #retrospectives }
 
 The retrospective is the [lessons log](/posts/projects/personal-assistant/lessons-learned/), written as things happen.
-Three themes from the first three days:
+Three themes from the first three days, and one from document intake (2026-12-17):
 
 - **Masked answers need their own measure.** Right after the reveal isn't enough; "reads poorly" caught 17 answers
   that would have looked broken on screen ([L001](/posts/projects/personal-assistant/lessons-learned/#lesson-l001)).
@@ -57,6 +57,11 @@ Three themes from the first three days:
   fixture that assumed a schema didn't exist, an ordering tie
   ([L003](/posts/projects/personal-assistant/lessons-learned/#lesson-l003) to
   [L006](/posts/projects/personal-assistant/lessons-learned/#lesson-l006)).
+- **Check what the model was given before tuning the prompt.** In document intake, a field name that read as an
+  instruction (`total_minor`), OCR that joined words at a low resolution and a photo's slant that split a label from
+  its value were all fixed outside the model, in the request or the text it read
+  ([L038](/posts/projects/personal-assistant/lessons-learned/#lesson-l038) to
+  [L040](/posts/projects/personal-assistant/lessons-learned/#lesson-l040)).
 
 ## Reliability reviews
 {: #reliability-reviews }

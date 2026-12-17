@@ -246,6 +246,26 @@ of the answer (8 of 57 read poorly), and with masking off two of the nine held-o
 record outside their supporting records. Next: a judge for text answers, scores exported as metrics, and the golden
 set on a weekly schedule (task 025).
 
+**Reading documents for intake (2026-12-17).** A golden set of 60 invented documents of the demo family (bills,
+warranty cards, policy schedules, renewal notices, premium and subscription receipts, vehicle papers, ID documents,
+investment statements), generated the same way every time as text PDFs, scans, phone photos and one
+password-protected PDF. Each has its expected kind, fields, items and match outcome (new, update, renewal, duplicate,
+conflict, fuzzy or unreadable). 37 are for tuning; 23 are held out, most of them in a wording and a date style the
+tuning set never uses. A leak check keeps real names, numbers and addresses out, and CI holds each set to a floor.
+Text comes from the PDF's text layer, or from local OCR on CPU for scans and photos; the local model
+`qwen3.6-35b-a3b` classifies the document and reads its fields ([ADR 0030](/posts/projects/personal-assistant/architecture-decision-records/#adr-0030), proposed):
+
+| Run | Fields right | Routed to the right tracker |
+|---|---|---|
+| Tuning, first full run (after the amounts fix, [L038](/posts/projects/personal-assistant/lessons-learned/#lesson-l038)) | 93.7 % | |
+| Tuning, after OCR at about twice the resolution ([L039](/posts/projects/personal-assistant/lessons-learned/#lesson-l039)) and plan names without their type or cycle | 95.3 % (302 / 317) | 100 % |
+| Held-out, scored once after tuning | 96.2 % (177 / 184) | 100 % |
+
+By layout, over both sets: text PDFs 98.6 % (285 / 289), scans 94.7 % (144 / 152), phone photos 83.3 % (50 / 60).
+The password-protected PDF is reported as unreadable. A text PDF takes 5 s (median), a scan about 8 s, 2 s of it OCR.
+`gemma-4-26b-a4b` couldn't be compared: it wasn't loaded on the GPU host at the time, and its requests waited
+15 minutes without an answer. That comparison is left for later.
+
 ## Checklist
 {: #checklist }
 
@@ -254,6 +274,7 @@ set on a weekly schedule (task 025).
 - [x] The golden set has a tuned part and a held-out part reported as counts only
 - [x] Every score is dated with its model and its masking mode
 - [ ] The golden set runs on a schedule and its scores reach a dashboard
+- [x] Document intake has its own golden documents, tuning and held-out, with floors in CI
 - [x] The leak check end to end over a seeded demo workspace, with planted leaks (task 034)
 - [ ] A Playwright walk of the real screens over the same workspace
 - [ ] An accessibility pass and a phone check on the deployed hub
