@@ -414,3 +414,13 @@ lessons:
     fix: "Lines are grouped along the page's slant: the median slope of the boxes is measured and each box's height is corrected for it before boxes are joined into lines. Phone photos are still the weakest layout (83.3 % of fields, against 94.7 % for scans and 98.6 % for text PDFs)."
     lesson: "When rebuilding lines from OCR boxes, don't assume the page is level. Estimate the skew from the boxes themselves, which is cheap, before grouping them."
     adrs: ["0030"]
+
+  - id: L041
+    date: 2026-12-23
+    step: "Phase 30, step 058: nightly backups to the Spark"
+    title: "A unit test of an age alert needs samples closer together than the lookback window, or a `for:` clause never completes"
+    tags: [backups, alerts, prometheus, testing]
+    symptom: "The test of the backup-age alert (fire when the newest backup is over 36 hours old for 30 minutes) got no alert at all, though the age expression on its own returned the right value at the same time."
+    cause: "The test fed one sample an hour. An instant query only looks back 5 minutes, so between samples the series was missing: the age condition went false, the 'not reported' branch fired with other labels instead, and the 30 minutes of `for` started again every hour."
+    fix: "The test feeds a sample a minute, as the node exporter is really scraped, and checks a stale copy, two stale copies and a copy never reported."
+    lesson: "In promtool tests of a rule with `for:`, use an input interval under the 5-minute lookback. When an alert unexpectedly stays silent, query ALERTS at the evaluation time: a pending alert with other labels shows the gap."

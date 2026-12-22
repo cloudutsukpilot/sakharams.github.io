@@ -109,7 +109,7 @@ A step is `Done (date)` only when its check is verified.
 ### Phase 30 steps
 {: #phase-30-steps }
 
-*Personal store and collector* · In progress. Left: the sign-in check end to end (011), the hub API querying the `personal` space, a real source's records (phase 40), backups to the Spark (058), monitoring
+*Personal store and collector* · In progress. Left: the sign-in check end to end (011), the hub API querying the `personal` space, a real source's records (phase 40), backups to the Spark (058: built, install left), monitoring
 
 | Step | Does | Repos | Done when | Status |
 |---|---|---|---|---|
@@ -120,7 +120,7 @@ A step is `Done (date)` only when its check is verified.
 | 013 | Forget across rows, vectors and graph | personal-hub, homelab-gitops | After a forget no row, point, graph item or token for it remains (+1 more) | In progress |
 | 014 | Sync, ingest and assistant metrics with alerts | personal-hub, homelab-gitops | The dashboard shows each source's last sync (+2 more) | In progress: live 2026-12-13, the per-source rows wait for the first configured source |
 | 055 | A seeded demo family with known answers | personal-hub, expense-tracker, taskboard | `make seed-demo` fills an empty hub with the demo family (+1 more) | Done (2026-12-09) |
-| 058 | Nightly backups of personal-db to the Spark | personal-hub | Last night's dump is on the Spark, and 14 copies are kept (+3 more) | Not started |
+| 058 | Nightly backups of personal-db and the documents to the Spark | personal-hub, infra-local, apps-personal-hub, homelab-gitops | Last night's dump is on the Spark, and 14 copies are kept (+5 more) | In progress: built 2026-12-23 (ADR 0032): each night the database is dumped and the document store copied with a read-only key on the homelab PC, restored into a throwaway database and checked before it counts, then pulled hourly to the DGX Spark and drilled again there; 7 nights on the PC, 14 daily and 8 weekly on the Spark, no cloud copy, not encrypted yet (059); an alert when either copy is over 36 hours old. Installing the timers on both machines, the first drill and the apps' backed-up notice left |
 | 071 | Retry the first database connection of a new pod | personal-hub | A first connection refused while the network policy catches up is tried again for about 20 s | Done (2026-12-12, [L021](/posts/projects/personal-assistant/lessons-learned/#lesson-l021)) |
 
 ### Phase 35 steps
