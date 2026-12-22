@@ -424,3 +424,14 @@ lessons:
     cause: "The test fed one sample an hour. An instant query only looks back 5 minutes, so between samples the series was missing: the age condition went false, the 'not reported' branch fired with other labels instead, and the 30 minutes of `for` started again every hour."
     fix: "The test feeds a sample a minute, as the node exporter is really scraped, and checks a stale copy, two stale copies and a copy never reported."
     lesson: "In promtool tests of a rule with `for:`, use an input interval under the 5-minute lookback. When an alert unexpectedly stays silent, query ALERTS at the evaluation time: a pending alert with other labels shows the gap."
+
+  - id: L042
+    date: 2026-12-23
+    step: "Phase 91, step 131: the intake worker's image"
+    title: "The OCR package pulled in the desktop build of OpenCV, which needs graphics libraries a slim container image doesn't have"
+    tags: [ocr, containers, python, dependencies, documents]
+    symptom: "The worker's image built, but the first OCR of a scan in it failed on import: OpenCV could not load a graphics library (libGL) that the slim Python base image does not carry."
+    cause: "The OCR package depends on `opencv-python`, OpenCV's desktop build, which links to the GUI and OpenGL libraries. The headless build, `opencv-python-headless`, has the same module and none of those links, but a package that names the desktop build gets the desktop build."
+    fix: "The lock file overrides the desktop build away and the worker's extra names the headless build, so both resolve to the same `cv2` without the GUI libraries. The OCR then runs in a read-only container and reads a scanned bill in it; the API's image carries none of the OCR packages at all."
+    lesson: "Before putting an OCR or vision package into a slim image, import it inside that image, not only on the build machine, and look for a headless variant of every native library it pulls in. Keep such packages in an extra of their own so only the worker's image carries them."
+    adrs: ["0030", "0031"]

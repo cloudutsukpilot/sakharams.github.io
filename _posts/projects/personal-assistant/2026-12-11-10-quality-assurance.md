@@ -266,6 +266,23 @@ The password-protected PDF is reported as unreadable. A text PDF takes 5 s (medi
 `gemma-4-26b-a4b` couldn't be compared: it wasn't loaded on the GPU host at the time, and its requests waited
 15 minutes without an answer. That comparison is left for later.
 
+**The intake worker's routing (2026-12-23).** With the worker built (step 131), every golden document goes through
+the same routing an upload gets: the classified kind gives the tracker, and the hub asks "which tracker?" instead of
+proposing when the kind is unknown, when an app's upload button gets another app's kind, or when fewer than half of
+the kind's fields are found in the text. That threshold was set on the tuning set (its lowest share is 0.8), and the
+held-out set was scored once, after:
+
+| Set | Kind right | Proposed for the right tracker | Fields right |
+|---|---|---|---|
+| Tuning (37) | 100 % (37 / 37) | 100 % (37 / 37) | 95.3 % (302 / 317) |
+| Held-out (23) | 100 % (22 / 22) | 95.5 % (21 / 22) | 96.2 % (177 / 184) |
+
+No document was proposed for a wrong tracker. The one held-out miss is a renewal notice whose kind was right but whose
+text held only two of its six fields: it asks which tracker, with the insurance tracker first. The password-protected
+PDF is unreadable with its reason, and a blurred photo of a bill (OCR keeps 32 characters, under the floor of 80) is
+too blurred. Median time per document, two at a time: text PDFs 4.6 s, scans 6.4 s, phone photos 6.8 s. CI now holds
+the tracker score to a floor as well (1.0 tuning, 0.95 held-out).
+
 ## Checklist
 {: #checklist }
 
@@ -275,6 +292,7 @@ The password-protected PDF is reported as unreadable. A text PDF takes 5 s (medi
 - [x] Every score is dated with its model and its masking mode
 - [ ] The golden set runs on a schedule and its scores reach a dashboard
 - [x] Document intake has its own golden documents, tuning and held-out, with floors in CI
+- [x] Document intake's routing to a tracker is scored on the same documents, with its own floor
 - [x] The leak check end to end over a seeded demo workspace, with planted leaks (task 034)
 - [ ] A Playwright walk of the real screens over the same workspace
 - [ ] An accessibility pass and a phone check on the deployed hub

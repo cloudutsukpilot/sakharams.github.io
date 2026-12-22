@@ -624,7 +624,7 @@ The personal Qdrant stays a separate instance, as ADR 0011 decided. Its storage 
 - Good: one planned outage of `ai` (for personal-db only); ADR 0011 holds unchanged.
 - Good: the index holds nothing that isn't in personal-db, so losing it loses no data.
 - Bad: after any recreation of `ai`, personal answers stop until a full re-index runs; the runbook's checks after a
-  recreation include starting it.
+  recreation include starting it (first-deploy.md, "After a recreation of `ai`").
 - Bad: re-index time grows with the data; if it gets long, revisit option 2 at the next planned recreation of `ai`.
 
 #### Related
@@ -1289,6 +1289,7 @@ checkable against the bucket (`usage`).
 - [ADR 0011: Personal data is isolated from the platform](#adr-0011)
 - [ADR 0014: The personal Qdrant keeps its index inside the node](#adr-0014)
 - Runbook first-deploy.md, "The document store"
+- [ADR 0031: The intake worker is a CronJob with its own image](#adr-0031) (decision 3 amended: the intake worker reads with the same key)
 
 ## ADR-0023: The warranty tracker becomes a home inventory, and subscriptions, investments, vehicles and documents get apps of their own
 {: #adr-0023 }
@@ -1898,6 +1899,7 @@ its own ADR.
 - [ADR 0025: The hub's tracker apps sign in on their server](#adr-0025) (decision 7 amended)
 - [ADR 0029: My Hub is the one app where each person manages their hub, and the tracker apps become its modules](#adr-0029) (amends this decision)
 - [ADR 0030: Document fields are read from the document's text by the local chat model](#adr-0030) (answers decision 7)
+- [ADR 0031: The intake worker is a CronJob with its own image](#adr-0031) (how decision 1's worker runs)
 
 ## ADR-0028: Flashy signs in once, on its server, kept for 7 days, and Cloudflare Access leaves its site
 {: #adr-0028 }
@@ -2272,6 +2274,79 @@ the rest are scans and phone photos.
 - Phase 91, tasks 089 and 139
 - [ADR 0027: Document intake](#adr-0027) (decision 7 answered here)
 - docs/intake.md: the golden set, the scorer, the reading steps
+
+## ADR-0031: The intake worker is a CronJob with its own image, queued in personal-db, reading documents with the hub's document key
+{: #adr-0031 }
+
+<span class="adr-status adr-status-proposed">Proposed</span> <span class="adr-meta text-muted">2026-12-23 · `personal-hub`, `apps-personal-hub`</span>
+
+#### Context
+
+[ADR 0027](#adr-0027) decision 1 puts the reading of an
+uploaded document in an extraction worker, never the API process, with jobs queued in personal-db that wait (never
+fail) while the gpu cluster is busy or cooling. [ADR 0030](#adr-0030)
+picked how it reads: the PDF's text layer or local OCR (RapidOCR on ONNX Runtime, OpenCV), then the local chat model,
+and said the API image should stay without the OCR. Task 131 builds the worker; three things were left open:
+
+- **Where it runs.** The hub already has a nightly CronJob that talks to the model, `hub-collector-extract` (21:15
+  UTC, the knowledge graph's links from text, task 036). An upload read once a night is a day late.
+- **Which image.** The hub has one image for the API, the MCP server, the collector and the migrations.
+- **How it reads the bytes.** [ADR 0022](#adr-0022) decision 3 gave the
+  hub API the only key to the documents' bucket and let only hub-api reach Garage's S3 port.
+
+The model is on the DGX Spark and the hub on the homelab PC; the cable between them has flapped, so the worker must
+leave every document waiting, unharmed, while the model can't be reached.
+
+#### Decision
+
+1. **Its own CronJob, every two minutes**: `hub-intake` in the `personal-hub` namespace, `python -m
+   personal_hub.intake worker`, one run at a time (`concurrencyPolicy: Forbid`). A run takes the due jobs one by one
+   for at most ten minutes and exits; with nothing queued it exits at once. Not the nightly extraction CronJob: its
+   window, budgets and schedule are the graph's, and an upload should be read in minutes.
+2. **The queue is personal-db**: `hub.intake_jobs` (migration 0017), one row per upload suggestion that is `queued`
+   (a new upload, or a person's re-route), made by a trigger. A run claims a job with `FOR UPDATE SKIP LOCKED` and a
+   15-minute hold. A model or store that doesn't answer moves the job's `not_before` on (a minute, doubling, at most
+   an hour) and ends the run; the suggestion stays `queued`. Nothing is lost and nothing fails for that reason.
+3. **Its own image**: `Dockerfile.intake` builds `personal-hub-intake`, the same package with the `intake` extra
+   (pypdf, RapidOCR, ONNX Runtime, headless OpenCV), built, gated, signed and promoted by the same CI into the same
+   app folder. The hub's main image stays without a PDF or image reader.
+4. **It reads documents with the hub's document key** (amends ADR 0022 decision 3): the worker's Secret takes the
+   same OpenBao values as hub-api's (`kv/ai/personal-hub/documents`), and the network policies let the
+   `hub-collector` pod with component `intake`, and no other, reach Garage's S3 port. Its code only reads (`get`),
+   and checks each object's SHA-256 against the row before reading it. It also takes the redaction key (the
+   suggestions' fingerprint is derived from it), the collector's database role and the hub's gateway key: values
+   OpenBao holds already, no new secret.
+
+#### Considered options
+
+1. **A CronJob every two minutes with its own image, reading with the hub's key** (chosen): reads within minutes,
+   nothing runs between uploads, no new secret, and the queue survives a crash, a restart or a model outage.
+2. **The nightly `hub-collector-extract`**: no new workload, but an upload waits up to a day.
+3. **A Deployment that polls**: reads in seconds, but a pod with ONNX Runtime and the OCR models in memory all day
+   for a few uploads a week.
+4. **A read-only key of its own** for the worker: the narrowest access, but a new key generated in OpenBao and
+   imported into Garage (infra-local `host/personal-hub/configure-secrets.sh` and the setup job), an owner step; a
+   later improvement, not a precondition.
+5. **The bytes handed over through personal-db** (the API copies them next to the job): no key outside the API,
+   but documents in the database, its WAL and its backups, and a re-route needs them again.
+6. **One image for everything**: simpler CI, but ONNX Runtime and OpenCV in the API process's image, against ADR 0030.
+
+#### Consequences
+
+- Good: an upload is read within minutes, on what already runs; a flapping cable or a busy model only delays it.
+- Good: the API image and process never parse a document; only the worker pod does.
+- Bad: a second key holder of the documents' bucket; the worker could write or delete objects if its code did. A
+  read-only key of its own is the follow-up (option 4).
+- Bad: a second image to build and keep patched (about 530 MB with the OCR models), and a pod start every two
+  minutes (it exits at once when nothing is queued).
+
+#### Related
+
+- [ADR 0027: Document intake](#adr-0027) (decision 1)
+- [ADR 0030: Document fields are read from text by the local chat model](#adr-0030)
+- [ADR 0022: Documents are kept in a Garage bucket in ai](#adr-0022) (decision 3 amended)
+- docs/intake.md, "The intake worker"; task 131 in
+  phase 91
 
 {% endraw %}
 <!-- adr:end -->
