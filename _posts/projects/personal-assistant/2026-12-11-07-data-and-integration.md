@@ -100,7 +100,9 @@ The contract is the quality gate. JSON Schemas (draft 2020-12) for each entity w
 `lesson`, and since 2026-12-16 the warranty and insurance trackers' `product`, `warranty`, `insurance_policy`,
 `premium`, `claim` and `document`, then the other trackers' `subscription`, `subscription_price`,
 `subscription_payment`, `investment_account`, `holding`, `valuation`, `investment_movement`, `vehicle`,
-`vehicle_service`, `vehicle_log` and `personal_document`), with examples that must pass. A device in the home
+`vehicle_service`, `vehicle_log` and `personal_document`), with examples that must pass. The apply contract, which
+carries an accepted suggestion to a tracker, allows only single values in its fields, with one exception since
+2026-12-24: a `statement` carries its lines as a list. A device in the home
 inventory is a `product` with more fields (IMEI and MAC addresses, room, who uses it, its state and wipe checklist),
 not an entity of its own. A ref of kind `record` points at another app's record by its exact key (source, entity,
 id), which is how a warranty names its purchase in expense-tracker, a subscription payment or a fill-up its
@@ -143,6 +145,12 @@ reveal, audited, at most once an hour.
 Every export answers 404 until its settings exist, so merging one changed nothing in production. For an app behind
 Cloudflare Access the owner chose two checks (2026-12-10): Access lets the collector through with a service token,
 and the app then checks its own bearer token. Neither replaces the other.
+
+The hub also **writes** to one app. An accepted bank or card statement goes to expense-tracker's hub apply route as
+a single operation, keyed by its suggestion id so a retry writes once (ADR 0033). The route is behind its own
+Cloudflare Access application, which admits only the hub's service token, and then the app's bearer token. Like the
+exports, it answers 404 until every setting it needs is in place. The other trackers are modules of My Hub and are
+written through My Hub's own apply routes.
 
 Later: Gmail per user (the hub is the only Gmail reader and passes bank alerts to expense-tracker, ADR 0010) and
 WhatsApp through an unofficial bridge each user accepts the risk of.
@@ -194,6 +202,13 @@ Reconciliation is built into the collector instead:
 - Running a sync twice writes nothing, not even `ingested_at`.
 - The demo family has a snapshot from a week earlier, so tests can sync twice and check the updates, deletions and
   new records between them, and recompute eleven answers in SQL as each member.
+
+A statement brings its own reconciliation. Before it's offered, the hub checks that a bank account's opening balance
+plus credits minus debits equals its closing balance (for a card: previous balance plus debits minus credits equals
+the total due), and that the lines add up to any printed totals. When it's applied, expense-tracker matches each
+line by its bank reference against the transactions it already has from bank alert mails, counts those as already
+there instead of adding them twice, and flags near-duplicates for a person to look at. My Hub shows the three
+counts: added, already there, flagged.
 
 The one migration in sight is expense-tracker's own: tenant columns on every user-owned table before it serves more
 than one family (task 057, done 2026-12-10).

@@ -337,6 +337,11 @@ nightly copies, and personal-db excluded from the Velero backups that go to Azur
 
 - Personal store and collector
 
+#### Amended
+
+- [ADR 0032](#adr-0032) (2026-12-23): how the backup is built, the
+  document store in it, and the retention: 7 nights on the PC, 14 daily and 8 weekly on the DGX Spark.
+
 ## ADR-0009: expense-tracker and [removed]-learning-app keep their data in Cloudflare D1
 {: #adr-0009 }
 
@@ -1288,6 +1293,7 @@ checkable against the bucket (`usage`).
 - [ADR 0021: Documents stay on the homelab behind the hub](#adr-0021)
 - [ADR 0011: Personal data is isolated from the platform](#adr-0011)
 - [ADR 0014: The personal Qdrant keeps its index inside the node](#adr-0014)
+- [ADR 0032: The backups, the bucket's read-only key and when `backed_up` turns on](#adr-0032)
 - Runbook first-deploy.md, "The document store"
 - [ADR 0031: The intake worker is a CronJob with its own image](#adr-0031) (decision 3 amended: the intake worker reads with the same key)
 
@@ -2339,6 +2345,8 @@ leave every document waiting, unharmed, while the model can't be reached.
   read-only key of its own is the follow-up (option 4).
 - Bad: a second image to build and keep patched (about 530 MB with the OCR models), and a pod start every two
   minutes (it exits at once when nothing is queued).
+- The applier (task 133) runs in the same CronJob, before the reading: it needs no extra pod, and only public
+  egress to My Hub and the modules' apply tokens (an optional Secret: without it the applier is off).
 
 #### Related
 
@@ -2347,6 +2355,186 @@ leave every document waiting, unharmed, while the model can't be reached.
 - [ADR 0022: Documents are kept in a Garage bucket in ai](#adr-0022) (decision 3 amended)
 - docs/intake.md, "The intake worker"; task 131 in
   phase 91
+
+## ADR-0032: Backups of personal-db and the documents are made on the homelab PC each night and kept, restore-checked, on the DGX Spark
+{: #adr-0032 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-23 · `personal-hub`, `apps-personal-hub`, `infra-local`, `homelab-gitops`</span>
+
+#### Context
+
+Since 2026-12-19 the hub holds real data: the owner's Gmail records, family records, and since 2026-12-23 uploaded
+documents in the Garage bucket `hub-documents` (ADR 0022). [ADR 0008](#adr-0008)
+says backups stay in the house, on a disk other than the database's, 14 nightly copies; the owner chose the DGX Spark
+as that disk and left encryption for later (task 058, 2026-12-09; task 059). ADR 0022 decision 7 adds the bucket to
+the same backup with a read-only key of its own, and the apps say "Documents are not backed up yet" until it exists.
+
+What shapes how it is built:
+
+- personal-db and Garage run in the `ai` cluster on the homelab PC, with network policies that admit only the hub's
+  own processes (ADR 0011), and every hub table forces row-level security, so only a superuser sees every row.
+- The link between the PC and the Spark (the direct cable) comes and goes; a night must not be lost to it.
+- Adding a host folder to the `ai` node recreates the cluster, so an in-cluster job can't write to a new folder
+  on the PC without a recreation.
+- `ai`'s Velero backups go to the platform's store on the Spark with the platform's keys (homelab-gitops ADR 0073),
+  without volume data or Secrets; personal-db and Garage are deliberately not in them (ADR 0011, ADR 0022).
+
+#### Decision
+
+1. **Made on the PC, by a host job.** A systemd timer on the homelab PC runs infra-local
+   `host/personal-hub/backup/backup.sh` as the owner, hourly, and makes a new night once the newest good one is 20
+   hours old (first try 22:30 UTC). It takes `pg_dump --format=custom` of `personal` inside the personal-db pod
+   (`kubectl exec`, as the pod's bootstrap superuser over its local socket, the way the wardens dumps work:
+   homelab-gitops ADR 0077) and the roles without their passwords, then copies the bucket with rclone through a
+   `kubectl port-forward` to Garage, with **the backup's own key, which may only read `hub-documents`**
+   (`kv/ai/personal-hub/documents-backup`, imported and limited by the hub's setup CronJob). No new database role,
+   no new network path in the cluster, no recreation of `ai`.
+2. **Every night is restore-checked before it counts.** The dump is restored into a throwaway Postgres container
+   (no network, in memory) that counts every table's rows and lists every document row's SHA-256; every document
+   file must match its row; a manifest lists every file's SHA-256. Only then is `<night>.partial` renamed.
+3. **Copied to the Spark, drilled again.** A timer on the Spark (`copy.sh`, hourly) pulls each new night over the
+   existing `ssh homelab` with rsync (hard links to the previous night for unchanged files) and runs the whole
+   restore drill (`restore-drill.sh`: manifest, restore, the same row counts, every document's SHA-256) before it
+   keeps it. A night that fails stays `.partial` and alerts.
+4. **Retention: 7 nights on the PC, 14 daily and 8 weekly on the Spark** (the newest night of each of the 8 ISO
+   weeks before the 14 days). This amends ADR 0008's "14 nightly copies". Folders are 0700 and the owner's, on each
+   machine's own disk: `/srv/homelab/backups/personal-hub` on the PC, `/srv/backups/personal-hub` on the Spark.
+5. **No cloud copy, no Velero.** Nothing of this leaves the two machines (ADR 0008 stands). Not encrypted until task
+   059 decides how; the folders' permissions and the two machines' disks are the protection until then.
+6. **Watched.** Each machine's node exporter reports `homelab_personal_backup_last_success_timestamp_seconds` with
+   `copy="pc"` or `copy="spark"` (and size, documents, nights). homelab-gitops alert `PersonalBackupTooOld` fires
+   when either is over 36 hours old or missing: one missed night and a margin, since both jobs retry hourly.
+7. **The apps' notice comes off by a setting.** `GET /v1/documents/status` answers `backed_up` from
+   `PERSONAL_HUB_API_DOCUMENTS_BACKED_UP` (off by default). It is turned on in apps-personal-hub once the backup is
+   installed on both machines and a drill on the Spark has passed with the bucket in it; from then on the alert,
+   not the API, says when a backup is late.
+
+#### Considered options
+
+1. **A host job on the PC, copied to the Spark** (chosen): works with the cluster as it is, a night is made even
+   when the Spark can't be reached, and the Spark keeps only copies that passed a restore.
+2. **A CronJob in `ai` writing to a host folder**: in the cluster like the rest of the hub, but needs a new mount,
+   which recreates `ai`, a superuser password in a second Secret and a new network path into personal-db.
+3. **A CronJob in `ai` pushing to a store on the Spark**: no new mount, but the platform's backup store would mix
+   personal data with the platform's backups and keys (ADR 0011), and a new personal store on the Spark is another
+   service to run.
+4. **Velero with file-system backup of the two volumes**: one tool for everything, but the copies would sit in the
+   platform's store under the platform's keys (ADR 0011), and a raw copy of Garage's files is not a consistent
+   object store.
+5. **The Spark pulls directly, with nothing on the PC** (the wardens dumps): one machine less, but a night is lost
+   whenever the link is down at that hour, and a failed dump leaves nothing to look at.
+
+#### Consequences
+
+- Good: the hub's data that can't be re-ingested (manual entries, corrections, documents) has a restore-checked
+  copy on a second machine every night, and the first loss of the PC's disk costs at most a day.
+- Good: the document notice in the apps comes off on a stated condition, and staleness is an alert.
+- Bad: a forget reaches the backups only as they age out: a forgotten record or document stays in the copies for
+  up to 14 days plus 8 weeks (data policy, "Backups"). Restoring a night brings back what was forgotten after it,
+  so a restore is followed by the forgets made since that night, read from the live audit log before the restore
+  while it can still be read (infra-local `host/personal-hub/backup/README.md`, "Restoring for real").
+- Bad: both machines are in the same house: fire or theft can take both (ADR 0008).
+- Bad: the job runs with the owner's cluster access (exec, port-forward) on the PC; the copies are unencrypted
+  until task 059.
+- Bad: the PC's job reaches Garage around its network policy (a port-forward lands inside the pod); the read-only
+  key, not the policy, limits what it can do.
+
+#### Related
+
+- Personal store and collector, task 058
+- [ADR 0008: Personal data backups stay on the homelab](#adr-0008) (amended: retention)
+- [ADR 0022: Documents are kept in a Garage bucket in ai](#adr-0022), decision 7
+- infra-local `host/personal-hub/backup/README.md` (install, every day, restoring for real)
+
+## ADR-0033: Bank and card statements are read in the hub and applied to expense-tracker through its own apply route
+{: #adr-0033 }
+
+<span class="adr-status adr-status-accepted">Accepted</span> <span class="adr-meta text-muted">2026-12-24 · `personal-hub`, `expense-tracker`, `my-hub`, `apps-personal-hub`</span>
+
+#### Context
+
+The owner uploaded a monthly bank statement to My Hub's inbox. Document intake
+([ADR 0027](#adr-0027)) knew only an investment `statement`
+(a holding in investment-tracker), so the bank statement was classified `other` and filed as a personal document with
+no fields. The owner wants the hub to read bank-account and credit-card statements and make sense of them. Their
+answers: both kinds; the PDFs are not password protected; the banks are not named, so the reader must work for any
+Indian bank or card issuer.
+
+Three things shape the decision:
+
+- **expense-tracker is still its own app** (Cloudflare Pages at `expenses.cloudutsuk.com`, behind Cloudflare
+  Access), with its own transaction ingest and de-duplication (bank alert mails, bank references). It moves into My
+  Hub later, carefully, as its own phase (task 168). The applier ([ADR 0029](#adr-0029)
+  decision 4) knows only My Hub's module routes, so expense-tracker suggestions end `failed` (`no-apply-route`).
+- **A statement is long and exact.** A month has tens to hundreds of lines, and every amount must be right. The
+  local chat model reads a bill's ten fields well ([ADR 0030](#adr-0030)),
+  but asking it to copy hundreds of amounts is slow on the Spark and invites a dropped or changed line.
+- **A statement says whether it was read right**: its opening balance, the lines and its closing balance (a card's
+  previous balance, the lines and its total due) must add up, and many print their totals.
+
+#### Decision
+
+1. **The hub reads statements**, in the intake worker, as two kinds: `bank_statement` and `card_statement`. They are
+   recognised from the text by a deterministic check (a statement's words and a table of dated amounts) before the
+   classifier is asked, so the classify prompt measured on the golden set, and the investment `statement`, are
+   unchanged.
+2. **A deterministic parser first; the model only for what it leaves.** The header (institution, the account's last
+   four digits, the period, balances, printed totals) and every transaction line (date, description, amount, debit or
+   credit, balance, reference) are read by a generic table and line parser that knows Indian date and money formats
+   and the usual column and label names, not any one bank's layout. The local model (the intake model, through the
+   same gateway and allowlist) is asked only for header fields the parser could not read and for lines it could not
+   parse, a long statement in chunks. Its answers are checked like any extraction.
+3. **Reconciliation is part of the reading.** Bank: opening + credits - debits = closing; card: previous balance +
+   debits - credits = total due; and the summed debits and credits against the printed totals when present, to the
+   paisa. A statement that does not reconcile is still offered, with `reconciled: false` and a note that says what
+   did not match, shown prominently; the person decides.
+4. **Unlocked PDFs only.** A password-protected PDF is not read: it ends `unreadable` (`password-protected`), nothing
+   is proposed, and the hub never asks for, stores or tries a password.
+5. **One suggestion per statement, for expense-tracker.** Target app `expense-tracker`, entity `statement`, action
+   `create`, with the contract's proposed fields (the header, the reconciliation and the lines as one list). Nothing
+   is applied without the person's accept.
+6. **The applier gets an expense-tracker route** until expense-tracker moves into My Hub (task 168): an accepted
+   statement is one apply operation (contract version 1, the suggestion id as its idempotency key) sent to
+   `POST https://expenses.cloudutsuk.com/api/hub/apply` with a bearer token and a Cloudflare Access service token
+   (`CF-Access-Client-Id`, `CF-Access-Client-Secret`), because the hostname is behind Access. expense-tracker inserts
+   the lines through its own ingest and de-duplication, so a line already there from a bank alert collapses by its
+   reference. An undo sends a `revert`, which removes only the rows that import created. An account expense-tracker
+   does not know answers 422 `unknown_account`: the suggestion fails with the refused field `account_hint`, and the
+   inbox asks to add the account first. The route is off, as today, until all four settings
+   (`PERSONAL_HUB_EXPENSE_APPLY_URL`, `_TOKEN`, `PERSONAL_HUB_EXPENSE_ACCESS_CLIENT_ID`, `_SECRET`) are set, from
+   OpenBao `kv/ai/personal-hub/expense-apply`.
+7. **The month is summarised in the hub** from the applied statements the caller reads: money in and out, by
+   category, top merchants, recurring payments, largest spends and the change from the month before, over the API
+   and as an assistant tool.
+
+#### Considered options
+
+1. **Read statements in expense-tracker** (an upload there): it would need its own PDF parser and model access, and
+   the inbox, the reconciliation view and the summary would live outside the hub. Not chosen.
+2. **The model reads every line**: one prompt per page with the whole table. Slower, and an amount copied wrong does
+   not show until the reconciliation fails. Kept only as the fallback for lines the parser can't read.
+3. **One parser per bank**: exact for the banks it knows, nothing for the rest, and the owner did not name the banks.
+   Not chosen: one generic parser, with the model as the fallback.
+4. **Wait for task 168** and apply through a My Hub module: the owner wants the statement read now, and 168 is a
+   careful data move planned for later. The separate route is retired with it.
+5. **Ask for a locked PDF's password**: a password is a secret the hub should never hold, and the owner's statements
+   are not locked. Not chosen.
+
+#### Consequences
+
+- Good: a statement is read without the model in the common case, quickly and exactly; a wrong read shows as a
+  reconciliation note before anything is applied.
+- Good: the ten kinds and the golden set's measured prompts are untouched.
+- Good: expense-tracker keeps owning its rows and its de-duplication; a revert takes back only the import's rows.
+- Bad: a second write route with its own secrets (a bearer token and an Access service token) to keep and rotate,
+  until task 168.
+- Bad: a layout the parser does not know leans on the model, line by line, and may come out not reconciled; the
+  person then corrects it or enters it by hand.
+
+#### Related
+
+- Phase 94: Statements, tasks 175, 176 and 177
+- [ADR 0027](#adr-0027), [ADR 0029](#adr-0029), [ADR 0030](#adr-0030)
 
 {% endraw %}
 <!-- adr:end -->
