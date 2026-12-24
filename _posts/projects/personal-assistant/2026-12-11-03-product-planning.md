@@ -47,7 +47,7 @@ in the project's repo. Status is the plan's own on 2026-12-12.
 | 91 | Home inventory, insurance, subscription, vehicle, investment and document trackers | In progress: the first trackers run as My Hub modules (phase 92); document intake's golden set built and its reading measured on 2026-12-17; its worker reads uploads into suggestions since 2026-12-23 |
 | 92 | My Hub: one mobile-first installable app where each person manages their hub (profile and privacy, family, connected accounts, their data, a document inbox), with the family's trackers as its modules under one sign-in; the separate tracker apps redirect to it and retire | In progress: live since 2026-12-17, with inventory, insurance and subscriptions running as its modules (the old apps stay up until the cutover) |
 | 93 | Systems graph and the bridge | Not started |
-| 94 | Statements: the hub reads bank and card statements, puts their lines into expense-tracker and sums up the month | In progress: reading and applying built on 2026-12-24 (ADR 0033); the monthly summary in review |
+| 94 | Statements: the hub reads bank and card statements, puts their lines into expense-tracker and sums up the month | Done (2026-12-24): reading, applying and the monthly summary (ADR 0033); the category feed from expense-tracker is wired, waiting on the owner's consent switch |
 | 95 | Knowledge for the wardens agents | Not started (its one task moved to the RAG Platform plan) |
 | 98 | Cloud-ready and capacity | Not started |
 
@@ -291,7 +291,7 @@ of the month.
 | 175 | Read bank and card statements in intake: a deterministic detector and line parser, the local model only for missing header fields and unreadable lines, reconciliation, one expense-tracker suggestion per statement | personal-hub | A synthetic bank and card statement each become one reconciled suggestion, a locked PDF ends unreadable, and none of the 60 golden documents is taken for a statement (+3 more) | Done (2026-12-24) |
 | 176 | Apply an accepted statement to expense-tracker through its new hub apply route, behind its own Access service token and a bearer token; undo removes only that import's rows | personal-hub, expense-tracker, infra-expense-tracker, infra-local, apps-personal-hub | An accepted statement is created in expense-tracker and its undo reverts it; the same operation twice writes once (+3 more) | Done (2026-12-24) |
 | my-hub 043 | The statement card in My Hub's inbox: kind, bank, period, balances, money in and out, the reconciliation, the lines with show-all and search, an unknown-account notice and the apply counts | my-hub | An accepted statement shows how many lines were added, already there from bank alerts, and flagged | Done (2026-12-24) |
-| 177 | The month in one answer: `GET /v1/insights/statements?month=YYYY-MM` and the assistant's `statement_summary` tool | personal-hub | The endpoint answers a month per account from the applied statements, scoped like every `/v1` route, and the assistant has a tool for it (+1 more) | In review |
+| 177 | The month in one answer: `GET /v1/insights/statements?month=YYYY-MM` and the assistant's `statement_summary` tool | personal-hub | The endpoint answers a month per account from the applied statements, scoped like every `/v1` route, and the assistant has a tool for it (+1 more) | Done (2026-12-24) |
 
 ### Phase 95 steps
 {: #phase-95-steps }
