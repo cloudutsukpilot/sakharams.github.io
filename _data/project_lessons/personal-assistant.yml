@@ -435,3 +435,47 @@ lessons:
     fix: "The lock file overrides the desktop build away and the worker's extra names the headless build, so both resolve to the same `cv2` without the GUI libraries. The OCR then runs in a read-only container and reads a scanned bill in it; the API's image carries none of the OCR packages at all."
     lesson: "Before putting an OCR or vision package into a slim image, import it inside that image, not only on the build machine, and look for a headless variant of every native library it pulls in. Keep such packages in an extra of their own so only the worker's image carries them."
     adrs: ["0030", "0031"]
+
+  - id: L043
+    date: 2026-12-24
+    step: "Phase 94, step 176: apply a statement to expense-tracker"
+    title: "A route that stays off until it's configured needs a check, run after every deploy, that lists each setting it is waiting for"
+    tags: [configuration, deployment, cloudflare-pages, integrations]
+    symptom: "After expense-tracker was deployed with its new hub apply route, the route still answered 404, though its token was set."
+    cause: "The route switches itself off unless its token and also the hub workspace and owner settings are set. Those two settings had never been put on the Pages project, because the app's export, which needs them too, had never been wired up. The 404 looked the same whichever setting was missing."
+    fix: "The two settings were added to the Pages project and the app deployed again; the route then answered."
+    lesson: "When a route is off until configured, give it a check that names every variable it needs and says which are missing, and run it after each deploy. A plain 404 doesn't say which of three settings is absent."
+    adrs: ["0033"]
+
+  - id: L044
+    date: 2026-12-24
+    step: "Phase 94, step 176: apply a statement to expense-tracker"
+    title: "Terraform here can't create Cloudflare Access service tokens, so the token comes from a host script and the policy's plan comes after it"
+    tags: [cloudflare, terraform, access, secrets]
+    symptom: "The plan of the Access policy for the apply route failed on its own precondition: no service token of that name in the account."
+    cause: "The CI token for Cloudflare only reads Access service tokens; it can't create them. The policy looks the token up, so it can't be planned before the token exists."
+    fix: "The service token is made first by a host script, which stores its id and secret in OpenBao. The policy's plan then found the token and passed."
+    lesson: "When a Terraform resource depends on something CI isn't allowed to create, make that the first, scripted step and say so next to the stack, so the precondition failure is expected rather than a surprise."
+    adrs: ["0033"]
+
+  - id: L045
+    date: 2026-12-24
+    step: "Phase 94, step 176: apply a statement to expense-tracker"
+    title: "A shared contract built from single-value records didn't fit a statement, which is a list of lines; building both sides against it found that early"
+    tags: [contracts, schema, integrations]
+    symptom: "Building expense-tracker's side against the shared apply contract, a statement's lines had nowhere to go: every field of an apply operation had to be a single value."
+    cause: "The contract was written for the My Hub modules, where one suggestion is one record with flat fields. A statement is one header and many lines."
+    fix: "The schema now allows a list of lines, for the `statement` entity only, so every other entity keeps its flat fields and the checks that rely on them."
+    lesson: "Have the receiving side build against a shared contract as early as the sending side, and widen the schema for the one entity that needs it rather than loosening it for all."
+    adrs: ["0033"]
+
+  - id: L046
+    date: 2026-12-24
+    step: "Phase 94, step 175: read bank and card statements in intake"
+    title: "A deterministic detector in front of a measured classifier added two kinds without touching its prompt, so the held-out scores stay comparable"
+    tags: [classification, evaluation, documents, prompts]
+    symptom: "Intake had to learn bank and card statements, but the classifier's prompt had been tuned and scored on a held-out golden set; any change to it would mean measuring it again and comparing against a moved baseline."
+    cause: "Adding kinds to a classifier usually means changing its prompt, and a changed prompt invalidates the numbers measured before."
+    fix: "A deterministic detector runs before the classifier and recognises a statement from its words and a table of dated amounts. It fires on none of the 60 golden documents, so the classifier, its prompt and its measured scores are unchanged."
+    lesson: "When a new case can be recognised by rules, put the rules in front of the model rather than in its prompt, and prove on the golden set that they don't fire on anything there."
+    adrs: ["0033"]

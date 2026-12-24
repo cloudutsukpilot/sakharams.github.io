@@ -113,6 +113,37 @@ The hub signs its S3 requests itself rather than adding a dependency: AWS Signat
 against AWS's published S3 signing examples, against a fake S3 that verifies every signature, and against a real
 throwaway Garage container.
 
+### Document intake and statements
+{: #document-intake-and-statements }
+
+An upload in My Hub's inbox goes to the hub's document store, and the intake worker reads it into a suggestion for
+one tracker: the text (from the PDF, or OCR for scans and photos), a classifier that picks the kind, the local model
+for the fields, then matching against what the tracker already holds (ADRs 0027, 0030 and 0031). Nothing reaches a
+tracker until the person accepts it, and every apply has an undo.
+
+Bank and card statements, added on 2026-12-24, take a different path inside the worker, because a month is tens to
+hundreds of lines and every amount has to be exact (ADR 0033):
+
+1. **A detector runs before the classifier.** It looks for a statement's words and a table of dated amounts. I put
+   it in front rather than teaching the classifier two more kinds, so the classifier's prompt and the scores
+   measured on its held-out golden set stay as they were; the detector fires on none of those 60 documents.
+2. **A parser reads the lines, the model fills gaps.** A generic table and line parser, not one per bank, reads the
+   header (bank, the account's last four digits, the period, balances, printed totals) and every line. The local
+   model is asked only for header fields the parser missed and for lines it couldn't parse, 40 lines at a time.
+3. **The statement checks itself.** A bank account must give opening + credits - debits = closing, a card previous
+   balance + debits - credits = total due, and the summed lines must match any printed totals. One that doesn't add
+   up is still offered, with a warning that says what didn't match.
+4. **A locked PDF is refused.** It ends unreadable; the hub never asks for, stores or tries a password.
+
+An accepted statement is one apply operation sent to expense-tracker, which is still its own app on Cloudflare until
+it moves into My Hub. Its hub apply route sits behind a Cloudflare Access application that admits one service token,
+and then checks its own bearer token from OpenBao, the same two locks as the exports. The lines go through
+expense-tracker's own ingest: its rules and categories, de-duplication by bank reference against the lines that
+already came in from bank alert mails, and near-duplicate flags. Undo sends a revert that removes only that import's
+rows. Then `GET /v1/insights/statements?month=YYYY-MM` and the assistant's `statement_summary` tool sum up the month
+per account: money in and out against the month before, money out by category, top and recurring payees, and the
+largest payments.
+
 ## Data architecture and data models
 {: #data-architecture-and-data-models }
 
