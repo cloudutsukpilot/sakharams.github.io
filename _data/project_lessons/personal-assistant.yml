@@ -479,3 +479,64 @@ lessons:
     fix: "A deterministic detector runs before the classifier and recognises a statement from its words and a table of dated amounts. It fires on none of the 60 golden documents, so the classifier, its prompt and its measured scores are unchanged."
     lesson: "When a new case can be recognised by rules, put the rules in front of the model rather than in its prompt, and prove on the golden set that they don't fire on anything there."
     adrs: ["0033"]
+
+  - id: L047
+    date: 2026-12-26
+    step: "Phase 92, step my-hub 047: concurrent token renewals"
+    title: "With rotating refresh tokens, parallel renewals race: the loser must wait for the winner's new tokens, not delete the session"
+    tags: [auth, keycloak, oidc, sessions, concurrency]
+    symptom: "My Hub signed people out every so often, long before the realm's 7-day idle limit or the app's 30-day session age. It happened while the inbox was polling."
+    cause: "When the 5-minute access token neared its end, every request in flight renewed with the same refresh token. Keycloak rotates refresh tokens and allows no reuse, so the first renewal won and the others were refused. On a refusal the sign-in layer read the session once and, if the winner hadn't saved its new tokens yet, deleted the session; the winner's update then hit a deleted row."
+    fix: "A refused renewal now re-reads the session up to 8 times, 250 ms apart, and uses the winner's tokens once they appear. With nothing newer it keeps the session while its access token still works and signs out only once that token has expired. A test holds the winner's answer until the refused request starts waiting; on the old code it got one 200 and one 401."
+    lesson: "When refresh tokens rotate, treat a refused renewal as 'someone else may have renewed' first: wait for the newer tokens, and never delete a session whose access token is still valid. Test two renewals at once, with the winner held back."
+
+  - id: L048
+    date: 2026-12-26
+    step: "Phase 94, step 180: impossible statement line amounts"
+    title: "One OCR-glued digit run failed a whole statement, and the worker's log dropped the very field that named the rule"
+    tags: [ocr, statements, contracts, logging, intake]
+    symptom: "A re-read of a 16-page scanned bank statement stayed at 'Reading...'. The log showed one model call and then 'intake failed', and the job's last error was only the exception's class. It was retried with backoff and would have ended unreadable after three tries."
+    cause: "OCR had glued a reference number to an amount, giving a 'line' of more than a trillion rupees (or the model, asked about that unread row, took the digit run as the amount). The statement contract caps a line's amount, so writing the suggestion raised and the whole statement failed. The worker's plain-text log format dropped the extra fields, and it never logged the message, so the failing rule wasn't visible."
+    fix: "A money token with 13 or more digits before its decimals is not an amount, so its row goes to the model as unread; a model line of a trillion rupees or more is dropped; and any line that still fails the contract is counted unread, so the statement is still proposed, marked not reconciled with a note. Investment words now count only outside the transaction rows. The worker logs JSON lines with the error's type, its place (module, function, line) and, for the reader's own errors, whose messages name a rule and never a value, the message."
+    lesson: "Check each line against the contract while reading and drop or count the bad ones, so one bad row can't sink a whole document. And make sure a worker's failure log carries the type, the place and the rule, without the value, before the first real failure, not after it."
+    adrs: ["0033"]
+
+  - id: L049
+    date: 2026-12-26
+    step: "Phase 50, step 178: the payee of every HDFC alert"
+    title: "One bank words its alerts in at least five ways; read payees from every shape seen in stored mail, not from the one in the docs"
+    tags: [gmail, bank-alerts, parsing, regex, integrations]
+    symptom: "Every bank alert row in expense-tracker showed '(no merchant)'. After a first fix, a counts-only check still found 19 rows with no payee."
+    cause: "The alert reader took a payee only after a VPA and only from letters, digits and a few signs, or after 'at'. HDFC also writes 'towards NAME' for card spends, a short 'Sent Rs … To NAME On …' form (which wasn't even read as a debit, because 'Sent' wasn't a debit word), 'towards VPA x@y (NAME)' with the name in brackets, and 'Your NAME, PLAN E-mandate … has been successfully paid'. Some mails also carried zero-width characters and soft hyphens inside the words."
+    fix: "The reader in the hub and a fallback in expense-tracker read all five shapes, never returning a VPA, a masked number or an account, and strip zero-width characters and soft hyphens first. The missing shapes were found from the stored texts with every word replaced by a placeholder, so no real value was read. A counts-only backfill then filled 18 of the 19 rows."
+    lesson: "Before writing a parser for mail from a sender, collect the shapes it really sends, with the values replaced by placeholders, and keep a demo fixture for each. Run a counts-only dry run of any backfill to find the shapes still missed."
+
+  - id: L050
+    date: 2026-12-26
+    step: "Phase 92, step my-hub 046, 048: a bill's total on its items"
+    title: "A value repeated on every item reads as each item's own; show it only where it's the item's, and keep it only for matching"
+    tags: [ux, intake, documents, labels]
+    symptom: "Each item read from a bill showed 'Total' with the same figure, so every component of the bill looked as if it cost the whole bill. Relabelling it 'Whole bill's total' still confused."
+    cause: "The bill's grand total was copied onto every item's suggestion because it's what matches the bill to its payment. The card listed every field it had."
+    fix: "An item with its own price no longer shows the bill's total; an item with no price of its own still does. The hub keeps the total for payment matching, and only the item's own price goes into Inventory."
+    lesson: "Not every field a record carries for matching belongs on its card. When a value is the same on every line of a group, show it once for the group or not at all, rather than renaming it on each line."
+
+  - id: L051
+    date: 2026-12-26
+    step: "Phase 50, step 178: the payee of every HDFC alert"
+    title: "The same card charge can arrive as two alert mails with no shared reference, so flag a near-duplicate instead of dropping either"
+    tags: [deduplication, bank-alerts, expense-tracker, data-quality]
+    symptom: "The same card charge can reach expense-tracker twice: once from the card's spend alert and once from the bank's e-mandate mail."
+    cause: "The bank sends a card alert and a separate e-mandate confirmation for the same charge. Neither carries a bank reference, and the two texts are worded differently, so matching by reference can't join them. Duplicate uploads of a document are caught by its sha256 within the workspace, but these are two different mails."
+    fix: "Expenses keeps both rows and flags the second as a near duplicate for a person to look at, rather than dropping one on a guess."
+    lesson: "Deduplicate automatically only on a real key (a bank reference, a file hash). When the evidence is only 'same amount, same day', flag it and let a person decide: silently dropping a real second charge is worse than showing a duplicate."
+
+  - id: L052
+    date: 2026-12-26
+    step: "Phase 92, step my-hub 049 to 054: the UI redesign"
+    title: "A strict style-src refuses the style tag Radix injects for its scroll lock, so the lock has to come from the app's own stylesheet"
+    tags: [csp, radix, shadcn, tailwind, ui]
+    symptom: "The More sheet is a Radix dialog, and its scroll lock relies on a style tag it adds at run time. Under the production Content Security Policy that tag is refused, so the page behind the sheet would not be locked."
+    cause: "Radix's scroll lock injects a `<style>` element at run time and marks the body with a data attribute. My Hub's policy is `style-src 'self'`, which refuses injected styles, as it should."
+    fix: "The lock is a rule in the app's own stylesheet on `body[data-scroll-locked]`, so it applies when Radix sets the attribute. Checked in Chromium with the production policy: no CSP errors, and the body was locked while the sheet was open."
+    lesson: "Check a new UI library with the production CSP header on, not just in the dev server. When a component injects styles, move what it injects into your own CSS keyed on the attribute it sets, rather than loosening style-src."

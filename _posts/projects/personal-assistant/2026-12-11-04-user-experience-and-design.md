@@ -40,6 +40,23 @@ everything else sits inside it, so the study app doesn't turn into a different a
 Every screen on top of a section (a record, an entity, the account) is a history entry, so the phone's back gesture
 closes it: an installed web app has no browser back button, so the gesture has to work.
 
+### My Hub's navigation
+{: #my-hubs-navigation }
+
+Managing the hub moved out of flashy into My Hub, one installed app for each person (phase 92). Its UI redesign
+(2026-12-26, My Hub's phase 40) settled the navigation in two shapes, one per screen width:
+
+```text
+Phone (bottom bar)                      Wide screen, 768 px and up (side bar)
+Home · Inbox · Trackers · Me · More     Home, Inbox
+                              │         Trackers: All trackers, then each module
+                              └ sheet:  You: Family, Me
+                                Family and every module           (collapses to icons; the choice is kept on the device)
+```
+
+Trackers stays lit on a module's screens and More stays lit on Family, so the bar always says where you are. Inbox
+became a top screen with no Back button, and the header appears only below the top screens, to hold Back.
+
 ## User flows
 {: #user-flows }
 
@@ -56,6 +73,15 @@ The core flow is ask, read, check, reveal:
 
 The step-up round trip deliberately does **not** save the answer: only the question, the open record's key and
 which eyes were tapped survive the redirect, because the answer can hold personal values.
+
+Two smaller flows in My Hub's inbox changed on 2026-12-25:
+
+- **Read again on an undone suggestion.** Uploading the same file again finds the earlier document by its hash and
+  goes no further, so a document undone before the statement reader existed had no way to be read again. An undone
+  suggestion now has Read again: the hub keeps the undone one and queues a new reading, and the card says so.
+- **A bill's total on its items.** An item read from a bill showed the whole bill's total on its own card, where it
+  read as the item's price ([L050](/posts/projects/personal-assistant/lessons-learned/#lesson-l050)). An item with a
+  price of its own now shows only that price, which is also what goes into Inventory.
 
 ## Wireframes and prototypes
 {: #wireframes-and-prototypes }
@@ -90,6 +116,13 @@ hub's parts. Three hub-specific components carry most of the design:
 The answer text is drawn as **plain text**, never HTML or markdown, so a record can't inject a link or an image into
 the page.
 
+My Hub has its own design system since its redesign: Tailwind CSS v4 and shadcn/ui, coloured with flashy's dark
+palette (a near-black background, slightly lighter cards, a soft violet primary, and flashy's danger, warn, ok and
+info colours), so the two apps look like one family. A small page kit on top (page header, panel, tile grid, notice,
+field, list and row, sub-navigation pills, empty state) makes every page look the same. It was rolled out one group
+of pages at a time with the old stylesheet in a lower cascade layer, recoloured, so pages not yet moved still looked
+right, and the old stylesheet was deleted last.
+
 ## Interaction patterns
 {: #interaction-patterns }
 
@@ -117,6 +150,11 @@ the screen; the same links are listed under it for small screens, the keyboard a
 > "an answer streams with citations on the phone"). Which phone widths are the target?
 {: .prompt-warning }
 
+My Hub was redesigned phone first and checked in a headless browser at 390×844 and 1280×800 on the production
+build: 102 screens compared against the build before, nothing scrolling sideways except filter pills meant to, and
+the bottom bar's height (73 px, 56 px items) always kept free at the bottom of the page. Safe-area insets keep the
+header, both bars and the More sheet clear of the notch and the home indicator.
+
 ## Accessibility design
 {: #accessibility-design }
 
@@ -130,6 +168,12 @@ the screen; the same links are listed under it for small screens, the keyboard a
 > **TODO:** No accessibility audit (axe or a screen reader pass) has been run on the hub's screens yet. Add it to
 > the Playwright leak check when that's built (task 034)?
 {: .prompt-warning }
+
+In My Hub, buttons, inputs and selects are 44 px tall; the eye on a masked value is a 36 px pill with its touch
+area stretched to 44 px. The collapsed side bar keeps each item's label for screen readers and as a tooltip, keyboard
+focus is always visible, and every label, heading level and accessible name stayed the same through the redesign:
+the existing UI tests changed only where the design did (the new tab list, a selector) and no behaviour check was
+weakened.
 
 ## Usability testing
 {: #usability-testing }

@@ -58,6 +58,18 @@ The features, each in a sentence and with what makes it interesting:
   every number, date and time.
 - **Redaction:** masks, pseudonyms, field tokens, reveal, per-user settings, and placeholders that work as filters.
 - **Hub API:** the identity from the token, the database deciding, everything masked, one error shape.
+- **Bank alerts:** the payee is read from every shape HDFC words its alerts in (a VPA with or without a bracketed
+  name, "towards" on card spends, the short "Sent Rs … To NAME On" form, e-mandates), never a VPA, a masked number or
+  an account, after stripping zero-width characters and soft hyphens. expense-tracker reads the payee from the stored
+  alert text too when none is sent, and a counts-only backfill filled the older rows
+  ([L049](/posts/projects/personal-assistant/lessons-learned/#lesson-l049)).
+- **Statements:** each line is held to the statement contract while it's read, so one bad line can't fail the whole
+  statement: an OCR digit run of 13 or more digits is not an amount, an impossible model line is dropped, and a line
+  that still fails is counted unread and the statement marked not reconciled ([L048](/posts/projects/personal-assistant/lessons-learned/#lesson-l048)).
+- **Savings in expense-tracker:** every expense has a nature, Must (mandatory), Need or Want (avoidable), taken from
+  the transaction itself, else its category, else the category's group. The Savings screen splits a period's spend
+  that way and shows "could have saved" as the Want total, by category, merchant and month, and the Dashboard has an
+  "Avoidable this month" tile. A transaction's own nature can override its category's (2026-12-26).
 
 ## API and UI implementation
 {: #api-and-ui-implementation }
@@ -80,6 +92,17 @@ with hub.db.session(caller.user_id, read_only=True) as session:
 The UI is flashy's: the Ask view reads the event stream and draws text as plain text; the timeline pages on the
 hub's cursor; the entity page draws a 1–2 link neighbourhood in SVG with no library. More in
 [User Experience and Design](/posts/projects/personal-assistant/04-user-experience-and-design/#information-architecture).
+
+My Hub, the app where each person manages their hub, is React with Tailwind CSS v4 and shadcn/ui since its redesign
+(2026-12-26), in six pull requests: the shell and tokens, a page kit, three groups of pages, then the old stylesheet
+removed and Tailwind's preflight turned on. Two details took real time:
+
+- **CSP and Radix.** My Hub's policy is `style-src 'self'`, which refuses the `<style>` element Radix injects for its
+  dialog's scroll lock, so the lock is a rule in the app's own stylesheet on the attribute Radix sets on the body
+  ([L052](/posts/projects/personal-assistant/lessons-learned/#lesson-l052)).
+- **Token renewals.** Keycloak rotates refresh tokens, so when several requests renewed at once only the first won,
+  and the sign-in layer deleted the session on a loser's refusal. A refused renewal now waits for the winner's tokens
+  and keeps a session whose access token still works ([L047](/posts/projects/personal-assistant/lessons-learned/#lesson-l047)).
 
 ## Database and infrastructure implementation
 {: #database-and-infrastructure-implementation }
@@ -121,6 +144,7 @@ Debt is tracked as "what is left" on each phase and in the docs' *Left* sections
 | The paged timeline test is flaky on ties | [L006](/posts/projects/personal-assistant/lessons-learned/#lesson-l006) |
 | The plan helper breaks values with `:` or `#` | [L007](/posts/projects/personal-assistant/lessons-learned/#lesson-l007) |
 | Per-user time zones | User settings |
+| My Hub's app icon is still the old blue one after the redesign | My Hub's redesign notes |
 
 ## Code reviews
 {: #code-reviews }
