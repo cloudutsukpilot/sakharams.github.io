@@ -37,7 +37,7 @@ in the project's repo. Status is the plan's own on 2026-12-12.
 | 35 | Every source app serves every family | Not started |
 | 40 | Connectors for the apps | In progress: every export merged, all off until their secrets exist |
 | 45 | Knowledge graph from app data | Done |
-| 50 | Connectors for mail, chat and work data | Not started |
+| 50 | Connectors for mail, chat and work data | In progress: Gmail for each member built; the payee of every HDFC bank alert read (2026-12-25) |
 | 60 | Assistant and its tools | In progress |
 | 70 | Flashy as the hub | In progress: on in production; since 2026-12-17 one sign-in on flashy's server for every tab, kept 7 days, with Cloudflare Access off the site |
 | 75 | Redaction and the eye | In progress |
@@ -45,9 +45,9 @@ in the project's repo. Status is the plan's own on 2026-12-12.
 | 85 | Knowledge graph from text | Done |
 | 90 | Health and planning trackers | Not started |
 | 91 | Home inventory, insurance, subscription, vehicle, investment and document trackers | In progress: the first trackers run as My Hub modules (phase 92); document intake's golden set built and its reading measured on 2026-12-17; its worker reads uploads into suggestions since 2026-12-23 |
-| 92 | My Hub: one mobile-first installable app where each person manages their hub (profile and privacy, family, connected accounts, their data, a document inbox), with the family's trackers as its modules under one sign-in; the separate tracker apps redirect to it and retire | In progress: live since 2026-12-17, with inventory, insurance and subscriptions running as its modules (the old apps stay up until the cutover) |
+| 92 | My Hub: one mobile-first installable app where each person manages their hub (profile and privacy, family, connected accounts, their data, a document inbox), with the family's trackers as its modules under one sign-in; the separate tracker apps redirect to it and retire | In progress: live since 2026-12-17, with inventory, insurance and subscriptions running as its modules (the old apps stay up until the cutover); redesigned on 2026-12-26 in flashy's dark look, with a bottom bar on the phone and a side bar on wide screens |
 | 93 | Systems graph and the bridge | Not started |
-| 94 | Statements: the hub reads bank and card statements, puts their lines into expense-tracker and sums up the month | Done (2026-12-24): reading, applying and the monthly summary (ADR 0033); the category feed from expense-tracker is wired, waiting on the owner's consent switch |
+| 94 | Statements: the hub reads bank and card statements, puts their lines into expense-tracker and sums up the month | Done (2026-12-24): reading, applying and the monthly summary (ADR 0033); the category feed from expense-tracker is wired, waiting on the owner's consent switch. Since then: a scanned statement's header and balances (179, 2026-12-25), impossible line amounts no longer failing a whole statement (180, 2026-12-26), and expense-tracker's Savings screen (2026-12-26) |
 | 95 | Knowledge for the wardens agents | Not started (its one task moved to the RAG Platform plan) |
 | 98 | Cloud-ready and capacity | Not started |
 
@@ -171,6 +171,7 @@ A step is `Done (date)` only when its check is verified.
 | 020 | Gmail for each user | personal-hub, expense-tracker | Your mail answers questions (+3 more) | In progress: built and tested 2026-12-15 against a fake Google. Connect Gmail in flashy (read-only scope), mail as private records read every 6 hours, and bank alerts passed on to expense-tracker for those who tick it, while Hermes keeps running. A test checks that one member's mail never shows in another's timeline, records or answers, and Google's verification path is in the data policy. Waits for the owner to add the Gmail scope and client to the hub's Google app; then the live checks: a question about a recent mail, and a real bank alert arriving from the hub |
 | 021 | WhatsApp for each user | personal-hub, homelab-gitops | Your chats answer questions (+2 more) | Not started |
 | 022 | Work data in a private work space | personal-hub, taskboard | Work records never appear for another member (+1 more) | Not started |
+| 178 | Read the payee of every HDFC bank alert shape (UPI to and by a VPA, the bracketed VPA name, "towards" on cards, the short "Sent Rs … To NAME On" form, e-mandates), with "Sent" read as a debit and zero-width characters and soft hyphens stripped; expense-tracker reads the payee from the stored alert text when none is sent, and a counts-only backfill fills the older rows | personal-hub, expense-tracker | Demo alerts of each shape give their payee, and no payee is ever a VPA, a masked number or an account | Done (2026-12-25, [L049](/posts/projects/personal-assistant/lessons-learned/#lesson-l049)): the backfill filled 18 of the 19 alert rows that had no payee; new alerts carry the payee from the hub once its new image is promoted, and expense-tracker's own reading covers them until then |
 
 ### Phase 60 steps
 {: #phase-60-steps }
@@ -267,6 +268,21 @@ documents, the most sensitive.
 | 116 to 121 | Document tracker: each family member's passports, licences, certificates and property papers with numbers masked, dates, where the original is kept and a scan on the homelab; renewal reminders | personal-hub, document-tracker, flashy | The assistant answers "when does my passport expire and where is it?" (+ more) | Not started |
 | 089, 091, 130 to 139 | Document intake: one "Add from a document" inbox in the hub and a button in each app; a local model reads the document, routes it to its tracker, tells a new entry from an update, a renewal or a duplicate, and links it to related records in the other trackers; exact matches are linked automatically with an undo, everything else waits for confirmation | personal-hub, flashy, home-inventory, insurance-tracker, subscription-tracker, expense-tracker | A bill dropped in the inbox becomes a confirmed device linked to its purchase (+ more) | In progress: the golden set of 60 demo documents built (139), the suggestions model and its routes built (130), the reading built and measured, 96.2 % of held-out fields (089, ADR 0030); the intake worker built (131, 2026-12-23): an upload is read within minutes into suggestions for its tracker, 95.5 % of held-out documents proposed for the right tracker and none for a wrong one. Next: matching to existing entries (132), applying a confirmed suggestion (133), the inbox in My Hub (134) |
 
+### Phase 92 steps
+{: #phase-92-steps }
+
+*My Hub* · In progress. Live at its own address since 2026-12-17. Left: the owner's phone checks, the Gmail connect,
+the cutover of the old tracker addresses, retiring the tracker apps and their infra repos, and slimming flashy down.
+Steps named "my-hub NNN" are task numbers in My Hub's own plan.
+
+| Step | Does | Repos | Done when | Status |
+|---|---|---|---|---|
+| 146 to 169 | My Hub: the decision and its repos, sign-in, the shell, family, profile and privacy, connected accounts, your data, home with the modules' status, the six tracker modules, the cutover and the retirements | personal-hub, my-hub, infra-my-hub, flashy, infra-local, infra-openbao, infra-github, infra-cloudflare, platform-as-code, homelab-gitops | Each person manages their hub and the family's trackers in one installed app, and the old tracker addresses redirect to it (+ more) | In progress: live since 2026-12-17 with every module; the cutover (164), the retirements (165, 166) and flashy's slimming (167) left |
+| my-hub 045 | Read again on an undone suggestion: the hub keeps the undone suggestion and queues a new reading, because uploading the same file again only finds the earlier document by its hash | my-hub, personal-hub | Read again on an undone suggestion opens the new reading and leaves the old one undone | Done (2026-12-25) |
+| my-hub 046, 048 | An item read from a bill no longer shows the whole bill's total, which looked like the item's own; the item's own price is what goes into Inventory, and an item with no price of its own still shows the total | my-hub | A product with its own price shows no "Total"; one without still does | Done (2026-12-25, [L050](/posts/projects/personal-assistant/lessons-learned/#lesson-l050)) |
+| my-hub 047 | Concurrent token renewals no longer sign a person out: a refused refresh waits for the request that won and uses its tokens, and keeps the session while its access token still works | my-hub | Two renewals at once against a Keycloak that rotates refresh tokens leave the session holding the winner's tokens (tested) | Done (2026-12-25, [L047](/posts/projects/personal-assistant/lessons-learned/#lesson-l047)) |
+| my-hub 049 to 054 | The UI redesign: Tailwind CSS v4 and shadcn/ui in flashy's dark palette; a bottom bar on the phone (Home, Inbox, Trackers, Me, More, with a More sheet for Family and every module) and a collapsible, grouped side bar from 768 px; a page kit, then every page restyled; the old stylesheet removed | my-hub | Every screen keeps its layout at 390 and 1280 px, nothing scrolls sideways, and the production CSP shows no errors (+ more) | Done (2026-12-26, [L052](/posts/projects/personal-assistant/lessons-learned/#lesson-l052)): checked on 102 screens at both sizes against the old build; the app icon is still the old one |
+
 ### Phase 93 steps
 {: #phase-93-steps }
 
@@ -280,7 +296,7 @@ documents, the most sensitive.
 ### Phase 94 steps
 {: #phase-94-steps }
 
-*Statements* · In progress. I uploaded a monthly bank statement to My Hub's inbox and intake filed it as a plain
+*Statements* · Done. I uploaded a monthly bank statement to My Hub's inbox and intake filed it as a plain
 document with no fields: it only knew investment statements. This phase reads bank-account and credit-card
 statements of any bank (unlocked PDFs only; a locked one is never asked for its password), checks they add up,
 applies the accepted lines to the standalone expense-tracker until it moves into My Hub (ADR 0033), and makes sense
@@ -292,6 +308,9 @@ of the month.
 | 176 | Apply an accepted statement to expense-tracker through its new hub apply route, behind its own Access service token and a bearer token; undo removes only that import's rows | personal-hub, expense-tracker, infra-expense-tracker, infra-local, apps-personal-hub | An accepted statement is created in expense-tracker and its undo reverts it; the same operation twice writes once (+3 more) | Done (2026-12-24) |
 | my-hub 043 | The statement card in My Hub's inbox: kind, bank, period, balances, money in and out, the reconciliation, the lines with show-all and search, an unknown-account notice and the apply counts | my-hub | An accepted statement shows how many lines were added, already there from bank alerts, and flagged | Done (2026-12-24) |
 | 177 | The month in one answer: `GET /v1/insights/statements?month=YYYY-MM` and the assistant's `statement_summary` tool | personal-hub | The endpoint answers a month per account from the applied statements, scoped like every `/v1` route, and the assistant has a tool for it (+1 more) | Done (2026-12-24) |
+| 179 | Read the account's last four digits and the balances of a scanned (OCR) statement: glued and full-width header labels, opening and closing balances worked out from the lines when none is printed, and the balance chain checked | personal-hub | A scanned header gives the account's last four and nothing else on the page is taken for it; a break in the balance chain makes the statement not reconciled (+4 more) | Done (2026-12-25) |
+| 180 | A statement line with an impossible amount is counted unread instead of failing the read: 13 or more digits are not an amount, a model line of a trillion rupees or more is dropped, a line that still fails the contract leaves the statement not reconciled; investment words count only outside the transaction rows; the worker logs JSON with the error's type, place and rule | personal-hub | A demo statement with an OCR-glued row still becomes a suggestion, and a failed read logs its type, place and rule (+5 more) | Done (2026-12-26, [L048](/posts/projects/personal-assistant/lessons-learned/#lesson-l048)) |
+| expense-tracker savings | The Savings screen: expense split into Must, Need, Want and Not set, "could have saved" as the Want total, Want by category, merchant and month, a nature override on each transaction, and an "Avoidable this month" tile on the Dashboard | expense-tracker | The screen and the tile show the Want total for a period from demo data, and a transaction's own nature overrides its category's | Done (2026-12-26) |
 
 ### Phase 95 steps
 {: #phase-95-steps }

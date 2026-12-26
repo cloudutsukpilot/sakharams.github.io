@@ -50,6 +50,11 @@ One JSON line per event, with no personal value:
 - **Collector:** one line per source run with counts per entity, the status and the reason; it doesn't name the
   workspace or the member, and doesn't copy validator messages or response bodies (they can quote a record).
 - **Assistant:** one line per question with tool names, counts, codes and durations.
+- **Intake worker:** JSON lines with their extra fields since 2026-12-26 (it used a plain-text format that dropped
+  them). A failed read logs a code, the error's type, the place it was raised (module, function, line) and, only for
+  the reader's own errors, whose messages name a rule and never a value, the message. Before that a statement that
+  failed showed only `intake failed`, and nobody could see which rule broke
+  ([L048](/posts/projects/personal-assistant/lessons-learned/#lesson-l048)).
 
 The audit table is the durable record (append-only); logs go to the platform's log store with its retention.
 

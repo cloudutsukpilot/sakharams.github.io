@@ -210,6 +210,13 @@ line by its bank reference against the transactions it already has from bank ale
 there instead of adding them twice, and flags near-duplicates for a person to look at. My Hub shows the three
 counts: added, already there, flagged.
 
+Two duplicate cases are handled differently on purpose. Uploading the same document twice is matched by its sha256
+within the workspace, so the second upload finds the first document instead of being read again (Read again on the
+earlier suggestion is how to have it re-read). The same card charge, though, can arrive as two HDFC mails, a card
+spend alert and an e-mandate confirmation, with no bank reference in either, so there's no key to join them on:
+Expenses keeps both and flags the second as a near duplicate for a person to decide
+([L051](/posts/projects/personal-assistant/lessons-learned/#lesson-l051)).
+
 The one migration in sight is expense-tracker's own: tenant columns on every user-owned table before it serves more
 than one family (task 057, done 2026-12-10).
 
