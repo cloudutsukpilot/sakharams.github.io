@@ -198,6 +198,21 @@ set before the first measurement is a guess, and an SLO built on a guess pages f
 - **Procedures live next to the code.** Each repo's README has the operational steps for what it owns:
   restarting a k3d node without losing its host aliases, unsealing OpenBao, re-registering a lab,
   rotating a token, rescanning a cluster. The boot unit is the runbook for a reboot, as code.
+- **A new image that won't start, behind an old pod that still serves.** A Deployment keeps its old pod
+  while the new one crash-loops, so the page still loads and only Argo CD's Degraded and the crash-loop
+  alerts say something is wrong. The steps, written up after the load-test image broke in December:
+  1. List the app's ReplicaSets with their images: the one that wants a pod but has none ready is the new
+     image.
+  2. Read the crashed container's logs with `kubectl logs <pod> -c <container> --previous` (drop
+     `--previous` when the older container is already gone). A traceback at start-up means the image, not
+     the cluster.
+  3. Check the scheduled Jobs that use the same image: one error under every scenario confirms it.
+  4. Find the commit behind the image: every build writes `deploy sha256:<digest> from <repo>@<commit>`
+     into its GitOps commit.
+  5. Diff the lock file between the last good and the broken commit, transitive packages included: a lock
+     refresh moves packages that no `pyproject.toml` names.
+  6. Roll forward: pin or cap the package, add a test that fails without the fix, merge. The build commits
+     the new digest and Argo CD rolls the app; check the pod is ready and the next scheduled run passes.
 - **The lessons log is the runbook for the unexpected.** Every problem that cost real time is written up
   with symptom, cause, fix and lesson
   ([Lessons Learned](/posts/projects/cloudutsuk-platform/lessons-learned/)).

@@ -1194,3 +1194,13 @@ lessons:
     fix: "The image's web stage now starts from a digest-pinned Alpine and installs Alpine's current nginx package, still running as a non-root user on port 8080 with a read-only root."
     lesson: "When a wrapper image lags the fix its base distribution already has, build from the distribution's package instead of waiting or asking for a gate exception."
     adrs: ["0147"]
+
+  - id: L112
+    date: 2026-12-26
+    step: "Phase 3a, step 4"
+    title: "A routine lock file refresh broke the load-test image, and the old pod hid it for two days"
+    tags: [python, uv, renovate, opentelemetry, locust, kubernetes]
+    symptom: "The Locust web UI kept answering, but its Argo CD app showed Degraded: the new pod had restarted hundreds of times while the old one still served. The nightly suite then failed every scenario. Both stopped at start-up with an ImportError inside Locust's OpenTelemetry setup."
+    cause: "Renovate's monthly lock file maintenance moved OpenTelemetry to 1.46, which stopped exporting a logging class from its old module. Locust was pinned, but it only asks for OpenTelemetry above a minimum, so nothing held the pair together. Locust sets up OpenTelemetry logging whenever its OpenTelemetry flag is on, even with log export turned off, and the image's tests ran Locust with that flag off, so CI stayed green."
+    fix: "The load-test service now holds the OpenTelemetry packages below 1.46 until a Locust release supports it, a test runs Locust's OpenTelemetry start-up with the same settings as a real run, and Renovate updates Locust and OpenTelemetry together in one pull request. The perf runbook now walks through spotting the crash loop, reading the crashed container's logs, finding the commit behind the image and diffing the lock file."
+    lesson: "A pinned package doesn't pin what it depends on: hold the transitive packages that a pinned tool imports, or update them together, and test the start-up path the way production runs it. A stuck rollout behind a healthy old pod is an outage of the next deploy, so treat Degraded as a failure even when the page loads."
