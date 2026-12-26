@@ -99,7 +99,7 @@ against what's deployed. The matrix below is the testing half of
 | Integration | Testcontainers (Postgres, Redis, Qdrant) | every PR | the build | Phase 3, with the lab runner, the first service with a database |
 | API contract | Schemathesis from each OpenAPI spec | every PR (fast), nightly (full) | the build | Phase 3a |
 | User journeys | Playwright | nightly | opens an issue | Phase 3a |
-| Load | Locust in a `perf` namespace | nightly | opens an issue | Phase 3a |
+| Load | Locust in a `perf` namespace | nightly | fails the Job, which alerts in Slack | Built (Phase 3a step 4; baseline still to set) |
 | Model and RAG quality | `vllm bench serve`, Phoenix evals | on change | the release | Phase 5 |
 
 The unit tests arrived late. Writing this post, I found that hello-world had tests, but nothing in CI
