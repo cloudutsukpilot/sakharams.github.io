@@ -205,12 +205,19 @@ set before the first measurement is a guess, and an SLO built on a guess pages f
      image.
   2. Read the crashed container's logs with `kubectl logs <pod> -c <container> --previous` (drop
      `--previous` when the older container is already gone). A traceback at start-up means the image, not
-     the cluster.
+     the cluster. When its last lines are all inside installed libraries (`site-packages/`, not the app's
+     own code) and the error is an `ImportError`, `ModuleNotFoundError` or `AttributeError`, two libraries
+     disagree on versions: the failing line names the library that calls, the message names the one it
+     calls. Those are the two packages to compare in step 5, rather than debugging the app.
   3. Check the scheduled Jobs that use the same image: one error under every scenario confirms it.
   4. Find the commit behind the image: every build writes `deploy sha256:<digest> from <repo>@<commit>`
      into its GitOps commit.
   5. Diff the lock file between the last good and the broken commit, transitive packages included: a lock
-     refresh moves packages that no `pyproject.toml` names.
+     refresh moves packages that no `pyproject.toml` names. An image built with `uv sync --frozen` holds
+     exactly the lock's versions, so the lock tells you what is inside without pulling the image. Then read
+     the release notes of the package that moved: a deprecation, rename or removal of the module in the
+     traceback confirms the clash. If the calling library already has a release that follows the change,
+     upgrade it; if not, cap the moved package below the breaking version.
   6. Roll forward: pin or cap the package, add a test that fails without the fix, merge. The build commits
      the new digest and Argo CD rolls the app; check the pod is ready and the next scheduled run passes.
 - **The lessons log is the runbook for the unexpected.** Every problem that cost real time is written up
