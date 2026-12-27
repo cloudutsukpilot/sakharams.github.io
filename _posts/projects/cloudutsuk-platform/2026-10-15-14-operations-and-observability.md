@@ -231,12 +231,14 @@ set before the first measurement is a guess, and an SLO built on a guess pages f
   1. Find the app and where it deploys: its Application in `platform` names the destination cluster and
      namespace (`kubectl --context k3d-platform -n argocd get application <app> -o jsonpath='{.spec.destination}'`).
      The per-app alerts carry that cluster and namespace as labels, and their text names the app.
-  2. List the resources that aren't Healthy: the Application's status has each resource's health, and the
-     ones marked Degraded or Missing are where the problem is.
-  3. A CronJob is Degraded when its last Job failed, and one Degraded resource makes the whole app
+  2. Find the resource that isn't Healthy: the Argo CD UI's resource tree marks it. Argo CD 3.x no longer
+     keeps each resource's health in the Application object (only the app's overall health), so without the UI,
+     list the namespace's workloads on the destination cluster and look for the failing one.
+  3. A CronJob is Degraded when its last run didn't succeed (its last successful time is older than its last
+     schedule time, and nothing is running), and one Degraded resource makes the whole app
      Degraded, even when every Deployment serves. List the namespace's Jobs on the destination cluster
      (`kubectl --context <cluster> -n <namespace> get jobs`) and read the failed Job's pod logs
-     (`kubectl --context <cluster> -n <namespace> logs job/<job>`); its events say why it stopped, for
+     (`kubectl --context <cluster> -n <namespace> logs job/<job>`); its conditions say why it stopped, for
      example `BackoffLimitExceeded` after every retry failed.
   4. Fix the cause, usually code or config, through Git like any other change.
   5. Re-run the Job (`kubectl --context <cluster> -n <namespace> create job <name> --from=cronjob/<cronjob>`)
