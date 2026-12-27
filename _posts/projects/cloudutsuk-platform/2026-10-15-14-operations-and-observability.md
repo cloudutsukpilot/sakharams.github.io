@@ -162,6 +162,11 @@ Mimir ruler ──> Alertmanager (in mon) ──┬── warning, critical ─�
   built-in Alertmanager is unused and shows no contact points. A small Job loads the config into Mimir's
   Alertmanager through its API after every sync and hourly, so Grafana can show it. The config lives in Git
   and the secret store, so an edit made in Grafana's UI is overwritten within the hour.
+- **Label the subject, not the tool:** an alert raised from a central controller's metrics, such as
+  Argo CD's per-app alerts, carries the cluster the controller runs in unless the rule says otherwise. The
+  Argo CD rules join each app's destination to Argo CD's own cluster-info metric, so the alert carries the
+  app's cluster and namespace, and its text names the app. Without that, a person or an agent reading the
+  alert looks in the wrong cluster.
 - **Escalation:** there's one person on call, so escalation is "Slack, then email from healthchecks.io".
   In Phase 6 an SRE agent joins the same webhook to draft a root-cause analysis for each alert.
 
@@ -220,6 +225,23 @@ set before the first measurement is a guess, and an SLO built on a guess pages f
      upgrade it; if not, cap the moved package below the breaking version.
   6. Roll forward: pin or cap the package, add a test that fails without the fix, merge. The build commits
      the new digest and Argo CD rolls the app; check the pod is ready and the next scheduled run passes.
+- **An Argo CD app is Degraded or unhealthy.** Argo CD runs in `platform` but deploys to every cluster, so
+  the app's name alone doesn't say where to look. The steps, written up after a Degraded app in December
+  sent the first triage to the wrong cluster:
+  1. Find the app and where it deploys: its Application in `platform` names the destination cluster and
+     namespace (`kubectl --context k3d-platform -n argocd get application <app> -o jsonpath='{.spec.destination}'`).
+     The per-app alerts carry that cluster and namespace as labels, and their text names the app.
+  2. List the resources that aren't Healthy: the Application's status has each resource's health, and the
+     ones marked Degraded or Missing are where the problem is.
+  3. A CronJob is Degraded when its last Job failed, and one Degraded resource makes the whole app
+     Degraded, even when every Deployment serves. List the namespace's Jobs on the destination cluster
+     (`kubectl --context <cluster> -n <namespace> get jobs`) and read the failed Job's pod logs
+     (`kubectl --context <cluster> -n <namespace> logs job/<job>`); its events say why it stopped, for
+     example `BackoffLimitExceeded` after every retry failed.
+  4. Fix the cause, usually code or config, through Git like any other change.
+  5. Re-run the Job (`kubectl --context <cluster> -n <namespace> create job <name> --from=cronjob/<cronjob>`)
+     or wait for the next schedule. Once the last Job succeeds, Argo CD shows the app Healthy again and
+     the alert clears; delete the failed Job once you no longer need its logs.
 - **The lessons log is the runbook for the unexpected.** Every problem that cost real time is written up
   with symptom, cause, fix and lesson
   ([Lessons Learned](/posts/projects/cloudutsuk-platform/lessons-learned/)).
