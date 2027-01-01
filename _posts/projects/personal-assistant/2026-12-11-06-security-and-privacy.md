@@ -53,11 +53,18 @@ becomes a 404, and what a policy or trigger refuses becomes a 403 or 409 with a 
 **Reveal** needs more than a session: the token's `acr` must be at or above the configured level and its
 `auth_time` within the window (5 minutes by default).
 
+> **Update 2027-01-01:** a person may now choose a reveal window of up to 1 hour, and I chose 1 hour for myself.
+> Five minutes meant a passkey prompt every few minutes on my own phone. The hub's cap and Keycloak's memory of a
+> passkey check (the level-2 max age) both went to one hour, so one passkey check covers an hour of reveals. The
+> cost: anyone holding my unlocked phone can reveal values for up to an hour without being asked. Everyone else
+> still gets the 5-minute default, revealed values still hide again after 30 seconds, and every reveal is still
+> audited. The amendment is in ADR 0003.
+{: .prompt-info }
+
 {% include flow-anim.html id="projects/personal-assistant/reveal-step-up" %}
 
-> **TODO:** The Keycloak realm script (Google sign-in, the passkey step-up flow, the audience mapper) is written
-> and not run yet. Until it is, the step-up has only been tested with tokens signed by a key made for the test.
-{: .prompt-warning }
+The Keycloak realm (Google sign-in, the passkey step-up flow, the audience mapper) is live: level 1 is the Google
+sign-in, level 2 asks for the passkey.
 
 ## Secrets and key management
 {: #secrets-and-key-management }
@@ -172,7 +179,7 @@ themselves is still to come.
 - [x] Masking happens on the server, and the model never sees a hidden value
 - [x] Reveal is audited without the value and needs a step-up
 - [x] Leak tests over tools, the assistant and the API run in CI
-- [ ] The Keycloak realm with passkey step-up is configured
+- [x] The Keycloak realm with passkey step-up is configured
 - [ ] Encryption at rest is decided (task 059) before outside families
 - [ ] The image is scanned in CI
 - [ ] The untrusted-content guard is complete and tested with an injection set (task 052)
