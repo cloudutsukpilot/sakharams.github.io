@@ -1492,7 +1492,7 @@ Both CronJobs run since 2026-12-12, with their schedules in UTC because the k3s 
 
 Authentication is Keycloak only (ADR 0007), in a realm of the hub's own: Google sign-in, invite-only, a passkey for step-up. The API accepts a bearer token whose issuer, audience and signature check out; `sub` becomes the user.
 
-Authorization is in the database. Every table has forced row-level security; each request is one transaction with `app.user_id` set from the token; a reader sees a record if they own it, if it belongs to a child of a workspace where they're an adult, or if its visibility includes them. Nothing in a request (no user id, workspace or role) is trusted. On top: masking by default, and reveal requires a strong sign-in in the last 5 minutes.
+Authorization is in the database. Every table has forced row-level security; each request is one transaction with `app.user_id` set from the token; a reader sees a record if they own it, if it belongs to a child of a workspace where they're an adult, or if its visibility includes them. Nothing in a request (no user id, workspace or role) is trusted. On top: masking by default, and reveal requires a strong sign-in in the last 5 minutes by default (each person may choose up to an hour).
 
 The trade-off: authorization in SQL is harder to read than a decorator, but no new route or tool can skip it.
 

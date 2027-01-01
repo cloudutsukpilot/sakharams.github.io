@@ -159,6 +159,20 @@ value. Hiding values only in the browser leaves them in the page, the network re
   group, of at least three); totals, the median, ratios and differences stay hidden values with tokens. A hidden
   group name stays a placeholder. What this lets a viewer learn is in
   docs/redaction.md.
+- **Note 2026-12-29 (task 032), how free text is scanned.** With patterns and check digits for the Indian formats, the
+  record's own hidden values and the graph's names, not with Presidio: Presidio's recognisers for these formats are
+  patterns too, and what it adds, names nobody knows yet, needs a language model in the image and on the runners. It can
+  still be added beside them. What is found and what is not:
+  docs/redaction.md.
+- **Amended 2027-01-01 (owner): a reveal window of up to 1 hour.** "At most every 5 minutes" above is the default,
+  not the limit. A person may choose a reveal window of up to 1 hour: how long one passkey step-up (`acr` 2) counts
+  before the hub asks for the passkey again. The deployment's cap is 3600 s
+  (`PERSONAL_HUB_REDACTION_MAX_REVEAL_WINDOW_SECONDS`; the code's cap without it stays 900 s, and 3600 s is its hard
+  limit), and Keycloak keeps a passkey sign-in at level 2 for 3600 s (`loa-max-age` of the level-2 condition in the
+  realm's sign-in flows), so a step-up inside the hour needs no new passkey. The owner chose 1 hour for
+  convenience on their own phone. Each person's default stays 5 minutes (300 s); a longer window is their own
+  choice in My Hub (Me, Privacy settings). Every reveal is still audited, revealed values still mask again after
+  30 s, and a field token still works for 15 minutes.
 
 #### Considered options
 
@@ -172,6 +186,9 @@ value. Hiding values only in the browser leaves them in the page, the network re
 - Bad: every reveal is a round trip; each app must classify its fields.
 - Accepted (2026-12-10): the order of a summary's groups and one bound (the top group is, or is not, more than
   1.5 times the median) are visible without a reveal; after one figure is revealed they bound the others.
+- Accepted (2027-01-01): with a 1-hour window, anyone holding the unlocked device can reveal protected values for
+  up to an hour after the last passkey check, without being asked again. The default of 5 minutes keeps that
+  exposure short for everyone who does not choose longer.
 
 #### Related
 
@@ -1966,7 +1983,8 @@ is why the tracker apps moved to a server-side sign-in ([ADR 0025](#adr-0025)); 
    `/api/ingest/*`, which is called server to server. The service worker leaves `/api/*` (so `/api/auth/*`) to the
    network.
 7. **In the app.** One sign-in screen for every tab: **Sign in** navigates to `/api/auth/login?return=…`. The reveal's
-   step-up goes through the same route with `acr=2` and `max_age=300`.
+   step-up goes through the same route with `acr=2` and `max_age=300` (the hub's `max_age`: 300 s by default, the
+   person's own reveal window of up to 1 hour since ADR 0003's amendment of 2027-01-01).
 8. **Access leaves flashy's site.** The Access apps "Flashy owner API" and "Flashy hub forwarder" go; "Flashy site"
    (bypass) covers `flashy.cloudutsuk.com`, and "Flashy ingest" keeps `/api/ingest` for the service tokens. The
    `pages.dev` names (`flashy-cards.pages.dev` and its previews) stay admins only: nobody uses them (page loads
