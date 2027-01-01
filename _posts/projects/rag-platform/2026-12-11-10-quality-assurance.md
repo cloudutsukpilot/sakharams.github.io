@@ -264,6 +264,48 @@ between passes, recall@5 drops nowhere and no question type loses more than 0.02
 its `hybrid` lead, but behind the reranker it loses one `semantic` question from the top 10; the stemmer changes no
 rank after the reranker and moves `hybrid` by less than the spread (0.011 to 0.014). Both stay off.
 
+**Playbooks and platform skills, the `skill` set** (2026-12-15, the first run that found the documents). Phase 10
+put twelve documents into `ops`: six generic playbooks, each linked to the platform skill that explains the exact
+GitOps change, in the two runbook folders of the platform's GitOps repository ([ADR 0152](/posts/projects/cloudutsuk-platform/architecture-decision-records/#adr-0152)).
+The first pair is "Pod OOMKilled" with "Raise an app's memory limit"; the other five were picked by how many alerts
+reached Slack between 2026-11-28 and 2026-12-14 (2,238 firing notifications over 66 alert names): scrape target
+down, CI job slow or waiting for a runner, log volume too high, model down or slow, and job failed. A skill only
+explains: a wardens agent may open a *draft* pull request from it, and I merge it ("explain, then PR").
+
+The set has 18 questions, three per pair: a symptom in the reader's words and an alert name, both expecting the
+playbook, and a how-do-I change, expecting the platform skill. It is scored as a set of its own beside the 52 blog
+questions, with its own baseline, so the blog's numbers above stay comparable. One manual run of the nightly job
+against the index with all twelve documents:
+
+| Mode | recall@5 | MRR@10 | hit@1 | Not in the first ten |
+|---|---|---|---|---|
+| `dense` | 0.611 | 0.458 | 0.333 | 6 of 18 |
+| `hybrid` | 0.944 | 0.642 | 0.389 | 0 (one at rank 7) |
+| `hybrid_rerank` (deployed) | **1.000** | **0.801** | **0.722** | 0 |
+
+```mermaid
+xychart-beta
+    title "MRR@10 on 18 skill questions, live (2026-12-15)"
+    x-axis ["dense", "hybrid", "hybrid_rerank"]
+    y-axis "MRR@10" 0.4 --> 1.0
+    bar [0.458, 0.642, 0.801]
+```
+
+By what the question starts from, recall@5 / MRR@10 / hit@1 (six questions each):
+
+| Question | `dense` | `hybrid` | `hybrid_rerank` |
+|---|---|---|---|
+| Symptom (expects the playbook) | 0.667 / 0.417 / 0.167 | 1.000 / 0.639 / 0.333 | 1.000 / 0.764 / 0.667 |
+| How do I (expects the skill) | 0.500 / 0.500 / 0.500 | 1.000 / 0.722 / 0.500 | 1.000 / 0.875 / 0.833 |
+| Alert name (expects the playbook) | 0.667 / 0.458 / 0.333 | 0.833 / 0.565 / 0.333 | 1.000 / 0.764 / 0.667 |
+
+These documents are much harder than blog posts: every mode scores lower than on the blog set, and the gap between
+modes is wider. Dense alone missed a third of them outright; the keyword side brought back every how-do-I and symptom
+question, but one alert-name question stayed out of the first five and four of the six weren't first; only the
+reranker put every document in the first five and the right one first in most cases ([L021](/posts/projects/rag-platform/lessons-learned/#lesson-l021), [L022](/posts/projects/rag-platform/lessons-learned/#lesson-l022)).
+Its scores go to Grafana under the `skill` tag, and the regression alert doesn't read them yet
+([L023](/posts/projects/rag-platform/lessons-learned/#lesson-l023)).
+
 The nightly job adds to this from now on; I'll add a row here when a number moves, not every night.
 
 ## Checklist
