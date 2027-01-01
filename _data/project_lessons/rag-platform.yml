@@ -218,3 +218,35 @@ lessons:
     fix: "The nightly evaluation asks every golden question passages-only first, one retrieval mode at a time, then once more with an answer. Taking each histogram bucket's value at the scrape before and after that one-minute block, rather than increase() with its extrapolation, gives the exact passages-only distribution: hybrid with the reranker had a p95 of 0.32 s and 0.44 s on two nights, well under the 1.5 s gate. The same change put the trace id in each response, and passed the chat call's traceparent to the gateway, so one trace runs from the question to the model's own spans."
     lesson: "Before writing a latency gate, check that the metric can separate the traffic the gate is about. If it can't, look for a scheduled job that already runs that traffic alone, and read the histogram's counters at its edges instead of using a rate over a window that crosses them."
     adrs: ["0145", "0093"]
+
+  - id: L021
+    date: 2026-12-15
+    step: "Phase 10, step 7: golden questions for playbooks and platform skills"
+    title: "Runbook-style documents need hybrid search and the reranker: dense alone misses a third of them, and the keyword side finds them without ranking them"
+    tags: [rag, golden-set, hybrid-search, reranker, runbooks]
+    symptom: "On the first live run of the 18 playbook and platform-skill questions, dense retrieval had recall@5 0.611 and MRR@10 0.458, far under its 0.827 and 0.736 on the blog set. Six of the 18 expected documents weren't in its first ten at all."
+    cause: "Twelve short documents with the same structure (symptom, checks, the change, how to verify) sit among about 1,800 chunks of the platform's GitOps docs, many of which describe the same clusters and apps. Their embeddings look alike, and alike to the READMEs and ADRs around them, so a question lands near the topic but not on the document. Hybrid search (recall@5 0.944, MRR@10 0.642) found almost every one, but often below another page that uses the same words: its hit@1 was only 0.389."
+    fix: "Nothing to change: the deployed mode, hybrid with the reranker, put every expected document in the first five (recall@5 1.000, MRR@10 0.801, hit@1 0.722). The set is now scored nightly beside the blog set, so a change to the chunker, the keyword side or the reranker shows what it does to these documents too."
+    lesson: "Don't judge a retrieval stack for a new kind of document on the numbers of the old one. Write a few questions per document before it's indexed, run every mode, and keep the reranker where many documents share one template: the first stages find the family, the reranker picks the member."
+    adrs: ["0152", "0145"]
+
+  - id: L022
+    date: 2026-12-15
+    step: "Phase 10, step 7: golden questions for playbooks and platform skills"
+    title: "An alert name is a keyword query: embeddings read a name like ScrapeTargetDown poorly, and many pages name the same alert"
+    tags: [rag, golden-set, alerts, keyword-search]
+    symptom: "Questions that quote an alert name (\"What do I do about GitHubActionsJobWaitingTooLong and ARCScaleSetAtCapacity?\") were the only kind hybrid search didn't fully find: recall@5 0.833 and hit@1 0.333 (dense: 0.667 and 0.333), while hybrid found every how-do-I and symptom question."
+    cause: "An alert name is one long joined-up token with little meaning for an embedding model, so dense retrieval has little to go on. The keyword side matches it exactly, but the same name also appears in the alert rules, dashboards, READMEs and the platform skill, so the playbook competes with every page that mentions the alert."
+    fix: "The reranker, reading the question against each passage, put the playbook first for four of the six (hit@1 0.667) and in the first five for all six. Each playbook lists the alerts it answers in its front matter, and each alert's runbook link points at its playbook (all but one, from a vendored rule set that needs an override), so a reader coming from Slack doesn't depend on search at all."
+    lesson: "Treat alert names, error strings and field names as keyword queries, and test them as their own tag in the golden set. Search alone won't reliably rank the one page that answers an alert first; link the alert to its playbook directly, and let search be the way in for symptoms and how-do-I questions."
+    adrs: ["0152"]
+
+  - id: L023
+    date: 2026-12-15
+    step: "Phase 10, step 7: golden questions for playbooks and platform skills"
+    title: "Score a new question set beside the old one, not inside it, so the old baseline and its alert keep meaning what they did"
+    tags: [rag, golden-set, evaluation, alerts]
+    symptom: "Adding the 18 skill questions to the 52 blog questions would have moved every committed number: the nightly regression alert compares the night's scores with the baseline, and a harder set folded into it would have read as a regression, or hidden one."
+    cause: "A baseline is only comparable with runs of the same questions. The alert reads the whole set and its keyword and semantic tags, and the new questions carry both tags."
+    fix: "The evaluation scores the skill questions as a set of their own with its own baseline, committed once a run found the documents. Its Grafana series carry the tag `skill` and `skill_<tag>`, never the tags the alert reads, and nothing was pushed while the documents weren't indexed, so the alert saw neither zeros nor the new questions."
+    lesson: "When a golden set grows into a new kind of document, add it as a separate set with its own baseline and names, and decide on purpose when, or whether, an alert should read it. Don't push scores for a set whose documents aren't indexed yet: a zero there is a missing source, not a regression."
